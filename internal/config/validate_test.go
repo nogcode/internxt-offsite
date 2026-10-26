@@ -1,0 +1,169 @@
+package config
+
+import (
+	"strings"
+	"testing"
+)
+
+func base() *Config {
+	c := Default()
+	c.General.BaseDir = "/srv/internxt-offsite"
+	c.Proxy.Image = "internxt/webdav:v1.6.10@sha256:<digest>"
+	c.Repos = map[string]Repo{"crit": {Remote: "offsite/restic-crit"}, "main": {Remote: "offsite/restic-main"}}
+	c.Sets = []Set{
+		{Name: "app", Repo: "main", Paths: []string{"/srv/app"}, HookTimeout: DefaultHookTimeout},
+		{Name: "crit-extra", Repo: "crit", Paths: []string{"/srv/crit"}, HookTimeout: DefaultHookTimeout},
+	}
+	c.Notify.Type = "none"
+	return c
+}
+
+func TestValidate(t *testing.T) {
+	tests := []struct {
+		name string
+		edit func(c *Config)
+		want string // substring of the error; "" means valid
+	}{
+		{"valid", func(*Config) {}, ""},
+		{"no sets", func(c *Config) { c.Sets = nil }, "set: at least one"},
+		{"bad set name", func(c *Config) { c.Sets[0].Name = "app" }, "set[0].name: must match"},
+		{"empty set name", func(c *Config) { c.Sets[0].Name = "" }, "set[0].name: must match"},
+		{"duplicate set", func(c *Config) { c.Sets[1].Name = "app" }, "set[1].name: duplicate"},
+		{"unknown repo", func(c *Config) { c.Sets[0].Repo = "x" }, "set[0].repo: unknown repo"},
+		{"bad repo name", func(c *Config) { c.Repos["Main_1"] = Repo{Remote: "r"} }, "repos.Main_1: name must match"},
+		{"absolute remote", func(c *Config) { c.Repos["crit"] = Repo{Remote: "/offsite"} }, "repos.crit.remote"},
+		{"escaping remote", func(c *Config) { c.Repos["crit"] = Repo{Remote: "../x"} }, "repos.crit.remote"},
+		{"empty remote", func(c *Config) { c.Repos["crit"] = Repo{} }, "repos.crit.remote"},
+		{"drive root remote", func(c *Config) { c.Repos["crit"] = Repo{Remote: "."} }, "repos.crit.remote"},
+		{"unclean remote", func(c *Config) { c.Repos["crit"] = Repo{Remote: "offsite/x/../y"} }, "repos.crit.remote"},
+		{"shared remote", func(c *Config) { c.Repos["crit"] = Repo{Remote: "offsite/restic-main"} }, `repos.main.remote: "offsite/restic-main" overlaps repo crit`},
+		{"nested remote", func(c *Config) { c.Repos["crit"] = Repo{Remote: "offsite"} }, "overlaps repo crit"},
+		{"sibling remote", func(c *Config) { c.Repos["crit"] = Repo{Remote: "offsite/restic-main2"} }, ""},
+		{"no image", func(c *Config) { c.Proxy.Image = "" }, "proxy.image: must be pinned"},
+		{"unpinned image", func(c *Config) { c.Proxy.Image = "internxt/webdav:v1.6.10" }, "proxy.image: must be pinned"},
+		{"relative base", func(c *Config) { c.General.BaseDir = "base" }, "general.base_dir"},
+		{"empty base", func(c *Config) { c.General.BaseDir = "" }, "general.base_dir"},
+		{"no paths", func(c *Config) { c.Sets[0].Paths = nil }, "set[0].paths: at least one"},
+		{"relative path", func(c *Config) { c.Sets[0].Paths = []string{"data"} }, "set[0].paths[0]: must be an absolute"},
+		{"unclean path", func(c *Config) { c.Sets[0].Paths = []string{"/srv/x/../etc"} }, "set[0].paths[0]: must be an absolute"},
+		{"trailing slash", func(c *Config) { c.Sets[0].Paths = []string{"/srv/x/"} }, "set[0].paths[0]: must be an absolute"},
+		{"root", func(c *Config) { c.Sets[0].Paths = []string{"/"} }, `overlaps never-backed-up path "/"`},
+		{"etc", func(c *Config) { c.Sets[0].Paths = []string{"/etc"} }, `path "/etc"`},
+		{"under usr", func(c *Config) { c.Sets[0].Paths = []string{"/usr/local"} }, `path "/usr"`},
+		{"root home", func(c *Config) { c.Sets[0].Paths = []string{"/root"} }, `path "/root"`},
+		{"base dir", func(c *Config) { c.Sets[0].Paths = []string{"/srv/internxt-offsite"} }, "never-backed-up"},
+		{"inside base", func(c *Config) { c.Sets[0].Paths = []string{"/srv/internxt-offsite/state"} }, "never-backed-up"},
+		{"secrets", func(c *Config) { c.Sets[1].Paths = []string{"/srv/internxt-offsite/secrets"} }, "set[1].paths[0]"},
+		{"parent of base", func(c *Config) { c.Sets[0].Paths = []string{"/srv"} }, "never-backed-up"},
+		{"sibling of base", func(c *Config) { c.Sets[0].Paths = []string{"/srv/internxt-offsite2"} }, ""},
+		{"bad cron", func(c *Config) { c.Schedule.Run = "30 4 * *" }, "schedule.run: invalid cron"},
+		{"bad verify cron", func(c *Config) { c.Schedule.Verify = "61 * * * *" }, "schedule.verify"},
+		{"bad maintenance cron", func(c *Config) { c.Schedule.Maintenance = "" }, "schedule.maintenance"},
+		{"cron descriptor", func(c *Config) { c.Schedule.Run = "@every 1s" }, "schedule.run: invalid cron"},
+		{"cron tz", func(c *Config) { c.Schedule.Run = "CRON_TZ=UTC 30 4 * * *" }, "schedule.run: invalid cron"},
+		{"cron dom and dow", func(c *Config) { c.Schedule.Maintenance = "0 7 1-7 * 0" }, "cron ORs them"},
+		{"cron dom only", func(c *Config) { c.Schedule.Maintenance = "0 7 1-7 * *" }, ""},
+		{"cron dom step with dow", func(c *Config) { c.Schedule.Maintenance = "0 7 */2 * 0" }, ""},
+		{"cron secret redacted", func(c *Config) { c.Schedule.Run = "https://hc-ping.com/LEAKED x" }, "schedule.run: invalid cron"},
+		{"timetable secret redacted", func(c *Config) { c.Bandwidth.Timetable = "https://u:LEAKED@h" }, "bandwidth.timetable"},
+		{"connections 0", func(c *Config) { c.Bandwidth.Connections = 0 }, "bandwidth.connections"},
+		{"connections 9", func(c *Config) { c.Bandwidth.Connections = 9 }, "bandwidth.connections"},
+		{"connections 8", func(c *Config) { c.Bandwidth.Connections = 8 }, ""},
+		{"bad timetable", func(c *Config) { c.Bandwidth.Timetable = "25 MB" }, "bandwidth.timetable"},
+		{"zero tranche", func(c *Config) { c.Seed.TrancheTarget = 0 }, "seed.tranche_target"},
+		{"negative retention", func(c *Config) { c.Retention.Default.Daily = -1 }, "retention.default.daily: must be >= 0"},
+		{"negative set retention", func(c *Config) { c.Sets[0].Retention = &Keep{Daily: 1, Weekly: -1} }, "set[0].retention.weekly: must be >= 0"},
+		{"zero retention", func(c *Config) { c.Retention.Default = Keep{} }, "retention.default: at least one"},
+		{"set retention zero", func(c *Config) { c.Sets[0].Retention = &Keep{} }, "set[0].retention: at least one"},
+		{"set retention ok", func(c *Config) { c.Sets[0].Retention = &Keep{Daily: 30} }, ""},
+		{"shrink 101", func(c *Config) { c.Sets[0].Sanity.MaxShrinkPct = 101 }, "set[0].sanity.max_shrink_pct"},
+		{"shrink -1", func(c *Config) { c.Sets[0].Sanity.MaxShrinkPct = -1 }, "set[0].sanity.max_shrink_pct"},
+		{"shrink 100", func(c *Config) { c.Sets[0].Sanity.MaxShrinkPct = 100 }, ""},
+		{"min files", func(c *Config) { c.Sets[0].Sanity.MinFiles = -1 }, "set[0].sanity.min_files"},
+		{"min bytes", func(c *Config) { c.Sets[0].Sanity.MinBytes = -1 }, "set[0].sanity.min_bytes"},
+		{"hook timeout", func(c *Config) { c.Sets[0].HookTimeout = 0 }, "set[0].hook_timeout"},
+		{"snapshot", func(c *Config) { c.Sets[0].Snapshot = "zfs" }, "set[0].snapshot"},
+		{"exclude escapes", func(c *Config) { c.Sets[0].ExcludeFile = "../x.exclude" }, "set[0].exclude_file"},
+		{"exclude absolute", func(c *Config) { c.Sets[0].ExcludeFile = "/etc/x.exclude" }, "set[0].exclude_file"},
+		{"pre hook escapes", func(c *Config) { c.Sets[0].PreHook = "etc/../../x.sh" }, "set[0].pre_hook"},
+		{"post hook", func(c *Config) { c.Sets[0].PostHook = "/tmp/x.sh" }, "set[0].post_hook"},
+		{"hooks ok", func(c *Config) { c.Sets[0].PreHook, c.Sets[0].ExcludeFile = "etc/hooks/pre.sh", "etc/x.exclude" }, ""},
+		{"notify type", func(c *Config) { c.Notify.Type = "" }, "notify.type"},
+		{"notify payload", func(c *Config) { c.Notify.Payload = "full" }, "notify.payload"},
+		{"hc no url file", func(c *Config) { c.Notify.Type = "healthchecks" }, "notify.url_file"},
+		{"hc url file outside secrets", func(c *Config) { c.Notify.Type, c.Notify.URLFile = "healthchecks", "etc/hc.url" }, "notify.url_file"},
+		{"hc url file escapes", func(c *Config) { c.Notify.Type, c.Notify.URLFile = "healthchecks", "secrets/../../hc" }, "notify.url_file"},
+		{"hc url file dotdot", func(c *Config) { c.Notify.Type, c.Notify.URLFile = "healthchecks", "secrets/../etc/config.toml" }, "notify.url_file"},
+		{"hc url file is dir", func(c *Config) { c.Notify.Type, c.Notify.URLFile = "healthchecks", "secrets/" }, "notify.url_file"},
+		{"hc ok", func(c *Config) { c.Notify.Type, c.Notify.URLFile = "healthchecks", "secrets/hc.url" }, ""},
+		{"hc url inline", func(c *Config) {
+			c.Notify.Type, c.Notify.URLFile = "healthchecks", "secrets/https://hc-ping.com/uuid"
+		}, "notify.url_file: looks like an inline secret"},
+		{"hc url as url file", func(c *Config) {
+			c.Notify.Type, c.Notify.URLFile = "healthchecks", "https://hc-ping.com/LEAKED"
+		}, "notify.url_file: must be a file under secrets/"},
+		{"secret path", func(c *Config) { c.Sets[0].Paths = []string{"https://u:LEAKED@x"} }, "set[0].paths[0]: must be"},
+		{"age secret key", func(c *Config) { c.Escrow.Recipients = []string{"AGE-SECRET-KEY-1LEAKED"} }, "escrow.recipients[0]: looks like an inline secret"},
+		{"bad recipient", func(c *Config) { c.Escrow.Recipients = []string{"bogus"} }, "escrow.recipients[0]: not an age recipient"},
+		{"recipients ok", func(c *Config) { c.Escrow.Recipients = []string{"age1qexample", "age1yubikey1qexample"} }, ""},
+		{"url with password", func(c *Config) { c.Proxy.Image = "https://u:p@registry/x" }, "proxy.image: looks like an inline secret"},
+		{"secret in repo", func(c *Config) { c.Repos["crit"] = Repo{Remote: "hc-ping.com"} }, "repos.crit.remote: looks like"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := base()
+			tt.edit(c)
+			err := c.Validate()
+			switch {
+			case tt.want == "" && err != nil:
+				t.Errorf("unexpected error: %v", err)
+			case tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)):
+				t.Errorf("error = %v, want %q", err, tt.want)
+			case err != nil && strings.Contains(err.Error(), "LEAKED"):
+				t.Errorf("error leaks the secret: %v", err)
+			}
+		})
+	}
+}
+
+func TestCheckTimetable(t *testing.T) {
+	tests := []struct {
+		in string
+		ok bool
+	}{
+		{"25M", true},
+		{"512k", true},
+		{"off", true},
+		{"1.5M", true},
+		{"10M:off", true},
+		{"00:00,25M", true},
+		{"00:00,25M 08:00,10M:off 23:30,off", true},
+		{"", false},
+		{"25MB", false},
+		{"-1M", false},
+		{"1M:2M:3M", false},
+		{"24:00,25M", false},
+		{"8:00,25M", false},
+		{"08:60,25M", false},
+		{"08:00,25M,1M", false},
+		{"08:00,", false},
+		{"25M 08:00,10M", false},
+		{"Mon-08:00,10M", false},
+	}
+	for _, tt := range tests {
+		if err := checkTimetable(tt.in); (err == nil) != tt.ok {
+			t.Errorf("checkTimetable(%q) = %v, want ok=%v", tt.in, err, tt.ok)
+		}
+	}
+}
+
+func TestLine(t *testing.T) {
+	v := &checker{lines: map[string]int{"set[1]": 20, "set[1].paths": 22, "general.base_dir": 2}}
+	for key, want := range map[string]int{
+		"set[1].paths[3]": 22, "set[1].repo": 20, "set[2].name": 0, "general.base_dir": 2, "notify.type": 0,
+	} {
+		if got := v.line(key); got != want {
+			t.Errorf("line(%q) = %d, want %d", key, got, want)
+		}
+	}
+}

@@ -22,3 +22,7 @@ PLAN.md
 *.log
 *.tar.gz
 *.tgz
+
+# Local tools and build output
+.tools/
+bin/

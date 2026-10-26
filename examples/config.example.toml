@@ -1,0 +1,52 @@
+# Example config. Copy it, replace the <placeholders>, and keep secrets in files under secrets/.
+
+[general]
+base_dir = "/srv/internxt-offsite"  # absolute; the tool never backs this up
+
+[proxy]
+image = "internxt/webdav:v1.6.10@sha256:<digest>"  # pin the digest
+trash_mode = true
+
+[repos.crit]
+remote = "offsite/restic-crit"  # folder inside the Internxt drive
+
+[repos.main]
+remote = "offsite/restic-main"
+
+[schedule]
+run = "30 4 * * *"
+verify = "0 6 * * 0"
+maintenance = "0 7 * * 0"  # forget, prune, drill on the first Sunday (tick adds day <= 7; cron ORs the day fields)
+
+[bandwidth]
+timetable = "00:00,25M"  # rclone --bwlimit syntax
+connections = 2
+
+[seed]
+tranche_target = "20h"  # of measured upload rate
+
+[retention.default]
+daily = 14
+weekly = 4
+monthly = 12
+yearly = 2
+
+[[set]]
+name = "app"
+repo = "main"
+order = 2
+paths = ["/srv/<app-upload-location>"]  # must match the paths spelled in exclude_file
+exclude_file = "etc/app.exclude"  # relative to base_dir
+snapshot = "btrfs"
+pre_hook = "etc/hooks/app-pre.sh"
+post_hook = "etc/hooks/app-post.sh"
+sanity = { min_files = 1000, max_shrink_pct = 10 }
+
+[notify]
+type = "healthchecks"
+url_file = "secrets/hc.url"
+payload = "exit-code"
+
+[escrow]
+# age1... or age1yubikey1... public keys; uncomment and fill in.
+# recipients = ["age1yubikey1<key-1>", "age1yubikey1<key-2>"]
