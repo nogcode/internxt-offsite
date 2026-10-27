@@ -1,0 +1,8 @@
+#!/bin/sh
+# Fake restic: drops the global -r/-o flags, appends the rest as one line to
+# $FAKE_DIR/log, prints $FAKE_DIR/<subcommand>.out and exits with the number
+# in $FAKE_DIR/<subcommand>.exit (default 0).
+while [ "$1" = -r ] || [ "$1" = -o ]; do shift 2; done
+echo "$*" >>"$FAKE_DIR/log"
+[ -f "$FAKE_DIR/$1.out" ] && cat "$FAKE_DIR/$1.out"
+exit "$(cat "$FAKE_DIR/$1.exit" 2>/dev/null || echo 0)"

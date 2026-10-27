@@ -25,6 +25,7 @@ type Config struct {
 	Sets      []Set           `toml:"set"`
 	Notify    Notify          `toml:"notify"`
 	Escrow    Escrow          `toml:"escrow"`
+	Verify    Verify          `toml:"verify"`
 }
 
 type General struct {
@@ -134,6 +135,7 @@ func Default() *Config {
 		Seed:      Seed{TrancheTarget: Duration(20 * time.Hour)},
 		Retention: Retention{Default: Keep{Daily: 14, Weekly: 4, Monthly: 12, Yearly: 2}},
 		Notify:    Notify{Payload: "exit-code"},
+		Verify:    defaultVerify(),
 	}
 }
 

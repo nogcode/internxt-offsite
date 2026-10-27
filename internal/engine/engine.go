@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -73,8 +74,9 @@ func New(c *config.Config, repo string) (*Engine, error) {
 	}, nil
 }
 
-// args returns the global restic flags followed by sub. Only a mutating
-// profile (unlock, forget, prune) lets rclone delete; everything else goes through --append-only.
+// args returns the global restic flags followed by sub. Only the mutating
+// profile (forget, prune) lets rclone delete; everything else goes through --append-only,
+// which still lets restic delete files under locks/ (unlock, exclusive locks).
 func (e *Engine) args(mutating bool, sub ...string) []string {
 	serve := "serve restic --stdio"
 	if !mutating {
@@ -290,9 +292,10 @@ func (e *Engine) Check(ctx context.Context, args ...string) ([]byte, error) {
 	return e.output(ctx, false, append([]string{"check"}, args...)...)
 }
 
-// Unlock removes stale locks only (plain restic unlock, never --remove-all).
+// Unlock removes stale locks only (plain restic unlock, never --remove-all);
+// append-only suffices, so the daily run never gets delete rights.
 func (e *Engine) Unlock(ctx context.Context) error {
-	return e.run(ctx, true, io.Discard, "unlock")
+	return e.run(ctx, false, io.Discard, "unlock")
 }
 
 // Forget runs restic forget with args under the mutating profile.
@@ -300,9 +303,10 @@ func (e *Engine) Forget(ctx context.Context, args ...string) ([]byte, error) {
 	return e.output(ctx, true, append([]string{"forget"}, args...)...)
 }
 
-// Prune runs restic prune with args under the mutating profile.
+// Prune runs restic prune with args under the mutating profile; a --dry-run
+// deletes only its own lock, so it goes through append-only.
 func (e *Engine) Prune(ctx context.Context, args ...string) ([]byte, error) {
-	return e.output(ctx, true, append([]string{"prune"}, args...)...)
+	return e.output(ctx, !slices.Contains(args, "--dry-run"), append([]string{"prune"}, args...)...)
 }
 
 // Cat streams restic cat args (e.g. "pack", id) to w.

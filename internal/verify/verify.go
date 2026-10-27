@@ -1,0 +1,396 @@
+// Package verify proves what reached Internxt: read-back of every uploaded
+// file (sha256 == name), restic's structural check, the weekly data-subset
+// rotation and the restore drill (ADR-002 §9). Nothing here deletes remote data.
+package verify
+
+import (
+	"bufio"
+	"bytes"
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"hash"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/NGarate/internxt-offsite/internal/config"
+	"github.com/NGarate/internxt-offsite/internal/engine"
+	"github.com/NGarate/internxt-offsite/internal/exitcode"
+	"github.com/NGarate/internxt-offsite/internal/state"
+)
+
+// ErrMismatch means a remote file's sha256 is not its name: corruption or
+// truncation behind the proxy. It is critical; the file is never deleted here.
+var ErrMismatch = errors.New("read-back: sha256 differs from the file name")
+
+// ErrLag means packs stayed unverified longer than verify.seed_lag_weeks.
+var ErrLag = errors.New("read-back: packs unverified longer than verify.seed_lag_weeks")
+
+// Critical reports whether err must be notified as critical (a read-back mismatch).
+func Critical(err error) bool { return errors.Is(err, ErrMismatch) }
+
+const week = 7 * 24 * time.Hour
+
+var idRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// Repo verifies one repo. New fills every field; tests may override them.
+type Repo struct {
+	Name     string
+	Engine   *engine.Engine // restic for list, check, snapshots and restore; its Rclone and Env for downloads
+	Remote   string         // rclone path of the repo, "inxt:<repos.remote>"
+	BaseDir  string
+	StateDir string
+	Verify   config.Verify
+}
+
+func New(c *config.Config, repo string) (*Repo, error) {
+	e, err := engine.New(c, repo)
+	if err != nil {
+		return nil, fmt.Errorf("verify: %w", err)
+	}
+	return &Repo{
+		Name:     repo,
+		Engine:   e,
+		Remote:   "inxt:" + c.Repos[repo].Remote,
+		BaseDir:  c.General.BaseDir,
+		StateDir: state.Dir(c.General.BaseDir),
+		Verify:   c.Verify,
+	}, nil
+}
+
+// rclone runs rclone with the engine's environment (RCLONE_CONFIG) and its
+// bandwidth and rate limits. A failure is a transport error unless rclone
+// reports the object missing (exit 3 or 4).
+func (r *Repo) rclone(ctx context.Context, stdout io.Writer, args ...string) error {
+	e := r.Engine
+	// same limits as the engine's serve restic: Internxt rate-limits, and downloads share the line
+	args = append(args, "--bwlimit", e.BWLimit, "--timeout", "15m", "--contimeout", "1m",
+		"--low-level-retries", "10", "--tpslimit", "3", "--tpslimit-burst", "3")
+	cmd := exec.CommandContext(ctx, e.Rclone, args...) //nolint:gosec // fixed binary, args built here
+	cmd.Env = e.Env
+	cmd.Stdout = stdout
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	cmd.WaitDelay = time.Minute
+	err := cmd.Run()
+	if err == nil {
+		return nil
+	}
+	msg := strings.TrimSpace(stderr.String())
+	if len(msg) > 4<<10 {
+		msg = msg[len(msg)-4<<10:]
+	}
+	err = fmt.Errorf("rclone %s: %w\n%s", args[0], err, msg)
+	var ee *exec.ExitError
+	if ctx.Err() == nil && errors.As(err, &ee) && (ee.ExitCode() == 3 || ee.ExitCode() == 4) {
+		return &exitcode.Error{Code: exitcode.Fail, Err: err}
+	}
+	return &exitcode.Error{Code: exitcode.Transport, Err: err}
+}
+
+// Pack is one file under data/ as the proxy lists it.
+type Pack struct {
+	ID   string
+	Size int64     // declared size (the client's Content-Length)
+	Time time.Time // upload time
+}
+
+// Packs lists data/, oldest first. It reads the same listing as "restic list
+// packs", plus the sizes and times the seed budget and lag need.
+// shortcut: Time is the proxy's modification time, assumed to be the upload time; track first-seen locally if the proxy ever reports source mtimes.
+func (r *Repo) Packs(ctx context.Context) ([]Pack, error) {
+	var out bytes.Buffer
+	if err := r.rclone(ctx, &out, "lsjson", "-R", "--files-only", "--no-mimetype", r.Remote+"/data"); err != nil {
+		return nil, fmt.Errorf("list packs of %s: %w", r.Name, err)
+	}
+	var items []struct {
+		Path    string
+		Size    int64
+		ModTime time.Time
+	}
+	if err := json.Unmarshal(out.Bytes(), &items); err != nil {
+		return nil, fmt.Errorf("list packs of %s: %w", r.Name, err)
+	}
+	var packs []Pack
+	for _, it := range items {
+		id := filepath.Base(it.Path)
+		if idRE.MatchString(id) && it.Path == id[:2]+"/"+id {
+			packs = append(packs, Pack{ID: id, Size: it.Size, Time: it.ModTime})
+		}
+	}
+	slices.SortFunc(packs, func(a, b Pack) int { return cmp.Or(a.Time.Compare(b.Time), strings.Compare(a.ID, b.ID)) })
+	return packs, nil
+}
+
+func (r *Repo) verifiedPath() string {
+	return filepath.Join(r.StateDir, "verified-packs-"+r.Name+".txt")
+}
+
+// metaPath lists the index and snapshot IDs already read back: only new ones are read (ADR-002 §9).
+func (r *Repo) metaPath() string {
+	return filepath.Join(r.StateDir, "verified-meta-"+r.Name+".txt")
+}
+
+func (r *Repo) sweptPath() string { return filepath.Join(r.StateDir, "read-back-swept-"+r.Name) }
+
+// Swept reports whether a read-back after the seed's last tranche left nothing
+// unverified (MarkSwept). Until then the read-back stays the budgeted sweep, so
+// the backlog of the seed is not downloaded in one run.
+func (r *Repo) Swept() (bool, error) {
+	_, err := os.Stat(r.sweptPath())
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func (r *Repo) MarkSwept() error { return state.WriteFile(r.sweptPath(), nil) }
+
+// unverified returns the packs not in state/verified-packs-<repo>.txt, oldest first.
+func (r *Repo) unverified(ctx context.Context) ([]Pack, []Pack, error) {
+	packs, err := r.Packs(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	done, err := readIDs(r.verifiedPath())
+	if err != nil {
+		return nil, nil, err
+	}
+	return packs, slices.DeleteFunc(slices.Clone(packs), func(p Pack) bool { return done[p.ID] }), nil
+}
+
+// SeedComplete reports whether every listed pack has been read back; seed-complete requires it.
+func (r *Repo) SeedComplete(ctx context.Context) (bool, error) {
+	_, todo, err := r.unverified(ctx)
+	return len(todo) == 0, err
+}
+
+// ReadBackResult is what one ReadBack did.
+type ReadBackResult struct {
+	Packs      int       // packs read back
+	Bytes      int64     // their listed bytes
+	Meta       int       // index and snapshot files read back
+	Unverified int       // packs still unverified afterwards
+	Oldest     time.Time // upload time of the oldest of them; zero when none
+	Mismatches []string  // repo-relative paths whose sha256 is not their name
+}
+
+// ReadBack downloads every unverified pack, or during the seed the oldest
+// ones up to the daily budget, plus every index and snapshot file not read
+// back before, and checks sha256 == name. Verified IDs are appended to the state files at once.
+// It keeps going past a mismatch and then returns ErrMismatch (exit 1,
+// Critical); ErrLag joins it when a pack is unverified past seed_lag_weeks.
+// shortcut: the seed budget applies per call; the daily run calls it once a day.
+func (r *Repo) ReadBack(ctx context.Context, seed bool, now time.Time) (*ReadBackResult, error) {
+	packs, unverified, err := r.unverified(ctx)
+	if err != nil {
+		return nil, err
+	}
+	todo := unverified
+	res := &ReadBackResult{}
+	if seed {
+		perDay, err := r.Verify.SeedDailyBytes()
+		if err != nil {
+			return nil, fmt.Errorf("verify.seed_daily_gb: %w", err)
+		}
+		todo = pick(unverified, cmp.Or(perDay, avgUpload(packs, now)))
+	}
+	f, err := openAppend(r.verifiedPath())
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	metaDone, err := readIDs(r.metaPath())
+	if err != nil {
+		return nil, err
+	}
+	fm, err := openAppend(r.metaPath())
+	if err != nil {
+		return nil, err
+	}
+	defer fm.Close()
+	done := map[string]bool{}
+	// a transport failure stops the reads; mismatches found before it are still reported
+	readErr := func() error {
+		for _, p := range todo {
+			path := "data/" + p.ID[:2] + "/" + p.ID
+			ok, err := r.matches(ctx, path, p.ID)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				res.Mismatches = append(res.Mismatches, path)
+				continue
+			}
+			if _, err := f.WriteString(p.ID + "\n"); err != nil {
+				return fmt.Errorf("verified packs: %w", err)
+			}
+			if err := f.Sync(); err != nil { // a recorded ID is never read back again
+				return fmt.Errorf("verified packs: %w", err)
+			}
+			done[p.ID] = true
+			res.Packs++
+			res.Bytes += p.Size
+		}
+		for _, kind := range []string{"index", "snapshots"} {
+			ids, err := r.Engine.List(ctx, kind)
+			if err != nil {
+				return fmt.Errorf("read-back %s: %w", r.Name, err)
+			}
+			for _, id := range ids {
+				if metaDone[id] {
+					continue
+				}
+				path := kind + "/" + id
+				ok, err := r.matches(ctx, path, id)
+				if err != nil {
+					return err
+				}
+				res.Meta++
+				if !ok {
+					res.Mismatches = append(res.Mismatches, path)
+					continue
+				}
+				if _, err := fm.WriteString(id + "\n"); err != nil {
+					return fmt.Errorf("verified meta: %w", err)
+				}
+			}
+		}
+		return nil
+	}()
+	errs := []error{readErr}
+	if len(res.Mismatches) > 0 {
+		errs = append(errs, &exitcode.Error{Code: exitcode.Fail,
+			Err: fmt.Errorf("repo %s: %w: %s", r.Name, ErrMismatch, strings.Join(res.Mismatches, ", "))})
+	}
+	lagged := 0
+	for _, p := range unverified {
+		if done[p.ID] {
+			continue
+		}
+		if res.Oldest.IsZero() {
+			res.Oldest = p.Time
+		}
+		res.Unverified++
+		if now.Sub(p.Time) > time.Duration(r.Verify.SeedLagWeeks)*week {
+			lagged++
+		}
+	}
+	if lagged > 0 {
+		errs = append(errs, &exitcode.Error{Code: exitcode.Fail,
+			Err: fmt.Errorf("repo %s: %w: %d pack(s), oldest uploaded %s", r.Name, ErrLag, lagged, res.Oldest.Format(time.DateOnly))})
+	}
+	return res, errors.Join(errs...)
+}
+
+// pick returns the oldest packs whose sizes fit budget, and always at least
+// one so a sweep moves even when one pack exceeds the budget.
+func pick(packs []Pack, budget int64) []Pack {
+	var sum int64
+	for i, p := range packs {
+		if sum += p.Size; i > 0 && sum > budget {
+			return packs[:i]
+		}
+	}
+	return packs
+}
+
+// avgUpload is the daily average of the bytes of the packs uploaded in the 7 days before now.
+func avgUpload(packs []Pack, now time.Time) int64 {
+	var sum int64
+	for _, p := range packs {
+		if now.Sub(p.Time) < week {
+			sum += p.Size
+		}
+	}
+	return sum / 7
+}
+
+// matches streams the remote file at path through sha256 and compares it with id.
+// A body that ends before its declared length is read once more: a proxy that
+// died mid-read also ends it early. Ending early again at the same byte is a
+// truncated file (a mismatch); anything else is the transport's failure.
+func (r *Repo) matches(ctx context.Context, path, id string) (bool, error) {
+	short := int64(-1) // bytes before the first early end
+	for {
+		h := &counted{Hash: sha256.New()}
+		err := r.rclone(ctx, h, "cat", r.Remote+"/"+path)
+		switch {
+		case err == nil:
+			return hex.EncodeToString(h.Sum(nil)) == id, nil
+		case ctx.Err() == nil && strings.Contains(err.Error(), "unexpected EOF") && h.n == short:
+			return false, nil
+		case ctx.Err() == nil && strings.Contains(err.Error(), "unexpected EOF") && short < 0:
+			short = h.n
+			continue
+		}
+		return false, fmt.Errorf("read-back %s %s: %w", r.Name, path, err)
+	}
+}
+
+// counted is a hash that counts the bytes written to it.
+type counted struct {
+	hash.Hash
+	n int64
+}
+
+func (c *counted) Write(p []byte) (int, error) {
+	c.n += int64(len(p))
+	return c.Hash.Write(p)
+}
+
+// readIDs reads one ID per line; a missing file is empty and a torn last line is ignored.
+func readIDs(path string) (map[string]bool, error) {
+	f, err := os.Open(path) //nolint:gosec // path is built from base_dir
+	if errors.Is(err, fs.ErrNotExist) {
+		return map[string]bool{}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("verified packs: %w", err)
+	}
+	defer f.Close()
+	ids := map[string]bool{}
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		if idRE.Match(sc.Bytes()) {
+			ids[sc.Text()] = true
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return nil, fmt.Errorf("verified packs: %w", err)
+	}
+	return ids, nil
+}
+
+// openAppend opens path for appending (0600), creating its directory 0700.
+func openAppend(path string) (*os.File, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, fmt.Errorf("state: %w", err)
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600) //nolint:gosec // path is built from base_dir
+	if err != nil {
+		return nil, fmt.Errorf("state: %w", err)
+	}
+	return f, nil
+}
+
+// Check runs restic check --with-cache: metadata consistency, not content.
+// It goes through the append-only profile; its exclusive lock works there
+// because serve restic --append-only still lets restic delete its own lock.
+func (r *Repo) Check(ctx context.Context) error {
+	if _, err := r.Engine.Check(ctx, "--with-cache"); err != nil {
+		return fmt.Errorf("check %s: %w", r.Name, err)
+	}
+	return nil
+}

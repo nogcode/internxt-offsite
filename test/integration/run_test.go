@@ -69,6 +69,9 @@ remote = "offsite/restic-crit"
 remote = "offsite/restic-main"
 [bandwidth]
 timetable = "TT"
+[schedule]
+run = "0 0 1 1 *" # the seed window then ends next Jan 1, whenever the test runs
+verify = "0 0 2 1 *" # after that window: no verify inside the seed run
 [[set]]
 name = "crit"
 repo = "crit"
@@ -143,6 +146,7 @@ exit 0
 		// one canned answer serves both CLI probes of doctor: list and config
 		`FAKE_DOCKER_OUT={"success":true,"list":{"folders":[],"files":[]},"config":{"Used space":"1.00 GB","Available space":"10.00 TB"}}`,
 		"INTERNXT_OFFSITE_PROXY_URL=http://"+addr+"/",
+		"INTERNXT_OFFSITE_WATCHDOG=1s,10s",
 	)
 	return &runCLI{t: t, bin: bin, cfg: cfg, env: env}, base, src
 }
@@ -277,21 +281,23 @@ func TestRun(t *testing.T) {
 	_ = os.Remove(filepath.Join(state, "pre-kill"))
 	dav.kill()
 
-	if os.Getenv("IXO_SLOW") == "" {
-		t.Log("skipping proxy kill mid-upload (restic and rclone retried 43+ min in the last measurement, past a 45 min test timeout: open decision, watchdog or tighter rclone timeouts); IXO_SLOW=1 runs it")
-		return
-	}
+	// proxy killed mid-upload: restic and rclone alone retry 20-45 min; the watchdog stops them
 	dav = engStartStandIn(t, filepath.Join(base, "bin", "rclone"), remote, addr, "offsite", runPass)
+	runHooksLog(t, base) // so the wait below sees this run's pre hook
 	cmd = x.cmd(slowCfg, "run", "main")
+	var killOut strings.Builder
+	cmd.Stdout, cmd.Stderr = &killOut, &killOut
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
 	runWaitFor(t, filepath.Join(state, "hooks.log"), "pre")
 	time.Sleep(3 * time.Second)
 	dav.kill()
+	start = time.Now()
 	err = cmd.Wait()
-	if !errors.As(err, &ee) || ee.ExitCode() != 10 {
-		t.Fatalf("proxy killed mid-upload: %v, want exit 10", err)
+	t.Logf("proxy killed mid-upload: exit after %s\n%s", time.Since(start), killOut.String())
+	if !errors.As(err, &ee) || ee.ExitCode() != 10 || !strings.Contains(killOut.String(), "watchdog: proxy unreachable") {
+		t.Fatalf("proxy killed mid-upload: %v, want exit 10 from the watchdog", err)
 	}
 }
 

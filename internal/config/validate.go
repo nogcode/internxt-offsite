@@ -15,11 +15,13 @@ import (
 )
 
 var (
-	nameRE   = regexp.MustCompile(`^[a-z0-9-]+$`)
-	rateRE   = regexp.MustCompile(`^(?i:off|\d+(\.\d+)?[bkmgtp]?)$`)
-	hhmmRE   = regexp.MustCompile(`^([01]\d|2[0-3]):[0-5]\d$`)
-	secretRE = regexp.MustCompile(`(?i)\S*(hc-ping\.com|AGE-SECRET-KEY-|://[^/@\s]*:[^/@\s]*@)\S*`)
-	ageRE    = regexp.MustCompile(`^age1(yubikey1)?[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+$`)
+	nameRE = regexp.MustCompile(`^[a-z0-9-]+$`)
+	// reservedTags are seed.TagPartial, seed.TagComplete and retention.KeepTag: a set named so would select other sets' snapshots in forget
+	reservedTags = []string{"seed-partial", "seed-complete", "pre-upgrade"}
+	rateRE       = regexp.MustCompile(`^(?i:off|\d+(\.\d+)?[bkmgtp]?)$`)
+	hhmmRE       = regexp.MustCompile(`^([01]\d|2[0-3]):[0-5]\d$`)
+	secretRE     = regexp.MustCompile(`(?i)\S*(hc-ping\.com|AGE-SECRET-KEY-|://[^/@\s]*:[^/@\s]*@)\S*`)
+	ageRE        = regexp.MustCompile(`^age1(yubikey1)?[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+$`)
 )
 
 // redact hides secret-looking tokens; errors reach logs and terminals.
@@ -127,6 +129,7 @@ func (c *Config) validate(file string, lines map[string]int) error {
 		v.add("seed.tranche_target", "must be a positive duration")
 	}
 	v.keep("retention.default", c.Retention.Default)
+	v.verify(c)
 
 	if len(c.Sets) == 0 {
 		v.add("set", "at least one [[set]] is required")
@@ -136,6 +139,8 @@ func (c *Config) validate(file string, lines map[string]int) error {
 		k := fmt.Sprintf("set[%d]", i)
 		if !nameRE.MatchString(s.Name) {
 			v.add(k+".name", "must match [a-z0-9-]+, got %q", s.Name)
+		} else if slices.Contains(reservedTags, s.Name) {
+			v.add(k+".name", "%q is a tag the tool sets itself", s.Name)
 		} else if seen[s.Name] {
 			v.add(k+".name", "duplicate set name %q", s.Name)
 		}

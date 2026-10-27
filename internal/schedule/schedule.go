@@ -1,0 +1,167 @@
+// Package schedule decides what tick runs (cron slots with one collapsed
+// catch-up, retries after aborts, the seed window) and holds the action locks.
+package schedule
+
+import (
+	"errors"
+	"fmt"
+	"path/filepath"
+	"time"
+
+	"github.com/robfig/cron/v3"
+
+	"github.com/NGarate/internxt-offsite/internal/config"
+	"github.com/NGarate/internxt-offsite/internal/exitcode"
+	"github.com/NGarate/internxt-offsite/internal/state"
+)
+
+// Action names, also the keys of schedule.json. Due returns them in this priority order.
+const (
+	Run         = "run"
+	Verify      = "verify"
+	Maintenance = "maintenance"
+)
+
+const (
+	retryDelay         = 30 * time.Minute
+	maxAborts          = 3 // transport aborts per scheduled slot before giving up (ADR-002 exit table)
+	maintenanceCatchUp = 7 * 24 * time.Hour
+	windowMargin       = time.Hour // seed tranches stop 1 h before the next run (04:30 -> 03:30)
+	futureSlack        = 24 * time.Hour
+)
+
+// Action is one thing tick must run now.
+type Action struct {
+	Name        string
+	Connections int  // rclone transfers for this attempt
+	Retry       bool // a retry of the last attempt, not a new scheduled slot
+}
+
+// ActionState is the last finished attempt of an action and its pending retry.
+type ActionState struct {
+	LastStart        time.Time `json:"last_start,omitzero"`
+	LastFinish       time.Time `json:"last_finish,omitzero"`
+	LastResult       int       `json:"last_result"`
+	NextRetry        time.Time `json:"next_retry,omitzero"`
+	RetryConnections int       `json:"retry_connections,omitzero"`
+	Aborts           int       `json:"aborts,omitzero"` // transport aborts since the last scheduled start
+	LockRetried      bool      `json:"lock_retried,omitzero"`
+}
+
+// State is <base_dir>/state/schedule.json, keyed by action name.
+type State map[string]ActionState
+
+// Path returns the schedule state file for base_dir.
+func Path(baseDir string) string { return filepath.Join(state.Dir(baseDir), "schedule.json") }
+
+// Load reads the schedule state; a missing file is an empty state.
+func Load(baseDir string) (State, error) {
+	st := State{}
+	if err := state.Read(Path(baseDir), &st); err != nil {
+		return nil, err
+	}
+	if st == nil { // the file held "null"
+		st = State{}
+	}
+	return st, nil
+}
+
+// Save writes the schedule state atomically (0600).
+func Save(baseDir string, st State) error { return state.Write(Path(baseDir), st) }
+
+// Due returns the actions to run at now, in priority order run > verify >
+// maintenance. Call it under the tick lock, run the actions one after the
+// other and Record each. An action is due once when a scheduled slot passed
+// since its last start (missed slots collapse into one catch-up), or when its
+// retry time passed. Maintenance only counts slots on days 1-7 within the
+// last 7 days, and never while seeding (nothing is deleted during the seed).
+func Due(now time.Time, c *config.Config, st State, seeding bool) ([]Action, error) {
+	var due []Action
+	for _, a := range []struct{ name, expr string }{
+		{Run, c.Schedule.Run},
+		{Verify, c.Schedule.Verify},
+		{Maintenance, c.Schedule.Maintenance},
+	} {
+		if a.name == Maintenance && seeding {
+			continue
+		}
+		sched, err := cron.ParseStandard(a.expr)
+		if err != nil {
+			return nil, fmt.Errorf("schedule.%s: %w", a.name, err)
+		}
+		s := st[a.name]
+		switch {
+		case slotPassed(sched, a.name == Maintenance, s.LastStart, now):
+			due = append(due, Action{Name: a.name, Connections: c.Bandwidth.Connections})
+		case !s.NextRetry.IsZero() && !now.Before(s.NextRetry):
+			due = append(due, Action{Name: a.name, Connections: s.RetryConnections, Retry: true})
+		}
+	}
+	return due, nil
+}
+
+// slotPassed reports whether a scheduled time lies in (last, now].
+// shortcut: a slot inside a DST gap is skipped and one inside the repeated
+// hour fires twice (robfig/cron); fine for the 04:30 default, revisit if a
+// schedule between 02:00 and 03:00 local is ever needed.
+func slotPassed(sched cron.Schedule, firstWeek bool, last, now time.Time) bool {
+	// recorded under a clock far ahead: as never run, else nothing is due until then. Up to a day
+	// ahead is kept: the seed run records its Sunday verify at the window end (≤ 23 h ahead).
+	if last.After(now.Add(futureSlack)) {
+		last = time.Time{}
+	}
+	from := last.In(now.Location()) // cron works in the time's zone; JSON decodes a fixed offset, wrong across DST
+	if !firstWeek {
+		n := sched.Next(from)
+		return !n.IsZero() && !n.After(now) // zero: the expression never fires
+	}
+	if lim := now.Add(-maintenanceCatchUp); from.Before(lim) {
+		from = lim
+	}
+	for t := sched.Next(from); !t.IsZero() && !t.After(now); t = sched.Next(t) {
+		if t.Day() <= 7 { // cron ORs day-of-month with day-of-week, so config cannot say "first Sunday"
+			return true
+		}
+	}
+	return false
+}
+
+// Record stores a finished attempt of a (from Due) with its exit code and plans
+// the retry: after exitcode.Transport one retry 30 min later with one
+// connection less (min 1), until 3 aborts in the slot; after exitcode.Locked
+// one retry 30 min later. Anything else waits for the next scheduled slot.
+func Record(st State, a Action, start, finish time.Time, code int) {
+	s := st[a.Name]
+	if !a.Retry { // a new slot gets a fresh retry budget
+		s.Aborts, s.LockRetried = 0, false
+	}
+	s.LastStart, s.LastFinish, s.LastResult = start, finish, code
+	s.NextRetry, s.RetryConnections = time.Time{}, 0
+	switch code {
+	case exitcode.Transport:
+		s.Aborts++
+		if s.Aborts < maxAborts {
+			s.NextRetry, s.RetryConnections = finish.Add(retryDelay), max(1, a.Connections-1)
+		}
+	case exitcode.Locked:
+		if !s.LockRetried {
+			s.LockRetried = true
+			s.NextRetry, s.RetryConnections = finish.Add(retryDelay), a.Connections
+		}
+	}
+	st[a.Name] = s
+}
+
+// WindowEnd is when a seed run started at now must stop admitting tranches:
+// the next scheduled run minus 1 h. It may lie before now (window closed).
+func WindowEnd(now time.Time, c *config.Config) (time.Time, error) {
+	sched, err := cron.ParseStandard(c.Schedule.Run)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("schedule.run: %w", err)
+	}
+	n := sched.Next(now)
+	if n.IsZero() {
+		return time.Time{}, errors.New("schedule.run: expression never fires")
+	}
+	return n.Add(-windowMargin), nil
+}

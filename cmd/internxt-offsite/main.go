@@ -49,8 +49,6 @@ var commands = map[string]func(c *config.Config, args []string) error{
 	"proxy":  cmdProxy,
 }
 
-var errNotImplemented = errors.New("not implemented")
-
 func main() {
 	os.Exit(run(os.Args[1:], os.Stderr))
 }

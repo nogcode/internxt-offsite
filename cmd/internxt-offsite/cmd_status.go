@@ -1,7 +1,184 @@
 package main
 
-import "github.com/NGarate/internxt-offsite/internal/config"
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
 
-func cmdStatus(_ *config.Config, _ []string) error {
-	return errNotImplemented
+	"github.com/NGarate/internxt-offsite/internal/config"
+	"github.com/NGarate/internxt-offsite/internal/schedule"
+	"github.com/NGarate/internxt-offsite/internal/seed"
+	"github.com/NGarate/internxt-offsite/internal/state"
+	"github.com/NGarate/internxt-offsite/internal/transport"
+	"github.com/NGarate/internxt-offsite/internal/tripwire"
+	"github.com/NGarate/internxt-offsite/internal/verify"
+)
+
+// quotaTimeout bounds the one live probe; status must answer when the proxy is down.
+const quotaTimeout = 30 * time.Second
+
+func cmdStatus(c *config.Config, args []string) error {
+	if len(args) > 0 {
+		return usageError("usage: status")
+	}
+	if _, err := os.Stat(c.General.BaseDir); err != nil { //nolint:gosec // base_dir from the validated config
+		return fmt.Errorf("status: base_dir: %w", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), quotaTimeout)
+	defer cancel()
+	return status(ctx, c, os.Stdout)
+}
+
+// status prints local state only, plus the quota from the running proxy.
+// It names sets and repos but never secrets or URLs.
+func status(ctx context.Context, c *config.Config, w io.Writer) error {
+	base := c.General.BaseDir
+	now := time.Now()
+	when := func(t time.Time) string {
+		if t.IsZero() {
+			return "never"
+		}
+		return t.Local().Format("2006-01-02 15:04")
+	}
+
+	st, err := schedule.Load(base)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(w, "schedule:")
+	for _, a := range []string{schedule.Run, schedule.Verify, schedule.Maintenance} {
+		s := st[a]
+		line := fmt.Sprintf("  %-12s last %s", a, when(s.LastStart))
+		if !s.LastStart.IsZero() {
+			line += fmt.Sprintf(", %s, exit %d", s.LastFinish.Sub(s.LastStart).Round(time.Second), s.LastResult)
+		}
+		if !s.NextRetry.IsZero() {
+			line += fmt.Sprintf(", retry at %s with %d connection(s)", when(s.NextRetry), s.RetryConnections)
+		}
+		fmt.Fprintln(w, line)
+	}
+
+	reports, err := latestReports(base)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(w, "last reports:")
+	for _, a := range slices.Sorted(maps.Keys(reports.byAction)) {
+		r := reports.byAction[a]
+		fmt.Fprintf(w, "  %-12s %s, exit %d\n", a, when(r.End), r.ExitCode)
+	}
+
+	fmt.Fprintln(w, "seed:")
+	store := seed.Store{BaseDir: base}
+	var orphans int64
+	for _, s := range c.Sets {
+		ss, err := store.State(s.Name)
+		if err != nil {
+			return err
+		}
+		orphans += ss.OrphanBytes
+		switch {
+		case ss.N == 0:
+			fmt.Fprintf(w, "  set %-10s not planned\n", s.Name)
+		case ss.K >= ss.N:
+			fmt.Fprintf(w, "  set %-10s seed-complete (%d/%d)\n", s.Name, ss.K, ss.N)
+		default:
+			fmt.Fprintf(w, "  set %-10s tranche %d/%d landed\n", s.Name, ss.K, ss.N)
+		}
+	}
+	fmt.Fprintf(w, "  orphan budget: %.1f GiB estimated in cut tranches (freed by the first prune)\n", gibs(orphans))
+
+	// shortcut: quota from the running proxy or the newest report; add a cached probe if status must work offline with fresh numbers.
+	p, err := newProxy(c)
+	if err == nil {
+		var u transport.Usage
+		if u, err = p.ConfigUsage(ctx); err == nil {
+			fmt.Fprintf(w, "quota: %.1f of %.1f GiB used (%d%%)\n", gibs(u.Used), gibs(u.Limit), percent(u.Used, u.Limit))
+		}
+	}
+	if err != nil {
+		if q := reports.quota; q != nil {
+			fmt.Fprintf(w, "quota: %.1f of %.1f GiB used (%d%%) at %s; live probe failed\n", gibs(q.Quota.Used), gibs(q.Quota.Limit), percent(q.Quota.Used, q.Quota.Limit), when(q.End))
+		} else {
+			fmt.Fprintln(w, "quota: unknown; live probe failed and no report has it")
+		}
+	}
+
+	fmt.Fprintln(w, "verify:")
+	for _, name := range slices.Sorted(maps.Keys(c.Repos)) {
+		r, err := verify.New(c, name)
+		if err != nil {
+			return err
+		}
+		weeks, err := r.CoverageWeeks(now)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(w, "  repo %-9s coverage age %d of %d weeks\n", name, weeks, r.T())
+	}
+	if v := reports.verify; v != nil {
+		fmt.Fprintf(w, "  unverified packs: %d at %s (%d mismatches)\n", v.Verify.Unverified, when(v.End), v.Verify.Mismatches)
+	} else {
+		fmt.Fprintln(w, "  unverified packs: unknown, no read-back yet")
+	}
+
+	if blocked, reasons := tripwire.Blocked(base); blocked {
+		fmt.Fprintf(w, "tripwire: deletes BLOCKED; touch %s once investigated\n", filepath.Join(state.Dir(base), "tripwire.ack"))
+		for _, r := range reasons {
+			fmt.Fprintf(w, "  %s\n", r)
+		}
+	} else {
+		fmt.Fprintln(w, "tripwire: deletes allowed")
+	}
+	return nil
+}
+
+func gibs(n int64) float64 { return float64(n) / (1 << 30) }
+
+// reportSummary holds the newest report per action and the newest with quota or verify data.
+type reportSummary struct {
+	byAction      map[string]*state.Report
+	quota, verify *state.Report
+}
+
+// latestReports reads logs/runs newest first; an unreadable report is skipped.
+func latestReports(base string) (reportSummary, error) {
+	s := reportSummary{byAction: map[string]*state.Report{}}
+	entries, err := os.ReadDir(state.ReportDir(base))
+	if os.IsNotExist(err) {
+		return s, nil
+	}
+	if err != nil {
+		return s, fmt.Errorf("status: reports: %w", err)
+	}
+	for _, e := range slices.Backward(entries) { // names sort by start time
+		if !e.Type().IsRegular() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(state.ReportDir(base), e.Name())) //nolint:gosec // entry of the report dir
+		if err != nil {
+			continue
+		}
+		r := &state.Report{}
+		if json.Unmarshal(b, r) != nil {
+			continue
+		}
+		if _, ok := s.byAction[r.Action]; !ok {
+			s.byAction[r.Action] = r
+		}
+		if s.quota == nil && r.Quota != nil {
+			s.quota = r
+		}
+		if s.verify == nil && r.Verify != nil {
+			s.verify = r
+		}
+	}
+	return s, nil
 }

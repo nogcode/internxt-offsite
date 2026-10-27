@@ -245,7 +245,7 @@ func (w *wiz) notify() {
 	if n.URLFile == "" {
 		n.URLFile = "secrets/hc.url"
 	}
-	w.str("notify.url_file", "file under secrets/ holding the ping URL", &n.URLFile)
+	w.str("notify.url_file", "file under secrets/ with one \"<check> <ping-url>\" line per check (daily, seed, tripwire, verify, monthly)", &n.URLFile)
 }
 
 // crud runs an add/edit/delete menu over the items names returns.

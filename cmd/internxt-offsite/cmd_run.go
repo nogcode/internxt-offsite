@@ -1,32 +1,55 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
 	"os/signal"
 	"slices"
+	"strings"
+	"sync"
 	"syscall"
+	"time"
 
 	"github.com/NGarate/internxt-offsite/internal/config"
 	"github.com/NGarate/internxt-offsite/internal/engine"
 	"github.com/NGarate/internxt-offsite/internal/exitcode"
+	"github.com/NGarate/internxt-offsite/internal/notify"
 	"github.com/NGarate/internxt-offsite/internal/schedule"
+	"github.com/NGarate/internxt-offsite/internal/seed"
 	"github.com/NGarate/internxt-offsite/internal/sets"
+	"github.com/NGarate/internxt-offsite/internal/state"
+	"github.com/NGarate/internxt-offsite/internal/tripwire"
+	"github.com/NGarate/internxt-offsite/internal/verify"
 )
 
 // backupHost is restic's --host for every snapshot: parents are found by host and paths.
 const backupHost = "nas"
 
-// shortcut: incremental only; seed tranches and window ends come in M3.
-// shortcut: no retry after a transport failure; M3 tick must retry the failed set
-// after 30 min with connections-1 (min 1), at most 3 times (ADR-002 exit table).
+// Watchdog defaults: restic and rclone alone retried a dead proxy for 20-45 min (M1 measurement).
+const (
+	probeEvery = 30 * time.Second
+	downAfter  = 5 * time.Minute
+)
+
+var errProxyDown = errors.New("proxy unreachable")
+
+const runUsage = "usage: run [--keep-proxy] [set...]"
+
 func cmdRun(c *config.Config, args []string) error {
-	selected, err := sets.Resolve(c, args...)
+	fs := flag.NewFlagSet("run", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	keep := fs.Bool("keep-proxy", false, "leave the proxy running afterwards")
+	if err := fs.Parse(args); err != nil {
+		return usageError(runUsage)
+	}
+	selected, err := sets.Resolve(c, fs.Args()...)
 	if err != nil {
-		return usageError("usage: run [set...]: %v", err)
+		return usageError("%s: %v", runUsage, err)
 	}
 	lock, err := schedule.Acquire(c.General.BaseDir, "run")
 	if err != nil {
@@ -35,117 +58,505 @@ func cmdRun(c *config.Config, args []string) error {
 	defer lock.Close()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return runSets(ctx, c, selected, os.Stdout)
+	e, err := newEnv(c, os.Stdout)
+	if err != nil {
+		return err
+	}
+	defer e.stopProxy(ctx, *keep)
+	// no daily ping: a manual run may cover only some sets
+	code := e.session(ctx, schedule.Run, "", func(ctx context.Context, e *env) int { return runAction(ctx, e, selected) })
+	return codeErr("run", code)
 }
 
-func runSets(ctx context.Context, c *config.Config, selected []config.Set, w io.Writer) error {
-	p, err := newProxy(c)
-	if err != nil {
-		return err
+func codeErr(action string, code int) error {
+	if code == exitcode.OK {
+		return nil
 	}
-	if err := ensureDirs(c.General.BaseDir); err != nil {
-		return err
-	}
+	return &exitcode.Error{Code: code, Err: fmt.Errorf("%s: exit %d, see the FAIL lines", action, code)}
+}
+
+// runJob is one step of a run: an incremental at the committed tranche, or a set's seed extension.
+type runJob struct {
+	set  config.Set
+	seed bool
+	k, n int // committed tranche of an incremental
+}
+
+type runState struct {
+	*env
+	r      *sets.Runner
+	store  seed.Store
+	window time.Time // seed tranches are admitted until then (SIGINT backstop)
+	closed bool      // no more tranches this run
+	worst  int
+	fails  []string
+}
+
+// runAction is the daily run (ADR-002 §6): preflight, unlock, tripwire audit,
+// incrementals in set order (crit first), then seed tranches while they fit
+// the window, then read-back and, once seeded, the structural check.
+func runAction(ctx context.Context, e *env, selected []config.Set) int {
+	base := e.c.General.BaseDir
+	x := &runState{env: e, r: &sets.Runner{BaseDir: base}, store: seed.Store{BaseDir: base}}
+	defer func() { x.report.Error = strings.Join(x.fails, "\n") }()
 
 	// before the proxy (ADR-002 preflight): a proxy failure must not hide the drift alert
-	failed := 0
-	drift, err := sets.Drift(c)
+	drift, err := sets.Drift(e.c)
 	for _, d := range drift {
-		fmt.Fprintf(w, "FAIL  drift: %s is not covered by any set or drift_ignore\n", d)
+		x.fail(exitcode.Partial, "drift", fmt.Errorf("%s is not covered by any set or drift_ignore", d))
 	}
 	if err != nil {
-		fmt.Fprintf(w, "FAIL  drift: %v\n", err)
+		x.fail(exitcode.Partial, "drift", err)
 	}
-	if len(drift) > 0 || err != nil {
-		failed++
+	if err := e.up(ctx); err != nil {
+		x.fail(exitcode.Code(err), "proxy", err)
+		return x.worst // no set can run without the proxy
 	}
+	// everything that talks to the proxy runs under the watchdog, not only the backups
+	if err := e.watch(ctx, func(ctx context.Context) error { return x.backups(ctx, selected) }); errors.Is(err, errProxyDown) {
+		x.fail(exitcode.Transport, "watchdog", errors.New(firstLine(err))) // the set FAIL line above has the stderr tail
+	}
+	return x.worst
+}
 
-	if err := startProxy(ctx, p); err != nil {
-		return err // no set can run without the proxy
-	}
-
+// backups is the part of the run after the proxy is up; it returns the error that aborted it.
+func (x *runState) backups(ctx context.Context, selected []config.Set) error {
+	e := x.env
 	// a run killed during an exclusive op leaves a stale lock that blocks every later backup (exit 11)
-	var repos []string
-	for _, s := range selected {
-		if slices.Contains(repos, s.Repo) {
-			continue
-		}
-		repos = append(repos, s.Repo)
-		e, err := engine.New(c, s.Repo)
+	for _, repo := range repos(selected) {
+		eng, err := engine.New(e.c, repo)
 		if err == nil {
-			err = e.Unlock(ctx)
+			err = eng.Unlock(ctx)
 		}
 		if err == nil {
 			continue
 		}
-		fmt.Fprintf(w, "FAIL  repo %s: unlock stale locks: %v\n", s.Repo, err)
-		failed++
+		x.fail(setCode(ctx, err), "repo "+repo+": unlock stale locks", err)
 		if aborts(ctx, err) {
-			for _, rest := range selected {
-				fmt.Fprintf(w, "SKIP  set %s: run aborted\n", rest.Name)
-			}
-			return abortErr(ctx, err)
+			x.skip(selected)
+			return err
 		}
 	}
+	x.tripwire(ctx)
+	selected = x.quota(ctx, selected)
 
-	r := &sets.Runner{BaseDir: c.General.BaseDir}
-	for i, s := range selected {
-		sum, err := backupSet(ctx, c, r, s)
-		if err == nil {
-			fmt.Fprintf(w, "OK    set %s: snapshot %s, %d new, %d changed files, %d bytes added\n",
-				s.Name, sum.SnapshotID, sum.FilesNew, sum.FilesChanged, sum.DataAddedPacked)
+	var err error
+	if x.window, err = schedule.WindowEnd(time.Now(), e.c); err != nil {
+		x.fail(exitcode.Fail, "seed window", err)
+		x.closed = true
+	}
+	var incr, seeds []runJob
+	for _, s := range selected {
+		st, err := x.store.State(s.Name)
+		if err != nil {
+			x.fail(exitcode.Partial, "set "+s.Name, err)
 			continue
 		}
-		fmt.Fprintf(w, "FAIL  set %s: %v\n", s.Name, err)
-		failed++
-		if aborts(ctx, err) {
-			for _, rest := range selected[i+1:] {
-				fmt.Fprintf(w, "SKIP  set %s: run aborted\n", rest.Name)
-			}
-			return abortErr(ctx, err)
+		if st.K > 0 {
+			incr = append(incr, runJob{set: s, k: st.K, n: st.N})
+		}
+		if st.N == 0 || st.K < st.N {
+			seeds = append(seeds, runJob{set: s, seed: true})
 		}
 	}
-	if failed > 0 {
-		return &exitcode.Error{Code: exitcode.Partial, Err: fmt.Errorf("run: %d failure(s), see FAIL lines", failed)}
+	// ADR-002 §6: read-back before the seed extension, which runs until the window end
+	if err := x.jobs(ctx, incr, seeds); err != nil {
+		return err
+	}
+	if err := x.verify(ctx, selected); err != nil {
+		x.skip(rest(nil, seeds, ""))
+		return err
+	}
+	if e.beforeSeeds != nil {
+		e.beforeSeeds(ctx)
+	}
+	return x.jobs(ctx, seeds, nil)
+}
+
+// jobs runs jobs in order; an aborting failure skips the remaining sets of jobs and later.
+func (x *runState) jobs(ctx context.Context, jobs, later []runJob) error {
+	for i, j := range jobs {
+		err := x.job(ctx, j)
+		if err == nil {
+			continue
+		}
+		x.fail(setCode(ctx, err), "set "+j.set.Name, err)
+		x.report.Sets = append(x.report.Sets, state.SetReport{Name: j.set.Name, Status: "fail", Error: firstLine(err)})
+		if exitcode.Code(err) == exitcode.Locked {
+			// stale locks only; tick retries in 30 min (schedule.Record)
+			if eng, eerr := engine.New(x.c, j.set.Repo); eerr == nil {
+				x.warn("unlock "+j.set.Repo, eng.Unlock(ctx))
+			}
+		}
+		if aborts(ctx, err) {
+			x.skip(rest(jobs[i+1:], later, j.set.Name))
+			return err
+		}
 	}
 	return nil
 }
 
-// backupSet prepares s, backs it up and always finishes it (post hook, snapshot cleanup).
-func backupSet(ctx context.Context, c *config.Config, r *sets.Runner, s config.Set) (*engine.Summary, error) {
-	e, err := engine.New(c, s.Repo)
-	if err != nil {
-		return nil, err
+// rest is the sets of a and b once each, without the set named failed.
+func rest(a, b []runJob, failed string) []config.Set {
+	var out []config.Set
+	for _, r := range append(slices.Clip(a), b...) {
+		if r.set.Name != failed && !slices.ContainsFunc(out, func(s config.Set) bool { return s.Name == r.set.Name }) {
+			out = append(out, r.set)
+		}
 	}
-	p, err := r.Prepare(ctx, s)
-	if err != nil {
-		return nil, err
+	return out
+}
+
+// Quota gate thresholds (ADR-002 §6), % of the plan.
+const (
+	quotaNoTranches = 85
+	quotaFirstRepo  = 95
+)
+
+// quota is the preflight quota gate: above 85 % no new tranches, above 95 %
+// only the sets of the first set's repo (crit, which runs first). A failed
+// probe alerts and the run goes on. It returns the sets to back up.
+// shortcut: "crit" is the first selected set's repo; add a per-repo flag if crit ever stops sorting first.
+func (x *runState) quota(ctx context.Context, selected []config.Set) []config.Set {
+	u, err := x.proxy.ConfigUsage(ctx)
+	if err == nil && u.Limit <= 0 {
+		err = fmt.Errorf("internxt config: plan limit is %d bytes", u.Limit)
 	}
-	sum, err := e.Backup(ctx, engine.BackupOpts{
+	if err != nil {
+		x.fail(exitcode.Fail, "quota probe", err)
+		return selected
+	}
+	x.report.Quota = &state.Quota{Used: u.Used, Limit: u.Limit}
+	pct := percent(u.Used, u.Limit)
+	if pct <= quotaNoTranches {
+		return selected
+	}
+	x.closed = true
+	x.fail(exitcode.Quota, "quota", fmt.Errorf("%d%% of the plan used: no new seed tranches", pct))
+	if pct <= quotaFirstRepo || len(selected) == 0 {
+		return selected
+	}
+	var keep []config.Set
+	for _, s := range selected {
+		if s.Repo == selected[0].Repo {
+			keep = append(keep, s)
+			continue
+		}
+		fmt.Fprintf(x.w, "SKIP  set %s: quota above %d%%, only repo %s runs\n", s.Name, quotaFirstRepo, selected[0].Repo)
+		x.report.Sets = append(x.report.Sets, state.SetReport{Name: s.Name, Status: "skip"})
+	}
+	return keep
+}
+
+func (x *runState) job(ctx context.Context, j runJob) error {
+	eng, err := engine.New(x.c, j.set.Repo)
+	if err != nil {
+		return err
+	}
+	if !j.seed {
+		return x.prepared(ctx, j.set, func(p *sets.Prepared) error {
+			o := backupOpts(j.set, p)
+			var sd *state.Seed
+			if j.k < j.n { // tranches 1..k only, so later tranches still wait for their window
+				ex, err := x.store.Excludes(j.set.Name, j.k)
+				if err != nil {
+					return err
+				}
+				o.ExcludeFiles = append(o.ExcludeFiles, ex)
+				o.Tags = append(o.Tags, seed.Tag(j.k, j.n))
+				sd = &state.Seed{K: j.k, N: j.n}
+			}
+			_, err := x.backup(ctx, eng, j.set, o, nil, sd)
+			return err
+		})
+	}
+	if x.closed || time.Until(x.window) <= 0 {
+		fmt.Fprintf(x.w, "SKIP  set %s: no seed tranches this run (window closed or quota gate)\n", j.set.Name)
+		x.closed = true
+		return nil
+	}
+	return x.prepared(ctx, j.set, func(p *sets.Prepared) error { return x.tranches(ctx, eng, j.set, p) })
+}
+
+// tranches sizes and plans the set on its first seed, then backs up tranche
+// K+1, K+2, ... while each estimate fits the window (ADR-002 §11).
+func (x *runState) tranches(ctx context.Context, eng *engine.Engine, s config.Set, p *sets.Prepared) error {
+	target := time.Duration(x.c.Seed.TrancheTarget)
+	wctx, cancel := context.WithDeadline(ctx, x.window) // the SIGINT backstop at window end
+	defer cancel()
+	windowEnded := func(err error) bool {
+		return ctx.Err() == nil && wctx.Err() != nil && exitcode.Code(err) != exitcode.Transport
+	}
+	st, err := x.store.State(s.Name)
+	if err != nil {
+		return err
+	}
+	if st.N == 0 && st.SizedAt.IsZero() {
+		added, err := x.store.Size(wctx, eng, s.Name, backupOpts(s, p))
+		if err == nil {
+			fmt.Fprintf(x.w, "SEED  set %s: dry run would add %d bytes\n", s.Name, added)
+		}
+		if err != nil && windowEnded(err) {
+			fmt.Fprintf(x.w, "SEED  set %s: window ended while sizing; next run\n", s.Name)
+			x.closed = true
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+	rate, err := x.store.Rate(x.c.Bandwidth.Timetable, time.Now())
+	if err != nil {
+		return err
+	}
+	plan, err := x.store.Plan(ctx, s.Name, p.Paths, target, rate)
+	if err != nil {
+		return err
+	}
+	n := plan.N()
+	for k := st.K + 1; k <= n; k++ {
+		if rate, err = x.store.Rate(x.c.Bandwidth.Timetable, time.Now()); err != nil {
+			return err
+		}
+		est, left := plan.Estimate(k, rate), time.Until(x.window)
+		if !seed.Admit(est, left, target) {
+			fmt.Fprintf(x.w, "SEED  set %s: tranche %d/%d needs about %s, %s left in the window; next run\n",
+				s.Name, k, n, est.Round(time.Second), max(left, 0).Round(time.Second))
+			x.closed = true
+			return nil
+		}
+		ex, err := x.store.Excludes(s.Name, k)
+		if err != nil {
+			return err
+		}
+		o := backupOpts(s, p)
+		o.ExcludeFiles = append(o.ExcludeFiles, ex)
+		o.Tags = append(o.Tags, seed.Tag(k, n))
+		fmt.Fprintf(x.w, "SEED  set %s: tranche %d/%d started, about %s\n", s.Name, k, n, est.Round(time.Second))
+		var last engine.Status
+		start := time.Now()
+		sum, err := x.backup(wctx, eng, s, o, func(st engine.Status) { last = st }, &state.Seed{K: k, N: n})
+		if sum != nil && sum.SnapshotID != "" { // also on exit 3: the snapshot landed
+			if cerr := x.store.Commit(s.Name, k); cerr != nil {
+				return errors.Join(err, cerr)
+			}
+			x.warn("seed rate", x.store.Observe(sum, time.Since(start)))
+			x.ping(ctx, notify.CheckSeed, exitcode.OK)
+		}
+		switch {
+		case err == nil:
+			continue
+		case exitcode.Code(err) == exitcode.Partial:
+			x.fail(exitcode.Partial, "set "+s.Name, err)
+			continue
+		case errors.Is(err, engine.ErrInterrupted) || exitcode.Code(err) == exitcode.Transport:
+			lost, cerr := x.store.Cut(s.Name, last, rate)
+			x.warn("seed cut", cerr)
+			if windowEnded(err) {
+				fmt.Fprintf(x.w, "SEED  set %s: window ended in tranche %d/%d; about %d bytes to upload again\n", s.Name, k, n, lost)
+				x.closed = true
+				return nil
+			}
+		}
+		return err
+	}
+	return nil
+}
+
+// prepared prepares s, runs fn on it and always finishes it (post hook, snapshot cleanup).
+func (x *runState) prepared(ctx context.Context, s config.Set, fn func(*sets.Prepared) error) error {
+	p, err := x.r.Prepare(ctx, s)
+	if err != nil {
+		return err
+	}
+	err = fn(p)
+	if ferr := x.r.Finish(ctx, p, err); ferr != nil {
+		err = errors.Join(err, ferr)
+	}
+	return err
+}
+
+func backupOpts(s config.Set, p *sets.Prepared) engine.BackupOpts {
+	return engine.BackupOpts{
 		Host:          backupHost,
 		Tags:          []string{s.Name},
 		Paths:         p.Paths,
 		ExcludeFiles:  []string{p.ExcludeFile},
 		ExcludeCaches: true,
-	}, nil)
-	if ferr := r.Finish(ctx, p, err); ferr != nil {
-		err = errors.Join(err, ferr)
 	}
+}
+
+// backup runs one restic backup and records its snapshot for the tripwire.
+func (x *runState) backup(ctx context.Context, eng *engine.Engine, s config.Set, o engine.BackupOpts, progress func(engine.Status), sd *state.Seed) (*engine.Summary, error) {
+	start := time.Now()
+	sum, err := eng.Backup(ctx, o, progress)
 	if err == nil && sum == nil {
 		err = errors.New("restic backup printed no summary")
 	}
-	return sum, err
+	if sum != nil && sum.SnapshotID != "" {
+		x.warn("tripwire record", tripwire.Record(x.c.General.BaseDir, s.Repo, s.Name, sum.SnapshotID))
+	}
+	if err != nil {
+		return sum, err
+	}
+	tranche := ""
+	if sd != nil {
+		tranche = fmt.Sprintf(", tranche %d/%d", sd.K, sd.N)
+	}
+	fmt.Fprintf(x.w, "OK    set %s: snapshot %s, %d new, %d changed files, %d bytes added%s\n",
+		s.Name, sum.SnapshotID, sum.FilesNew, sum.FilesChanged, sum.DataAddedPacked, tranche)
+	x.report.Sets = append(x.report.Sets, state.SetReport{Name: s.Name, Status: "ok", Seed: sd,
+		DataAdded: sum.DataAddedPacked, Files: sum.TotalFilesProcessed, Seconds: time.Since(start).Seconds()})
+	return sum, nil
+}
+
+// tripwire audits the repos and pings its own check; it never blocks backups.
+func (x *runState) tripwire(ctx context.Context) {
+	res, err := auditTripwire(ctx, x.c, x.proxy)
+	for _, a := range res.Alerts {
+		x.note("WARN", "tripwire", a)
+	}
+	for _, h := range res.Hits {
+		x.note("ALERT", "tripwire", h)
+	}
+	x.report.Tripwire = res.Reasons
+	code := exitcode.OK
+	switch {
+	case err != nil:
+		x.note("WARN", "tripwire", err.Error())
+		code = exitcode.Fail
+	case res.Blocked:
+		x.note("WARN", "tripwire", fmt.Sprintf("forget and prune blocked: %s; investigate, then touch %s/state/tripwire.ack",
+			strings.Join(res.Reasons, "; "), x.c.General.BaseDir))
+		code = exitcode.Tripwire
+	}
+	x.ping(ctx, notify.CheckTripwire, code)
+}
+
+// verify reads back what reached the repos of selected (a budgeted sweep
+// while seeding) and, once a repo is seeded, runs the structural check.
+func (x *runState) verify(ctx context.Context, selected []config.Set) error {
+	now := time.Now()
+	vr := &state.VerifyReport{}
+	x.report.Verify = vr
+	for _, repo := range repos(selected) {
+		r, err := verify.New(x.c, repo)
+		var rb *verify.ReadBackResult
+		var seeded bool
+		if err == nil {
+			rb, seeded, err = readBack(ctx, x.c, r, now)
+		}
+		if rb != nil {
+			vr.ReadBack += rb.Packs
+			vr.Mismatches += len(rb.Mismatches)
+			vr.Unverified += rb.Unverified
+		}
+		if verify.Critical(err) {
+			x.note("CRIT", "repo "+repo, fmt.Sprintf("%d remote file(s) do not match their sha256 name", len(rb.Mismatches)))
+		}
+		if err != nil {
+			x.fail(exitcode.Code(err), "repo "+repo+" read-back", err)
+			if aborts(ctx, err) {
+				return err
+			}
+			continue
+		}
+		x.note("OK", "repo "+repo+" read-back", fmt.Sprintf("%d packs and %d index/snapshot files match, %d packs unverified", rb.Packs, rb.Meta, rb.Unverified))
+		if !seeded {
+			continue // ADR-002 §6: the structural check starts once the seed is complete
+		}
+		if err := r.Check(ctx); err != nil {
+			x.fail(exitcode.Code(err), "repo "+repo+" check", err)
+			if aborts(ctx, err) {
+				return err
+			}
+			continue
+		}
+		x.note("OK", "repo "+repo+" check", "structure consistent")
+	}
+	return nil
+}
+
+func (x *runState) note(level, name, detail string) {
+	fmt.Fprintf(x.w, "%-5s %s: %s\n", level, name, detail)
+}
+
+// fail prints a FAIL line and keeps the worst code; codes grow with severity (exitcode).
+func (x *runState) fail(code int, name string, err error) {
+	fmt.Fprintf(x.w, "FAIL  %s: %v\n", name, err)
+	x.worst = max(x.worst, code)
+	x.fails = append(x.fails, name+": "+firstLine(err))
+}
+
+func (x *runState) skip(rest []config.Set) {
+	for _, s := range rest {
+		fmt.Fprintf(x.w, "SKIP  set %s: run aborted\n", s.Name)
+		x.report.Sets = append(x.report.Sets, state.SetReport{Name: s.Name, Status: "skip"})
+	}
+}
+
+// setCode is a failed set's exit code: 3 (partial) unless it ends the run or tick retries it.
+func setCode(ctx context.Context, err error) int {
+	if c := exitcode.Code(err); c != exitcode.Fail || aborts(ctx, err) {
+		return c
+	}
+	return exitcode.Partial
+}
+
+func repos(selected []config.Set) []string {
+	var out []string
+	for _, s := range selected {
+		if !slices.Contains(out, s.Repo) {
+			out = append(out, s.Repo)
+		}
+	}
+	return out
+}
+
+func firstLine(err error) string {
+	l, _, _ := strings.Cut(err.Error(), "\n")
+	return l
+}
+
+// watch runs fn and cancels it (restic gets SIGINT, rclone is killed) once the proxy has not
+// answered a PROPFIND for downAfter: restic and rclone alone retry for 20-45 min.
+func (e *env) watch(ctx context.Context, fn func(context.Context) error) error {
+	every, after := cmp.Or(e.probeEvery, probeEvery), cmp.Or(e.downAfter, downAfter)
+	wctx, cancel := context.WithCancelCause(ctx)
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		t := time.NewTicker(every)
+		defer t.Stop()
+		var since time.Time // first failed probe of the current outage
+		for {
+			select {
+			case <-wctx.Done():
+				return
+			case <-t.C:
+			}
+			switch {
+			case e.proxy.WaitReady(wctx, 0) == nil:
+				since = time.Time{}
+			case since.IsZero():
+				since = time.Now()
+			case time.Since(since) >= after:
+				cancel(errProxyDown)
+				return
+			}
+		}
+	})
+	err := fn(wctx)
+	down := errors.Is(context.Cause(wctx), errProxyDown)
+	cancel(nil)
+	wg.Wait()
+	if err != nil && down {
+		return &exitcode.Error{Code: exitcode.Transport, Err: fmt.Errorf("%w for %s, stopped restic: %w", errProxyDown, after, err)}
+	}
+	return err
 }
 
 // aborts reports whether a failure ends the run: a dead proxy fails every
 // later set too, and a signal means stop.
 func aborts(ctx context.Context, err error) bool {
 	return ctx.Err() != nil || errors.Is(err, engine.ErrInterrupted) || exitcode.Code(err) == exitcode.Transport
-}
-
-func abortErr(ctx context.Context, err error) error {
-	if ctx.Err() != nil {
-		return fmt.Errorf("run interrupted: %w", ctx.Err())
-	}
-	return err
 }

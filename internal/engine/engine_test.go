@@ -106,9 +106,10 @@ func TestProfiles(t *testing.T) {
 		mutating bool
 	}{
 		{func() error { return e.Init(ctx) }, []string{"init", "--repository-version", "2"}, false},
-		{func() error { return e.Unlock(ctx) }, []string{"unlock"}, true},
+		{func() error { return e.Unlock(ctx) }, []string{"unlock"}, false},
 		{func() error { _, err := e.Forget(ctx, "--keep-daily", "14"); return err }, []string{"forget", "--keep-daily", "14"}, true},
 		{func() error { _, err := e.Prune(ctx); return err }, []string{"prune"}, true},
+		{func() error { _, err := e.Prune(ctx, "--dry-run"); return err }, []string{"prune", "--dry-run"}, false},
 		{func() error { _, err := e.Check(ctx, "--read-data-subset", "1%"); return err }, []string{"check", "--read-data-subset", "1%"}, false},
 		{func() error { return e.Restore(ctx, "abc", "/t", "/a", "/b") }, []string{"restore", "--target", "/t", "--include", "/a", "--include", "/b", "--", "abc"}, false},
 		{func() error { return e.Cat(ctx, &strings.Builder{}, "pack", "ff") }, []string{"cat", "pack", "ff"}, false},
