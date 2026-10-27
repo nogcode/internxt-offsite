@@ -2,6 +2,10 @@
 
 [general]
 base_dir = "/srv/internxt-offsite"  # absolute; the tool never backs this up
+# Each top-level entry of a drift root must be in a set, on the never list or in drift_ignore;
+# any other is alerted and the run ends with exit 3.
+drift_roots = ["/srv"]
+drift_ignore = ["/srv/<re-obtainable-media>"]
 
 [proxy]
 image = "internxt/webdav:v1.6.10@sha256:<digest>"  # pin the digest

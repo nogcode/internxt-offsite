@@ -1,0 +1,320 @@
+// Package engine runs restic against an Internxt repo through rclone and maps its exit codes.
+package engine
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/NGarate/internxt-offsite/internal/config"
+	"github.com/NGarate/internxt-offsite/internal/exitcode"
+)
+
+// ErrInterrupted means restic stopped on SIGINT (window end or context cancel);
+// an interrupted backup saves no snapshot but its uploaded packs stay for the next run.
+var ErrInterrupted = errors.New("restic interrupted")
+
+// ErrNoRepo means restic exit 10: the repo is not initialised (or repos.remote is wrong).
+var ErrNoRepo = errors.New("repository does not exist")
+
+// DefaultGrace is how long restic gets after SIGINT to remove its lock before SIGKILL.
+const DefaultGrace = 2 * time.Minute
+
+const tailLines = 50
+
+// Engine runs restic for one repo. New fills every field; tests may override them.
+type Engine struct {
+	Restic      string // restic binary
+	Rclone      string // rclone binary restic starts as "serve restic --stdio"
+	Repo        string // restic -r value
+	Connections int
+	BWLimit     string        // rclone --bwlimit timetable
+	Grace       time.Duration // SIGINT to SIGKILL
+	Env         []string      // the complete child environment
+}
+
+// New returns an Engine for c.Repos[repo] using the binaries and secrets under base_dir.
+func New(c *config.Config, repo string) (*Engine, error) {
+	r, ok := c.Repos[repo]
+	if !ok {
+		return nil, fmt.Errorf("engine: unknown repo %q", repo)
+	}
+	if strings.ContainsAny(c.Bandwidth.Timetable, `"\`) {
+		return nil, fmt.Errorf("engine: bandwidth timetable %q must not contain quotes or backslashes", c.Bandwidth.Timetable)
+	}
+	b := c.General.BaseDir
+	return &Engine{
+		Restic:      filepath.Join(b, "bin", "restic"),
+		Rclone:      filepath.Join(b, "bin", "rclone"),
+		Repo:        "rclone:inxt:" + r.Remote,
+		Connections: c.Bandwidth.Connections,
+		BWLimit:     c.Bandwidth.Timetable,
+		Grace:       DefaultGrace,
+		Env: []string{
+			"PATH=" + os.Getenv("PATH"),
+			"HOME=" + os.Getenv("HOME"),
+			"RESTIC_PASSWORD_FILE=" + filepath.Join(b, "secrets", "restic.pw"),
+			"RESTIC_CACHE_DIR=" + filepath.Join(b, "cache"),
+			"RESTIC_PACK_SIZE=64",
+			"RESTIC_COMPRESSION=auto",
+			"RCLONE_CONFIG=" + filepath.Join(b, "state", "rclone.conf"),
+			"TMPDIR=" + filepath.Join(b, "tmp"),
+		},
+	}, nil
+}
+
+// args returns the global restic flags followed by sub. Only a mutating
+// profile (unlock, forget, prune) lets rclone delete; everything else goes through --append-only.
+func (e *Engine) args(mutating bool, sub ...string) []string {
+	serve := "serve restic --stdio"
+	if !mutating {
+		serve += " --append-only"
+	}
+	serve += ` --bwlimit "` + e.BWLimit + `" --timeout 15m --contimeout 1m --low-level-retries 10 --tpslimit 3 --tpslimit-burst 3`
+	return append([]string{
+		"-r", e.Repo,
+		"-o", "rclone.program=" + e.Rclone,
+		"-o", "rclone.connections=" + strconv.Itoa(e.Connections),
+		// -o is a CSV string slice: quote the field so the timetable's commas survive
+		"-o", `"` + strings.ReplaceAll("rclone.args="+serve, `"`, `""`) + `"`,
+	}, sub...)
+}
+
+func (e *Engine) run(ctx context.Context, mutating bool, stdout io.Writer, sub ...string) error {
+	cmd := exec.CommandContext(ctx, e.Restic, e.args(mutating, sub...)...) //nolint:gosec // fixed binary, args built here
+	cmd.Env = e.Env
+	cmd.Stdout = stdout
+	var stderr tail
+	cmd.Stderr = &stderr
+	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
+	cmd.WaitDelay = e.Grace // then SIGKILL; also stops waiting on an rclone child holding stderr
+	err := cmd.Run()
+	if cmd.ProcessState == nil {
+		return fmt.Errorf("restic %s: %w", sub[0], err)
+	}
+	return exitError(sub[0], cmd.ProcessState.ExitCode(), ctx.Err() != nil, string(stderr.b))
+}
+
+func (e *Engine) output(ctx context.Context, mutating bool, sub ...string) ([]byte, error) {
+	var out bytes.Buffer
+	err := e.run(ctx, mutating, &out, sub...)
+	return out.Bytes(), err
+}
+
+var transportRE = regexp.MustCompile(`(?i)connection refused|connection reset|broken pipe|timeout|deadline exceeded|no such host|unreachable|error talking http to rclone|rclone exited|rclone stdio|too many requests|\b5\d\d (internal server error|bad gateway|service unavailable|gateway time)`)
+
+// exitError maps a restic exit code (ADR-002 exit table) to an error carrying the process exit code.
+func exitError(op string, code int, interrupted bool, stderr string) error {
+	coded := func(c int, msg string) error {
+		return &exitcode.Error{Code: c, Err: fmt.Errorf("restic %s: %s\n%s", op, msg, stderr)}
+	}
+	switch {
+	case code == 0:
+		return nil
+	case code == 3:
+		return coded(exitcode.Partial, "snapshot saved, but some source files were unreadable")
+	case code == 130 || interrupted:
+		return fmt.Errorf("restic %s: %w\n%s", op, ErrInterrupted, stderr)
+	case code == 10:
+		return &exitcode.Error{Code: exitcode.Fail, Err: fmt.Errorf("restic %s: %w (not initialised, or wrong repos.remote)\n%s", op, ErrNoRepo, stderr)}
+	case code == 11:
+		return coded(exitcode.Locked, "repository is locked")
+	case code == 12:
+		return coded(exitcode.Fail, "wrong restic password: check secrets/restic.pw")
+	case code == 1 && transportRE.MatchString(stderr):
+		return coded(exitcode.Transport, "transport failure (proxy, network or 5xx)")
+	default:
+		return coded(exitcode.Fail, fmt.Sprintf("exit status %d", code))
+	}
+}
+
+// tail keeps the last tailLines lines written to it.
+type tail struct{ b []byte }
+
+func (t *tail) Write(p []byte) (int, error) {
+	t.b = append(t.b, p...)
+	for bytes.Count(t.b, []byte("\n")) > tailLines {
+		t.b = t.b[bytes.IndexByte(t.b, '\n')+1:]
+	}
+	// shortcut: also cap bytes in case restic writes one endless line; 64 KiB is plenty for 50 lines
+	if len(t.b) > 64<<10 {
+		t.b = t.b[len(t.b)-64<<10:]
+	}
+	return len(p), nil
+}
+
+// lines calls fn with each complete line written to it.
+type lines struct {
+	buf []byte
+	fn  func([]byte)
+}
+
+func (l *lines) Write(p []byte) (int, error) {
+	l.buf = append(l.buf, p...)
+	for {
+		i := bytes.IndexByte(l.buf, '\n')
+		if i < 0 {
+			return len(p), nil
+		}
+		l.fn(l.buf[:i])
+		l.buf = l.buf[i+1:]
+	}
+}
+
+// Init creates the repo (format version 2); it only adds files, so append-only suffices.
+func (e *Engine) Init(ctx context.Context) error {
+	return e.run(ctx, false, io.Discard, "init", "--repository-version", "2")
+}
+
+type BackupOpts struct {
+	Host          string
+	Tags          []string
+	Paths         []string
+	ExcludeFiles  []string
+	ExcludeCaches bool
+	DryRun        bool
+}
+
+// Status is a restic --json progress line.
+type Status struct {
+	PercentDone    float64 `json:"percent_done"`
+	TotalFiles     int64   `json:"total_files"`
+	FilesDone      int64   `json:"files_done"`
+	TotalBytes     int64   `json:"total_bytes"`
+	BytesDone      int64   `json:"bytes_done"`
+	ErrorCount     int64   `json:"error_count"`
+	SecondsElapsed int64   `json:"seconds_elapsed"`
+}
+
+// Summary is the restic --json backup summary; SnapshotID is empty on a dry run.
+type Summary struct {
+	FilesNew            int64  `json:"files_new"`
+	FilesChanged        int64  `json:"files_changed"`
+	FilesUnmodified     int64  `json:"files_unmodified"`
+	DataAdded           int64  `json:"data_added"`
+	DataAddedPacked     int64  `json:"data_added_packed"`
+	TotalFilesProcessed int64  `json:"total_files_processed"`
+	TotalBytesProcessed int64  `json:"total_bytes_processed"`
+	SnapshotID          string `json:"snapshot_id"`
+}
+
+// Backup runs restic backup --json. progress may be nil. The summary is
+// returned whenever restic printed one, including with an exitcode.Partial error.
+func (e *Engine) Backup(ctx context.Context, o BackupOpts, progress func(Status)) (*Summary, error) {
+	if o.Host == "" || len(o.Paths) == 0 {
+		return nil, errors.New("restic backup: host and paths are required")
+	}
+	a := []string{"backup", "--json", "--host", o.Host}
+	for _, t := range o.Tags {
+		a = append(a, "--tag", t)
+	}
+	for _, f := range o.ExcludeFiles {
+		a = append(a, "--exclude-file", f)
+	}
+	if o.ExcludeCaches {
+		a = append(a, "--exclude-caches")
+	}
+	if o.DryRun {
+		a = append(a, "--dry-run")
+	}
+	a = append(append(a, "--"), o.Paths...)
+	var sum *Summary
+	out := &lines{fn: func(l []byte) {
+		var m struct {
+			Type string `json:"message_type"`
+		}
+		if json.Unmarshal(l, &m) != nil {
+			return
+		}
+		switch m.Type {
+		case "status":
+			var s Status
+			if progress != nil && json.Unmarshal(l, &s) == nil {
+				progress(s)
+			}
+		case "summary":
+			var s Summary
+			if json.Unmarshal(l, &s) == nil {
+				sum = &s
+			}
+		}
+	}}
+	err := e.run(ctx, false, out, a...)
+	return sum, err
+}
+
+type Snapshot struct {
+	ID       string    `json:"id"`
+	Time     time.Time `json:"time"`
+	Parent   string    `json:"parent"`
+	Tree     string    `json:"tree"`
+	Paths    []string  `json:"paths"`
+	Hostname string    `json:"hostname"`
+	Tags     []string  `json:"tags"`
+}
+
+// Snapshots lists snapshots; args are restic filters such as --tag or --host.
+func (e *Engine) Snapshots(ctx context.Context, args ...string) ([]Snapshot, error) {
+	out, err := e.output(ctx, false, append([]string{"snapshots", "--json"}, args...)...)
+	if err != nil {
+		return nil, err
+	}
+	var s []Snapshot
+	if err := json.Unmarshal(out, &s); err != nil {
+		return nil, fmt.Errorf("restic snapshots: parse json: %w", err)
+	}
+	return s, nil
+}
+
+// Restore restores snapshot into target, limited to include patterns when given.
+func (e *Engine) Restore(ctx context.Context, snapshot, target string, include ...string) error {
+	a := []string{"restore", "--target", target}
+	for _, i := range include {
+		a = append(a, "--include", i)
+	}
+	return e.run(ctx, false, io.Discard, append(a, "--", snapshot)...)
+}
+
+// Check runs restic check with args (e.g. --read-data-subset) and returns its stdout.
+func (e *Engine) Check(ctx context.Context, args ...string) ([]byte, error) {
+	return e.output(ctx, false, append([]string{"check"}, args...)...)
+}
+
+// Unlock removes stale locks only (plain restic unlock, never --remove-all).
+func (e *Engine) Unlock(ctx context.Context) error {
+	return e.run(ctx, true, io.Discard, "unlock")
+}
+
+// Forget runs restic forget with args under the mutating profile.
+func (e *Engine) Forget(ctx context.Context, args ...string) ([]byte, error) {
+	return e.output(ctx, true, append([]string{"forget"}, args...)...)
+}
+
+// Prune runs restic prune with args under the mutating profile.
+func (e *Engine) Prune(ctx context.Context, args ...string) ([]byte, error) {
+	return e.output(ctx, true, append([]string{"prune"}, args...)...)
+}
+
+// Cat streams restic cat args (e.g. "pack", id) to w.
+func (e *Engine) Cat(ctx context.Context, w io.Writer, args ...string) error {
+	return e.run(ctx, false, w, append([]string{"cat"}, args...)...)
+}
+
+// List returns the IDs restic list prints for kind (packs, index, snapshots, keys, locks).
+func (e *Engine) List(ctx context.Context, kind string) ([]string, error) {
+	out, err := e.output(ctx, false, "list", kind)
+	if err != nil {
+		return nil, err
+	}
+	return strings.Fields(string(out)), nil
+}

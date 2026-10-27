@@ -29,6 +29,10 @@ type Config struct {
 
 type General struct {
 	BaseDir string `toml:"base_dir"`
+	// DriftRoots (at least one) are dirs whose top-level entries must each be
+	// covered by a set path, a never path or DriftIgnore; others are alerted as drift.
+	DriftRoots  []string `toml:"drift_roots,omitempty"`
+	DriftIgnore []string `toml:"drift_ignore,omitempty"`
 }
 
 type Proxy struct {

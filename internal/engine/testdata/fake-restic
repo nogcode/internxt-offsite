@@ -1,0 +1,13 @@
+#!/bin/sh
+# Fake restic: records argv and env into $FAKE_DIR, prints $FAKE_DIR/stdout and
+# $FAKE_STDERR, optionally waits $FAKE_SLEEP seconds, exits $FAKE_EXIT.
+printf '%s\n' "$@" >"$FAKE_DIR/args"
+env >"$FAKE_DIR/env"
+[ -f "$FAKE_DIR/stdout" ] && cat "$FAKE_DIR/stdout"
+[ -n "$FAKE_STDERR" ] && printf '%s\n' "$FAKE_STDERR" >&2
+if [ -n "$FAKE_SLEEP" ]; then
+  sleep "$FAKE_SLEEP" >/dev/null 2>&1 &
+  if [ -n "$FAKE_IGNORE_INT" ]; then trap '' INT; else trap 'kill $!; exit 130' INT; fi
+  wait
+fi
+exit "${FAKE_EXIT:-0}"

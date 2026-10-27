@@ -18,9 +18,10 @@ const usage = `usage: internxt-offsite [-c config.toml] <command> [args]
 
 commands:
   config                 create or edit the config (wizard)
-  doctor                 preflight checks
+  doctor                 preflight checks; reports repos that are not initialised
+  init <repo>            create a repo (once; run never creates one)
   tick                   run whatever is due per schedule
-  run [set...]           back up now
+  run [set...]           back up now (all sets in order when none are named)
   verify                 read back unverified packs and a rotation subset
   forget                 apply retention (tripwire-gated)
   prune                  delete-only prune (tripwire-gated)
@@ -36,6 +37,7 @@ The config path defaults to $INTERNXT_OFFSITE_CONFIG, else etc/config.toml.
 // because the wizard must work without one.
 var commands = map[string]func(c *config.Config, args []string) error{
 	"doctor": cmdDoctor,
+	"init":   cmdInit,
 	"tick":   cmdTick,
 	"run":    cmdRun,
 	"verify": cmdVerify,

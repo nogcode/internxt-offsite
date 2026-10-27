@@ -14,6 +14,7 @@ import (
 
 const minimal = `[general]
 base_dir = "/srv/internxt-offsite"
+drift_roots = ["/srv"]
 [proxy]
 image = "internxt/webdav:v1.6.10@sha256:<digest>"
 [repos.main]
@@ -30,7 +31,7 @@ type = "none"
 func lines(l ...string) string { return strings.Join(l, "\n") + "\n" }
 
 var scratch = lines(
-	"e", "relative", "/srv/internxt-offsite", "", "internxt/webdav:v1.6.10@sha256:<digest>", "", "", "", "", "", "",
+	"e", "relative", "/srv/internxt-offsite", "/srv", "", "", "", "internxt/webdav:v1.6.10@sha256:<digest>", "", "", "", "", "", "",
 	"r", "a", "Bad_Name", "main", "extra", "", "d", "extra", "q",
 	"s", "a", "data", "main", "", "/etc", "/srv/data", "", "", "", "", "", "", "", "", "", "", "q",
 	"b", "", "9", "4",
@@ -56,7 +57,7 @@ func TestRun(t *testing.T) {
 				if s.Name != "data" || s.Repo != "main" || s.Order != 1 || s.Paths[0] != "/srv/data" || s.HookTimeout != config.DefaultHookTimeout {
 					t.Errorf("set = %+v", s)
 				}
-				if len(c.Repos) != 2 || c.Repos["crit"].Remote != "offsite/restic-crit" || c.Notify.Type != "none" || c.Bandwidth.Connections != 4 {
+				if len(c.Repos) != 2 || c.Repos["crit"].Remote != "offsite/restic-crit" || c.Notify.Type != "none" || c.Bandwidth.Connections != 4 || len(c.General.DriftRoots) != 1 {
 					t.Errorf("config = %+v", c)
 				}
 			},
@@ -97,7 +98,7 @@ func TestRun(t *testing.T) {
 		{
 			name:     "negative retention field re-prompts itself",
 			existing: minimal + "[retention.default]\nweekly = -1\n",
-			input:    lines("e", "", "", "", "", "", "", "4", "", "", "w"),
+			input:    lines("e", "", "", "", "", "", "", "", "", "4", "", "", "w"),
 			wantOut:  []string{"retention.default.weekly: must be >= 0"},
 			check: func(t *testing.T, c *config.Config) {
 				if c.Retention.Default != (config.Keep{Daily: 14, Weekly: 4, Monthly: 12, Yearly: 2}) {

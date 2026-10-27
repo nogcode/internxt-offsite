@@ -11,6 +11,7 @@ import (
 
 const valid = `[general]
 base_dir = "/srv/internxt-offsite"
+drift_roots = ["/srv"]
 
 [proxy]
 image = "internxt/webdav:v1.6.10@sha256:<digest>"
@@ -70,7 +71,7 @@ func TestLoadDecodeErrors(t *testing.T) {
 		name, doc, want string
 	}{
 		{"syntax", "[general\n", ":1:"},
-		{"unknown key", valid + "bogus = 1\n", ":31:1: unknown key notify.bogus"},
+		{"unknown key", valid + "bogus = 1\n", ":32:1: unknown key notify.bogus"},
 		{"inline password", "[general]\nbase_dir = \"/x\"\npassword = \"p\"\n", ":3:1: general.password: inline secret not allowed"},
 		{"type mismatch", "[bandwidth]\nconnections = \"two\"\n", ":2:"},
 		{"bad duration", "[seed]\ntranche_target = \"20 hours\"\n", ":2:"},
@@ -92,9 +93,9 @@ func TestLoadDecodeErrors(t *testing.T) {
 
 func TestLoadValidationPosition(t *testing.T) {
 	tests := []struct{ name, doc, want string }{
-		{"in file", strings.Replace(valid, `repo = "crit"`, `repo = "nope"`, 1), ":24: set[1].repo: unknown repo"},
+		{"in file", strings.Replace(valid, `repo = "crit"`, `repo = "nope"`, 1), ":25: set[1].repo: unknown repo"},
 		{"not in file", "", ": general.base_dir: must be"},
-		{"explicit zero hook timeout", valid + "[[set]]\nname = \"x\"\nrepo = \"crit\"\npaths = [\"/srv/x\"]\nhook_timeout = \"0s\"\n", ":35: set[2].hook_timeout: must be a positive"},
+		{"explicit zero hook timeout", valid + "[[set]]\nname = \"x\"\nrepo = \"crit\"\npaths = [\"/srv/x\"]\nhook_timeout = \"0s\"\n", ":36: set[2].hook_timeout: must be a positive"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -113,6 +114,8 @@ func TestWriteRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.Proxy.TrashMode = false
+	c.General.DriftRoots = []string{"/srv"}
+	c.General.DriftIgnore = []string{"/srv/media"}
 	c.Bandwidth.Timetable = "00:00,25M 08:00,10M:off"
 	c.Seed.TrancheTarget = Duration(90 * time.Minute)
 	c.Escrow.Recipients = []string{"age1yubikey1qexample", "age1yubikey1qexample2"}

@@ -116,6 +116,12 @@ func (w *wiz) summary() {
 func (w *wiz) general() {
 	c := w.c
 	w.str("general.base_dir", "base_dir (absolute)", &c.General.BaseDir)
+	w.list("drift root", &c.General.DriftRoots, func(i int) error {
+		return w.problems(fmt.Sprintf("general.drift_roots[%d]", i))
+	})
+	w.list("drift ignore path", &c.General.DriftIgnore, func(i int) error {
+		return w.problems(fmt.Sprintf("general.drift_ignore[%d]", i))
+	})
 	w.str("proxy.image", "proxy image (pin a digest)", &c.Proxy.Image)
 	c.Proxy.TrashMode = w.yes("proxy trash mode", c.Proxy.TrashMode)
 	w.dur("seed.tranche_target", "seed tranche target", &c.Seed.TrancheTarget)

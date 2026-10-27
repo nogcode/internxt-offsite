@@ -70,6 +70,21 @@ func (c *Config) validate(file string, lines map[string]int) error {
 		v.add("general.base_dir", "must be an absolute clean path, got %q", base)
 	}
 
+	for _, f := range []struct {
+		key   string
+		paths []string
+	}{{"general.drift_roots", c.General.DriftRoots}, {"general.drift_ignore", c.General.DriftIgnore}} {
+		for i, p := range f.paths {
+			if !isAbs(p) {
+				v.add(fmt.Sprintf("%s[%d]", f.key, i), "must be an absolute clean path, got %q", p)
+			}
+		}
+	}
+
+	if len(c.General.DriftRoots) == 0 { // plan M2: new top-level folders must be alerted
+		v.add("general.drift_roots", "list at least one root whose top-level entries every set must cover (e.g. /srv)")
+	}
+
 	if !strings.Contains(c.Proxy.Image, "@sha256:") {
 		v.add("proxy.image", "must be pinned by digest (name@sha256:...), got %q", c.Proxy.Image)
 	}

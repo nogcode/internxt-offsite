@@ -8,6 +8,7 @@ import (
 func base() *Config {
 	c := Default()
 	c.General.BaseDir = "/srv/internxt-offsite"
+	c.General.DriftRoots = []string{"/srv"}
 	c.Proxy.Image = "internxt/webdav:v1.6.10@sha256:<digest>"
 	c.Repos = map[string]Repo{"crit": {Remote: "offsite/restic-crit"}, "main": {Remote: "offsite/restic-main"}}
 	c.Sets = []Set{
@@ -39,6 +40,10 @@ func TestValidate(t *testing.T) {
 		{"shared remote", func(c *Config) { c.Repos["crit"] = Repo{Remote: "offsite/restic-main"} }, `repos.main.remote: "offsite/restic-main" overlaps repo crit`},
 		{"nested remote", func(c *Config) { c.Repos["crit"] = Repo{Remote: "offsite"} }, "overlaps repo crit"},
 		{"sibling remote", func(c *Config) { c.Repos["crit"] = Repo{Remote: "offsite/restic-main2"} }, ""},
+		{"drift ok", func(c *Config) { c.General.DriftIgnore = []string{"/srv/tmp"} }, ""},
+		{"no drift root", func(c *Config) { c.General.DriftRoots = nil }, "general.drift_roots: list at least one root"},
+		{"relative drift root", func(c *Config) { c.General.DriftRoots = []string{"/srv", "srv"} }, "general.drift_roots[1]: must be an absolute"},
+		{"unclean drift ignore", func(c *Config) { c.General.DriftIgnore = []string{"/srv/"} }, "general.drift_ignore[0]: must be an absolute"},
 		{"no image", func(c *Config) { c.Proxy.Image = "" }, "proxy.image: must be pinned"},
 		{"unpinned image", func(c *Config) { c.Proxy.Image = "internxt/webdav:v1.6.10" }, "proxy.image: must be pinned"},
 		{"relative base", func(c *Config) { c.General.BaseDir = "base" }, "general.base_dir"},
