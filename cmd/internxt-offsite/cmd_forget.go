@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 
 	"github.com/NGarate/internxt-offsite/internal/config"
@@ -20,24 +22,54 @@ import (
 func cmdForget(c *config.Config, args []string) error {
 	fs := flag.NewFlagSet("forget", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	force := fs.Bool("force", false, "allow losing more than 25% of a set's kept snapshots")
+	force := fs.Bool("force", false, "at a terminal, confirm each set that would lose more than 25% of its kept snapshots")
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
 		return usageError("usage: forget [--force]")
 	}
-	return retentionCommand(c, "forget", true, "", *force)
+	var tty io.ReadWriteCloser
+	if *force {
+		// root on the NAS: a key would stop nothing, a person at the terminal stops scripts and cron
+		var err error
+		if tty, err = terminal(); err != nil {
+			return usageError("forget --force needs a terminal: %v", err)
+		}
+		defer tty.Close()
+	}
+	return retentionCommand(c, "forget", true, "", tty)
 }
 
-// retentionCommand runs forget or prune from its command.
-func retentionCommand(c *config.Config, name string, forget bool, repack string, force bool) error {
+// terminal opens the controlling terminal; tests replace it.
+var terminal = func() (io.ReadWriteCloser, error) { return os.OpenFile("/dev/tty", os.O_RDWR, 0) }
+
+// confirmAt asks at tty, echoed, for the phrase "forget <set> <removed>"; anything else or EOF declines.
+func confirmAt(ctx context.Context, tty io.ReadWriteCloser) func(config.Set, int, int) bool {
+	// Ctrl-C at the prompt: the read fails and declines, so the run lock and the proxy are let go
+	context.AfterFunc(ctx, func() { _ = tty.Close() })
+	r := bufio.NewReader(tty)
+	return func(s config.Set, removed, kept int) bool {
+		want := fmt.Sprintf("forget %s %d", s.Name, removed)
+		fmt.Fprintf(tty, "set %s (repo %s): forget would remove %d snapshots and keep %d, more than %d%% lost.\nType %q to continue: ",
+			s.Name, s.Repo, removed, kept, retention.MaxRemovePct, want)
+		line, err := r.ReadString('\n')
+		return err == nil && strings.TrimSpace(line) == want
+	}
+}
+
+// retentionCommand runs forget or prune from its command; a tty confirms large forgets.
+func retentionCommand(c *config.Config, name string, forget bool, repack string, tty io.ReadWriteCloser) error {
 	return manualAction(c, name, func(ctx context.Context, e *env) int {
-		return retentionAction(ctx, e, forget, repack, force, true)
+		var confirm func(config.Set, int, int) bool
+		if tty != nil {
+			confirm = confirmAt(ctx, tty)
+		}
+		return retentionAction(ctx, e, forget, repack, confirm, true)
 	})
 }
 
 // maintenanceAction is the monthly maintenance: tripwire audit, forget per
 // set, delete-only prune, then the drill. During the seed only the audit and the drill run.
 func maintenanceAction(ctx context.Context, e *env) int {
-	code := retentionAction(ctx, e, true, "0", false, false)
+	code := retentionAction(ctx, e, true, "0", nil, false)
 	if code == exitcode.Transport || ctx.Err() != nil {
 		return code
 	}
@@ -47,8 +79,8 @@ func maintenanceAction(ctx context.Context, e *env) int {
 // retentionAction audits the tripwire, then forgets every set and/or prunes
 // every repo that has sets with --max-repack-size repack ("": no prune). A
 // block skips all deletes with exit 13. Before seed-complete nothing is
-// deleted: a failure when strict, else a skip.
-func retentionAction(ctx context.Context, e *env, forget bool, repack string, force, strict bool) int {
+// deleted: a failure when strict, else a skip. confirm is retention.Forget's.
+func retentionAction(ctx context.Context, e *env, forget bool, repack string, confirm func(config.Set, int, int) bool, strict bool) int {
 	k := &checks{w: e.w}
 	base := e.c.General.BaseDir
 	// the audit comes first: a forged snapshot's unverified packs must not hide it behind the seed check
@@ -80,7 +112,7 @@ func retentionAction(ctx context.Context, e *env, forget bool, repack string, fo
 			eng, err := engine.New(e.c, s.Repo)
 			var r *retention.ForgetResult
 			if err == nil {
-				r, err = retention.Forget(ctx, eng, base, s, e.c.Retention.Default, g, force)
+				r, err = retention.Forget(ctx, eng, base, s, e.c.Retention.Default, g, confirm)
 			}
 			detail := ""
 			if r != nil {

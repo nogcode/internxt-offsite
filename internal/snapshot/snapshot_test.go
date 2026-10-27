@@ -34,7 +34,7 @@ garbage
 
 func TestParseList(t *testing.T) {
 	out := "ID 257 gen 9 top level 5 path share/app\n" +
-		"ID 258 gen 9 top level 5 path .offsite-snap/app/0\n" +
+		"ID 258 gen 9 top level 5 path .offsite-snap/photos/0\n" +
 		"ID 259 gen 9 top level 5 path @vol/.offsite-snap/x/1\n" +
 		"ID 260 gen 9 top level 5 path share/my path\n"
 	if got := parseList(out); !slices.Equal(got, []string{"share/app", "share/my path"}) {

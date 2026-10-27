@@ -30,7 +30,7 @@ func TestRun(t *testing.T) {
 		wantOut    string
 		wantErr    string // "" means success
 	}{
-		{"env", `echo "$SET_NAME $PATH"; echo "${SECRET:-unset}"`, 0o700, "app " + MinimalPath + "\nunset", ""},
+		{"env", `echo "$SET_NAME $PATH"; echo "${SECRET:-unset}"`, 0o700, "photos " + MinimalPath + "\nunset", ""},
 		{"exit code", "echo boom >&2; exit 3", 0o700, "boom", "exit status 3"},
 		{"tail", "seq 1 100", 0o700, seqLines(81, 100), ""},
 		{"group writable", "true", 0o770, "", "writable by group or others"},
@@ -43,7 +43,7 @@ func TestRun(t *testing.T) {
 			if tt.mode != 0 {
 				p = script(t, tt.body, tt.mode)
 			}
-			out, err := Run(context.Background(), filepath.Dir(p), p, 10*time.Second, "SET_NAME=app")
+			out, err := Run(context.Background(), filepath.Dir(p), p, 10*time.Second, "SET_NAME=photos")
 			if tt.wantErr == "" && err != nil || tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)) {
 				t.Fatalf("err = %v, want %q", err, tt.wantErr)
 			}

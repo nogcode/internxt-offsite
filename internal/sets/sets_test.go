@@ -77,17 +77,17 @@ func TestCheckSanity(t *testing.T) {
 }
 
 func TestMapPattern(t *testing.T) {
-	from := []string{"/V1/app", "/V1/app/lib"}
-	to := []string{"/V1/.offsite-snap/app/0/app", "/V1/.offsite-snap/app/1"}
+	from := []string{"/V1/photos", "/V1/photos/lib"}
+	to := []string{"/V1/.offsite-snap/photos/0/photos", "/V1/.offsite-snap/photos/1"}
 	tests := []struct{ in, want string }{
-		{"/V1/app/thumbs/*", "/V1/.offsite-snap/app/0/app/thumbs/*"},
-		{"!/V1/app/thumbs/.app", "!/V1/.offsite-snap/app/0/app/thumbs/.app"},
-		{"  /V1/app/x  ", "/V1/.offsite-snap/app/0/app/x"},
-		{"/V1/app/lib/a", "/V1/.offsite-snap/app/1/a"}, // longest path wins
-		{"/V1/app", "/V1/.offsite-snap/app/0/app"},
-		{"/V1/app2/x", "/V1/app2/x"},
+		{"/V1/photos/thumbs/*", "/V1/.offsite-snap/photos/0/photos/thumbs/*"},
+		{"!/V1/photos/thumbs/.photos", "!/V1/.offsite-snap/photos/0/photos/thumbs/.photos"},
+		{"  /V1/photos/x  ", "/V1/.offsite-snap/photos/0/photos/x"},
+		{"/V1/photos/lib/a", "/V1/.offsite-snap/photos/1/a"}, // longest path wins
+		{"/V1/photos", "/V1/.offsite-snap/photos/0/photos"},
+		{"/V1/photos2/x", "/V1/photos2/x"},
 		{"*.tmp", "*.tmp"},
-		{"# /V1/app/x", "# /V1/app/x"},
+		{"# /V1/photos/x", "# /V1/photos/x"},
 		{"", ""},
 	}
 	for _, tt := range tests {

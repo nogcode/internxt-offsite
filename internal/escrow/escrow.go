@@ -461,7 +461,7 @@ in the repo. Everything named here is in this kit; versions.txt has the pins and
    Wait for "WebDAV server started" in docker logs inxt-webdav.
    state/proxy/AUTH_FAILED: fix internxt.env (TOTP secret; if 2FA is lost use
    secrets/recovery-codes.txt in the web app), then compose down and up -d.
-   401/402 = CLI access revoked: step 9.
+   401/402 = CLI access revoked: step 8.
 4. Client: static restic 0.19.1 and rclone 1.75.2 in bin/ (sha256 in
    versions.txt, same arch). rclone.conf from this kit -> state/rclone.conf,
    then append "pass = " + output of: rclone obscure - < secrets/webdav.pw.
@@ -473,19 +473,15 @@ in the repo. Everything named here is in this kit; versions.txt has the pins and
    (Tags = set name), then restore latest --host nas --tag <set> --target <dir>
    --verify. Rerun the same command to resume. Tag seed-partial = set never
    finished its seed.
-6. app: from crit take its compose and .env (exact version, Postgres digest)
-   and the newest app-db-backup-*.sql.gz, if the crit set holds them. Restore
-   the app set from <main remote> into UPLOAD_LOCATION ("latest:<path shown
-   by snapshots>"), copy the dump into UPLOAD_LOCATION/backups, check the six
-   .app markers, deploy that exact app, load the DB via onboarding
-   "Restore from backup", run Thumbnails ALL and Transcode ALL.
-7. Remaining sets in priority order (set names = snapshot tags).
-8. Bulk alternative: rclone copy inxt:<remote> <disk>/<repo> (resumable), then
+6. Remaining sets in priority order (set names = snapshot tags), as in step 5;
+   sets with a pre_hook (usually an app with its own database): then follow
+   that app's own restore steps.
+7. Bulk alternative: rclone copy inxt:<remote> <disk>/<repo> (resumable), then
    restic -r <disk>/<repo> check --read-data and restore at disk speed.
    Damaged repo config or key: repos/<repo>/config and keys/* here are the
    originals (restic-encrypted); put them into that local copy.
-9. CLI revoked: download /<remote> with the Internxt web or desktop app, then
+8. CLI revoked: download /<remote> with the Internxt web or desktop app, then
    restic -r <download> check --read-data and restore locally.
-10. Secrets: secrets/restic.pw (losing it loses the data), secrets/mnemonic.txt
+9. Secrets: secrets/restic.pw (losing it loses the data), secrets/mnemonic.txt
    (account mnemonic), secrets/recovery-codes.txt (2FA).
 `

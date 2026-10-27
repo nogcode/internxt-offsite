@@ -12,7 +12,7 @@ func base() *Config {
 	c.Proxy.Image = "internxt/webdav:v1.6.10@sha256:<digest>"
 	c.Repos = map[string]Repo{"crit": {Remote: "offsite/restic-crit"}, "main": {Remote: "offsite/restic-main"}}
 	c.Sets = []Set{
-		{Name: "app", Repo: "main", Paths: []string{"/srv/app"}, HookTimeout: DefaultHookTimeout},
+		{Name: "photos", Repo: "main", Paths: []string{"/srv/photos"}, HookTimeout: DefaultHookTimeout},
 		{Name: "crit-extra", Repo: "crit", Paths: []string{"/srv/crit"}, HookTimeout: DefaultHookTimeout},
 	}
 	c.Notify.Type = "none"
@@ -27,9 +27,9 @@ func TestValidate(t *testing.T) {
 	}{
 		{"valid", func(*Config) {}, ""},
 		{"no sets", func(c *Config) { c.Sets = nil }, "set: at least one"},
-		{"bad set name", func(c *Config) { c.Sets[0].Name = "app" }, "set[0].name: must match"},
+		{"bad set name", func(c *Config) { c.Sets[0].Name = "Photos" }, "set[0].name: must match"},
 		{"empty set name", func(c *Config) { c.Sets[0].Name = "" }, "set[0].name: must match"},
-		{"duplicate set", func(c *Config) { c.Sets[1].Name = "app" }, "set[1].name: duplicate"},
+		{"duplicate set", func(c *Config) { c.Sets[1].Name = "photos" }, "set[1].name: duplicate"},
 		{"seed tag as set name", func(c *Config) { c.Sets[0].Name = "seed-complete" }, "set[0].name: \"seed-complete\" is a tag"},
 		{"keep tag as set name", func(c *Config) { c.Sets[1].Name = "pre-upgrade" }, "set[1].name: \"pre-upgrade\" is a tag"},
 		{"unknown repo", func(c *Config) { c.Sets[0].Repo = "x" }, "set[0].repo: unknown repo"},

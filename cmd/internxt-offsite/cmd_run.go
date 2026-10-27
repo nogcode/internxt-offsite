@@ -88,6 +88,7 @@ type runState struct {
 	store  seed.Store
 	window time.Time // seed tranches are admitted until then (SIGINT backstop)
 	closed bool      // no more tranches this run
+	seeded bool      // every configured set seed-complete at the start of the backups
 	worst  int
 	fails  []string
 }
@@ -145,6 +146,8 @@ func (x *runState) backups(ctx context.Context, selected []config.Set) error {
 		x.fail(exitcode.Fail, "seed window", err)
 		x.closed = true
 	}
+	// all sets, not only the selected: the one seed check must stay quiet while any set seeds
+	x.seeded = !slices.ContainsFunc(e.c.Sets, func(s config.Set) bool { done, err := x.store.Complete(s.Name); return err != nil || !done })
 	var incr, seeds []runJob
 	for _, s := range selected {
 		st, err := x.store.State(s.Name)
@@ -264,7 +267,10 @@ func (x *runState) job(ctx context.Context, j runJob) error {
 				o.Tags = append(o.Tags, seed.Tag(j.k, j.n))
 				sd = &state.Seed{K: j.k, N: j.n}
 			}
-			_, err := x.backup(ctx, eng, j.set, o, nil, sd)
+			sum, err := x.backup(ctx, eng, j.set, o, nil, sd)
+			if x.seeded && sum != nil && sum.SnapshotID != "" { // seeded: the seed check goes on as backup progress, never paused
+				x.ping(ctx, notify.CheckSeed, exitcode.OK)
+			}
 			return err
 		})
 	}

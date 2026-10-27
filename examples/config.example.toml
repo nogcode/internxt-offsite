@@ -44,14 +44,13 @@ drill_files = 20        # random files restored per set by drill
 drill_bytes = 2147483648  # cap on their total size per set (2 GiB)
 
 [[set]]
-name = "app"
+name = "photos"
 repo = "main"
 order = 2
-paths = ["/srv/<app-upload-location>"]  # must match the paths spelled in exclude_file
-exclude_file = "etc/app.exclude"  # relative to base_dir
+paths = ["/srv/photos"]
 snapshot = "btrfs"
-pre_hook = "etc/hooks/app-pre.sh"
-post_hook = "etc/hooks/app-post.sh"
+# pre_hook = "etc/hooks/pre.sh"    # optional, runs before the snapshot
+# post_hook = "etc/hooks/post.sh"  # optional, runs after it
 sanity = { min_files = 1000, max_shrink_pct = 10 }
 
 [notify]

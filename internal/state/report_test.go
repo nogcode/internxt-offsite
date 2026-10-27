@@ -16,7 +16,7 @@ func TestWriteReport(t *testing.T) {
 		Start:    start,
 		End:      start.Add(time.Minute),
 		ExitCode: 3,
-		Sets:     []SetReport{{Name: "app", Status: "fail", Seed: &Seed{K: 2, N: 9}, DataAdded: 42, Files: 7, Seconds: 61.5, Error: "boom"}},
+		Sets:     []SetReport{{Name: "photos", Status: "fail", Seed: &Seed{K: 2, N: 9}, DataAdded: 42, Files: 7, Seconds: 61.5, Error: "boom"}},
 		Quota:    &Quota{Used: 1, Limit: 10},
 	}
 	path, err := WriteReport(base, r)

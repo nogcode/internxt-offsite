@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/NGarate/internxt-offsite/internal/config"
@@ -34,13 +35,13 @@ func TestRetention(t *testing.T) {
 	set := config.Set{Name: "crit", Repo: "crit", Retention: &config.Keep{Daily: 1}}
 	g := retention.Guard{SeedComplete: true, Blocked: func() bool { return false }}
 	// five same-day snapshots and keep-daily 1: removing 4 of 5 trips the 25% rule
-	if _, err := retention.Forget(ctx, e, base, set, config.Keep{}, g, false); err == nil || !strings.Contains(err.Error(), "would remove 4 of 5") {
+	if _, err := retention.Forget(ctx, e, base, set, config.Keep{}, g, nil); err == nil || !strings.Contains(err.Error(), "would remove 4 of 5") {
 		t.Fatalf("forget without force: %v", err)
 	}
 	if snaps, err := e.Snapshots(ctx); err != nil || len(snaps) != 5 {
 		t.Fatalf("after refused forget: %d snapshots, %v", len(snaps), err)
 	}
-	res, err := retention.Forget(ctx, e, base, set, config.Keep{}, g, true)
+	res, err := retention.Forget(ctx, e, base, set, config.Keep{}, g, func(config.Set, int, int) bool { return true })
 	if err != nil || res.Total != 5 || len(res.Removed) != 4 {
 		t.Fatalf("forced forget = %+v, %v", res, err)
 	}
@@ -75,7 +76,8 @@ func TestRetention(t *testing.T) {
 
 // TestTripwireCLI is M5 Done through the CLI: a forged snapshot and a mass
 // deletion each block forget and prune (exit 13) until the ack file is
-// touched, and forget refuses to remove more than 25% without --force.
+// touched, and forget refuses to remove more than 25% without --force, which
+// needs a terminal.
 func TestTripwireCLI(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -126,8 +128,16 @@ func TestTripwireCLI(t *testing.T) {
 	vfyReadBack(t, v)
 	code, out = x.run("forget")
 	runExpect(t, "forget over 25%", code, out, 1, "would remove 2 of 5")
-	code, out = x.run("forget", "--force")
-	runExpect(t, "forget --force", code, out, 0, "OK    forget set crit: removed 2 of 5 snapshots")
+	// no controlling terminal, as under cron
+	force := x.cmd(x.cfg, "forget", "--force")
+	force.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	b, _ := force.CombinedOutput() // the exit code is checked below
+	runExpect(t, "forget --force without a terminal", force.ProcessState.ExitCode(), string(b), 2, "needs a terminal")
+	// the person at the terminal confirms
+	g := retention.Guard{SeedComplete: true, Blocked: func() bool { return false }}
+	if res, err := retention.Forget(ctx, e, base, crit, c.Retention.Default, g, func(config.Set, int, int) bool { return true }); err != nil || len(res.Removed) != 2 {
+		t.Fatalf("confirmed forget = %+v, %v", res, err)
+	}
 	code, out = x.run("prune")
 	runExpect(t, "prune", code, out, 0, "OK    prune repo crit")
 	code, out = x.run("drill")

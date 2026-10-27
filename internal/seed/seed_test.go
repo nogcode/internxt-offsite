@@ -23,7 +23,7 @@ func TestSize(t *testing.T) {
 	e := &engine.Engine{Restic: fake, Repo: "r", Env: []string{"FAKE_DIR=" + dir}}
 	s := Store{BaseDir: t.TempDir()}
 
-	n, err := s.Size(context.Background(), e, "app", engine.BackupOpts{Host: "nas", Paths: []string{"/src"}})
+	n, err := s.Size(context.Background(), e, "photos", engine.BackupOpts{Host: "nas", Paths: []string{"/src"}})
 	if err != nil || n != 12345 {
 		t.Fatalf("Size = %d %v", n, err)
 	}
@@ -32,7 +32,7 @@ func TestSize(t *testing.T) {
 	if !slices.Contains(strings.Split(string(args), "\n"), "--dry-run") {
 		t.Errorf("not a dry run: %s", args)
 	}
-	if st, err := s.State("app"); err != nil || st.AddedBytes != 12345 || st.SizedAt.IsZero() {
+	if st, err := s.State("photos"); err != nil || st.AddedBytes != 12345 || st.SizedAt.IsZero() {
 		t.Errorf("state = %+v %v", st, err)
 	}
 
@@ -46,7 +46,7 @@ func TestSize(t *testing.T) {
 	}
 
 	must(t, os.WriteFile(filepath.Join(dir, "stdout"), nil, 0o600))
-	if _, err := s.Size(context.Background(), e, "app", engine.BackupOpts{Host: "nas", Paths: []string{"/src"}}); err == nil {
+	if _, err := s.Size(context.Background(), e, "photos", engine.BackupOpts{Host: "nas", Paths: []string{"/src"}}); err == nil {
 		t.Error("no summary: want error")
 	}
 }
@@ -56,47 +56,47 @@ func TestSeedLifecycle(t *testing.T) {
 	s := Store{BaseDir: t.TempDir()}
 	ctx := context.Background()
 
-	if _, err := s.Excludes("app", 1); err == nil {
+	if _, err := s.Excludes("photos", 1); err == nil {
 		t.Error("Excludes before plan: want error")
 	}
-	if ok, err := s.Complete("app"); ok || err != nil {
+	if ok, err := s.Complete("photos"); ok || err != nil {
 		t.Errorf("Complete before plan = %v %v", ok, err)
 	}
 
 	// 2 s at 5 B/s = 10 bytes per tranche: one year folder each, newest first
-	p, err := s.Plan(ctx, "app", []string{src}, 2*time.Second, 5)
+	p, err := s.Plan(ctx, "photos", []string{src}, 2*time.Second, 5)
 	must(t, err)
 	if got := shape(src, p); !reflect.DeepEqual(got, []string{"10:2026", "10:2025", "10:2024", "1:odd [x]"}) {
 		t.Fatalf("plan = %q", got)
 	}
-	if st, _ := s.State("app"); st.N != 4 || st.K != 0 {
+	if st, _ := s.State("photos"); st.N != 4 || st.K != 0 {
 		t.Errorf("state after plan = %+v", st)
 	}
-	if fi, err := os.Stat(filepath.Join(s.BaseDir, "state", "seed", "app.plan")); err != nil || fi.Mode().Perm() != 0o600 {
+	if fi, err := os.Stat(filepath.Join(s.BaseDir, "state", "seed", "photos.plan")); err != nil || fi.Mode().Perm() != 0o600 {
 		t.Errorf("plan file: %v %v", fi, err)
 	}
 
 	// stable: changed files, a new top-level dir and a new target do not move tranches
 	must(t, os.WriteFile(filepath.Join(src, "2024", "g"), make([]byte, 50), 0o600))
 	must(t, os.MkdirAll(filepath.Join(src, "2027"), 0o700))
-	again, err := s.Plan(ctx, "app", []string{src}, time.Hour, 1e9)
+	again, err := s.Plan(ctx, "photos", []string{src}, time.Hour, 1e9)
 	must(t, err)
 	if !reflect.DeepEqual(shape(src, again), shape(src, p)) {
 		t.Errorf("replanned: %q", shape(src, again))
 	}
-	if _, err := s.Plan(ctx, "app", []string{src, "/other"}, time.Hour, 1); err == nil || !strings.Contains(err.Error(), "replan") {
+	if _, err := s.Plan(ctx, "photos", []string{src, "/other"}, time.Hour, 1); err == nil || !strings.Contains(err.Error(), "replan") {
 		t.Errorf("changed paths: %v", err)
 	}
 	// crash after the plan file, before N was recorded: the stored plan restores N
-	must(t, os.Remove(filepath.Join(s.BaseDir, "state", "seed", "app.json")))
-	if _, err := s.Plan(ctx, "app", []string{src}, time.Hour, 1); err != nil {
+	must(t, os.Remove(filepath.Join(s.BaseDir, "state", "seed", "photos.json")))
+	if _, err := s.Plan(ctx, "photos", []string{src}, time.Hour, 1); err != nil {
 		t.Fatal(err)
 	}
-	if st, _ := s.State("app"); st.N != 4 {
+	if st, _ := s.State("photos"); st.N != 4 {
 		t.Errorf("state after plan without N = %+v", st)
 	}
 
-	path, err := s.Excludes("app", 1)
+	path, err := s.Excludes("photos", 1)
 	must(t, err)
 	if Tag(1, 4) != TagPartial {
 		t.Errorf("tranche 1 tag %s", Tag(1, 4))
@@ -109,37 +109,37 @@ func TestSeedLifecycle(t *testing.T) {
 		t.Errorf("exclude file =\n%s\nwant\n%s", data, want)
 	}
 
-	must(t, s.Commit("app", 1))
-	must(t, s.Commit("app", 1)) // a retried commit is a no-op
-	if err := s.Commit("app", 0); err == nil {
+	must(t, s.Commit("photos", 1))
+	must(t, s.Commit("photos", 1)) // a retried commit is a no-op
+	if err := s.Commit("photos", 0); err == nil {
 		t.Error("commit backwards: want error")
 	}
-	if err := s.Commit("app", 5); err == nil {
+	if err := s.Commit("photos", 5); err == nil {
 		t.Error("commit past N: want error")
 	}
-	must(t, s.Commit("app", 3))
-	if ok, _ := s.Complete("app"); ok {
+	must(t, s.Commit("photos", 3))
+	if ok, _ := s.Complete("photos"); ok {
 		t.Error("complete at 3 of 4")
 	}
 	if Tag(4, 4) != TagComplete {
 		t.Errorf("last tranche tag %s", Tag(4, 4))
 	}
-	must(t, s.Commit("app", 4))
-	if ok, err := s.Complete("app"); !ok || err != nil {
+	must(t, s.Commit("photos", 4))
+	if ok, err := s.Complete("photos"); !ok || err != nil {
 		t.Errorf("Complete = %v %v", ok, err)
 	}
-	path, err = s.Excludes("app", 4)
+	path, err = s.Excludes("photos", 4)
 	must(t, err)
 	if data, _ := os.ReadFile(path); strings.Count(string(data), "\n") != 1 {
 		t.Errorf("complete excludes:\n%s", data)
 	}
 
 	// the documented replan (delete the plan) restarts the count: the old K must not mark the new plan landed
-	must(t, os.Remove(filepath.Join(s.BaseDir, "state", "seed", "app.plan")))
-	if _, err := s.Plan(ctx, "app", []string{src}, time.Hour, 1e9); err != nil {
+	must(t, os.Remove(filepath.Join(s.BaseDir, "state", "seed", "photos.plan")))
+	if _, err := s.Plan(ctx, "photos", []string{src}, time.Hour, 1e9); err != nil {
 		t.Fatal(err)
 	}
-	if st, _ := s.State("app"); st.K != 0 || st.N == 0 {
+	if st, _ := s.State("photos"); st.K != 0 || st.N == 0 {
 		t.Errorf("state after replan = %+v, want K 0", st)
 	}
 }
@@ -224,16 +224,16 @@ func TestCut(t *testing.T) {
 	}
 	var total int64
 	for _, tt := range tests {
-		got, err := s.Cut("app", tt.st, tt.rate)
+		got, err := s.Cut("photos", tt.st, tt.rate)
 		if err != nil || got != tt.want {
 			t.Errorf("Cut(%+v) = %d %v, want %d", tt.st, got, err, tt.want)
 		}
 		total += tt.want
 	}
-	if st, _ := s.State("app"); st.OrphanBytes != total {
+	if st, _ := s.State("photos"); st.OrphanBytes != total {
 		t.Errorf("orphan bytes = %d, want %d", st.OrphanBytes, total)
 	}
-	if _, err := s.Cut("app", engine.Status{}, 0); err == nil {
+	if _, err := s.Cut("photos", engine.Status{}, 0); err == nil {
 		t.Error("zero rate: want error")
 	}
 }

@@ -43,7 +43,7 @@ nombres de los sets son las etiquetas de los snapshots (paso 6).
 - El fichero del kit y su sha256, apuntado al exportarlo (`escrow export` imprime
   `sha256 …`).
 - Disco libre: el tamaño de lo que se vaya a restaurar, o el doble si usas la vía en
-  bloque (paso 9).
+  bloque (paso 8).
 - Opcional: el binario `internxt-offsite`, solo para `escrow test`.
 
 ## 2. Si el NAS puede estar en manos de otro
@@ -100,7 +100,7 @@ docker logs -f inxt-webdav      # espera "logged in" y "WebDAV server started"; 
   `INXT_OTPTOKEN` y vuelve a crear el contenedor con `docker compose … down` y
   después `up -d`.
 - Un `401`/`402` en el log significa que el acceso del CLI está revocado: ve al
-  paso 10.
+  paso 9.
 - ⚠️ Que el login desde una máquina nueva no dispare verificaciones extra de
   Internxt no está probado.
 
@@ -154,45 +154,20 @@ rs <remote-crit> restore latest --host nas --tag <set> --target "$B/restore/<set
   rclone lsf --files-only inxt:<remote>/keys; ls "$K/repos/<repo>/keys"
   ```
 
-  Si no coinciden, ve a la vía en bloque (paso 9) y repón allí los ficheros. Último
+  Si no coinciden, ve a la vía en bloque (paso 8) y repón allí los ficheros. Último
   recurso, y única escritura remota de este runbook:
   `rclone copyto "$K/repos/<repo>/config" inxt:<remote>/config`.
 
-## 7. app
+## 7. Resto de sets
 
-Este es el orden. Los hooks de copia están en `examples/hooks/app-pre.sh` y
-`examples/hooks/app-post.sh`, y las exclusiones en `examples/app.exclude`.
-
-1. Desde la restauración de `crit`, recupera el `docker-compose.yml` y el `.env` de
-   app con la versión exacta y el digest de Postgres, y el
-   `app-db-backup-*.sql.gz` más reciente. ⚠️ La herramienta no los guarda por sí
-   sola: solo están si el set `crit` los incluye.
-2. Restaura el set de app en el `UPLOAD_LOCATION` nuevo:
-
-   ```bash
-   rs <remote-main> snapshots --host nas --tag <set-app> --latest 1
-   rs <remote-main> restore "latest:<ruta de Paths>" --host nas --tag <set-app> \
-     --target <UPLOAD_LOCATION> --verify
-   ```
-
-3. Copia el dump a `<UPLOAD_LOCATION>/backups/`. El set de app excluye
-   `backups/*` y solo conserva el marcador.
-4. Comprueba los seis marcadores `.app` (`library upload thumbs encoded-video
-   profile backups`) con `find <UPLOAD_LOCATION> -maxdepth 2 -name .app`. Crea con
-   `touch` los que falten.
-5. Despliega app con esa versión exacta y carga la base de datos desde la
-   pantalla de onboarding "Restore from backup". ⚠️ Viene del ADR y de la
-   documentación de app; aquí no se ha probado.
-6. Lanza Admin → Jobs: Generate Thumbnails **ALL** y Transcode Videos **ALL**
-   (miniaturas y transcodificaciones no se copian).
-
-## 8. Resto de sets
-
-Sigue el orden de prioridad. Sin `config.toml`, sácalo de las etiquetas:
-`rs <remote> snapshots --host nas --latest 1`. Para cada set, usa el mismo
+Después de `crit`, por `order` y después por nombre. Sin `config.toml`, los nombres
+salen de las etiquetas: `rs <remote> snapshots --host nas --latest 1`. Para cada set, usa el mismo
 `restore … --verify` del paso 6.
 
-## 9. Alternativa en bloque (copiar el repo y restaurar en local)
+Un set con `pre_hook` suele ser una app con su propia base de datos. Restáuralo
+igual y después sigue los pasos de restauración de esa app; la herramienta no los conoce.
+
+## 8. Alternativa en bloque (copiar el repo y restaurar en local)
 
 Sirve para restauraciones grandes, o si hay que reparar `config` o `keys` sin
 escribir en remoto.
@@ -209,7 +184,7 @@ restic -r <disco>/<repo> restore latest --host nas --tag <set> --target <destino
 Tiempo: tamaño entre la velocidad de descarga medida (S4). Con TB, son días. ⚠️ El
 RTO real aún no está medido.
 
-## 10. CLI revocado (401/402, el proxy no inicia sesión)
+## 9. CLI revocado (401/402, el proxy no inicia sesión)
 
 1. Descarga la carpeta `<remote>` completa con la app de escritorio de Internxt, o
    con la web si es pequeña (la web la descarga en zip). ⚠️ No está probado a escala
@@ -217,17 +192,15 @@ RTO real aún no está medido.
 2. Comprueba que estén `config`, `keys/`, `index/`, `snapshots/` y `data/`. Restic
    vuelve a crear `locks/` por sí solo.
 3. Ejecuta `restic -r <descarga> check --read-data` y después restaura como en el
-   paso 9.
+   paso 8.
 
-## 11. Verificación después de restaurar
+## 10. Verificación después de restaurar
 
 - Cada `restore … --verify` ha terminado con código 0.
 - El resumen `Restored N files/dirs (X)` coincide con
   `rs <remote> stats latest --host nas --tag <set>` (Total File Count y Total
   Size). Puede faltar algún directorio padre si usaste `latest:<ruta>`.
-- app: inicia sesión, abre originales y vídeos al azar (incluidos `-MP.mp4`) y
-  comprueba que los jobs de miniaturas y transcodificación terminan sin errores.
-- Resto: abre una muestra de cada set y, si existe, compárala con la copia offline
+- Abre una muestra de cada set y, si existe, compárala con la copia offline
   (`sha256sum`).
 - Anota la duración y los MB/s en el vault (RTO).
 
@@ -243,7 +216,7 @@ Después, a producción:
 6. Borra el material temporal: `docker compose -p internxt-offsite -f "$B/etc/compose.yaml" down`
    y `rm -rf "$K" ~/yk-id.txt`.
 
-## 12. Ensayo anual (las dos YubiKeys)
+## 11. Ensayo anual (las dos YubiKeys)
 
 Hazlo en una máquina limpia (live USB o VM) sin acceso al NAS y fuera del primer
 domingo del mes: el `prune` de mantenimiento toma un lock exclusivo.
@@ -264,12 +237,11 @@ domingo del mes: el `prune` de mantenimiento toma un lock exclusivo.
       `internxt-offsite proxy status` en el NAS y las alertas.
 - [ ] Las copias `repos/<repo>/config` y `keys/*` del kit coinciden con las remotas
       (`rclone cat … | sha256sum`).
-- [ ] `crit` se restaura completo con `--verify` y el dump más reciente de app
-      tiene fecha de ayer o de hoy.
+- [ ] `crit` se restaura completo con `--verify`.
 - [ ] Una muestra de `main`
       (`restore latest --host nas --tag <set> --include '<patrón>' --target … --verify`)
       es igual a los originales del NAS (`sha256sum`).
-- [ ] La vía en bloque (paso 9) funciona con el repo `crit`.
+- [ ] La vía en bloque (paso 8) funciona con el repo `crit`.
 - [ ] `versions.txt` coincide con el NAS: `proxy.image` de `config.toml` y
       `sha256sum <base_dir>/bin/{restic,rclone}`. Si no coincide, haz un `escrow export`
       nuevo.

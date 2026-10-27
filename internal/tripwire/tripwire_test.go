@@ -46,12 +46,12 @@ func newFake(t *testing.T) *fake {
 	c := config.Default()
 	c.General.BaseDir = base
 	c.Repos = map[string]config.Repo{"main": {Remote: "offsite/restic-main"}, "crit": {Remote: "offsite/restic-crit"}}
-	c.Sets = []config.Set{{Name: "app", Repo: "main", Paths: []string{src}}, {Name: "db", Repo: "crit", Paths: []string{src}}}
+	c.Sets = []config.Set{{Name: "photos", Repo: "main", Paths: []string{src}}, {Name: "db", Repo: "crit", Paths: []string{src}}}
 	return &fake{c: c, src: src, packs: 100, used: 1 << 40, now: now}
 }
 
 func (f *fake) snap(id string) engine.Snapshot {
-	return engine.Snapshot{ID: id, Time: f.now.Add(-time.Hour), Hostname: "nas", Tags: []string{"app"}, Paths: []string{f.src}}
+	return engine.Snapshot{ID: id, Time: f.now.Add(-time.Hour), Hostname: "nas", Tags: []string{"photos"}, Paths: []string{f.src}}
 }
 
 func (f *fake) audit(t *testing.T) Result {
@@ -103,7 +103,7 @@ func TestForeignSnapshots(t *testing.T) {
 		{"seed tag", func(_ *fake, s *engine.Snapshot) { s.Tags = append(s.Tags, "seed-partial") }, false},
 		{"30 min ahead", func(f *fake, s *engine.Snapshot) { s.Time = f.now.Add(30 * time.Minute) }, false},
 		{"btrfs snapshot path", func(f *fake, s *engine.Snapshot) {
-			s.Paths = []string{filepath.Dir(f.src) + "/.offsite-snap/app/0/src"}
+			s.Paths = []string{filepath.Dir(f.src) + "/.offsite-snap/photos/0/src"}
 		}, false},
 		{"forged future", func(f *fake, s *engine.Snapshot) { s.Time = f.now.Add(48 * time.Hour) }, true},
 		{"foreign host", func(_ *fake, s *engine.Snapshot) { s.Hostname = "laptop" }, true},
@@ -113,10 +113,10 @@ func TestForeignSnapshots(t *testing.T) {
 		{"foreign path", func(_ *fake, s *engine.Snapshot) { s.Paths = []string{"/etc"} }, true},
 		{"no paths", func(_ *fake, s *engine.Snapshot) { s.Paths = nil }, true},
 		{"snapshot of another set index", func(f *fake, s *engine.Snapshot) {
-			s.Paths = []string{filepath.Dir(f.src) + "/.offsite-snap/app/1/src"}
+			s.Paths = []string{filepath.Dir(f.src) + "/.offsite-snap/photos/1/src"}
 		}, true},
 		{"snapshot path of another source", func(f *fake, s *engine.Snapshot) {
-			s.Paths = []string{filepath.Dir(f.src) + "/.offsite-snap/app/0/other"}
+			s.Paths = []string{filepath.Dir(f.src) + "/.offsite-snap/photos/0/other"}
 		}, true},
 	}
 	for _, tt := range tests {
@@ -151,14 +151,14 @@ func TestSnapshotsDisappear(t *testing.T) {
 		{"one deleted", func(_ *testing.T, f *fake) { f.snaps = f.snaps[:1] }, true},
 		{"tool's own forget", func(t *testing.T, f *fake) {
 			p := filepath.Join(state.Dir(f.c.General.BaseDir), "retention-main.json")
-			r := retention.Record{Forgot: map[string]retention.Forgot{"app": {Time: f.now, IDs: []string{id2}}}}
+			r := retention.Record{Forgot: map[string]retention.Forgot{"photos": {Time: f.now, IDs: []string{id2}}}}
 			if err := state.Write(p, r); err != nil {
 				t.Fatal(err)
 			}
 			f.snaps = f.snaps[:1]
 		}, false},
 		{"recorded backup deleted before the audit", func(t *testing.T, f *fake) {
-			if err := Record(f.c.General.BaseDir, "main", "app", id3); err != nil {
+			if err := Record(f.c.General.BaseDir, "main", "photos", id3); err != nil {
 				t.Fatal(err)
 			}
 		}, true},
@@ -175,7 +175,7 @@ func TestSnapshotsDisappear(t *testing.T) {
 			if res.Blocked != tt.block {
 				t.Fatalf("blocked = %v, want %v; reasons %q", res.Blocked, tt.block, res.Reasons)
 			}
-			if tt.block && !strings.Contains(res.Reasons[0], `snapshots of set "app" disappeared`) {
+			if tt.block && !strings.Contains(res.Reasons[0], `snapshots of set "photos" disappeared`) {
 				t.Errorf("reasons = %q", res.Reasons)
 			}
 		})
@@ -348,7 +348,7 @@ func TestAck(t *testing.T) {
 	if res := f.audit(t); res.Blocked {
 		t.Fatalf("acknowledged reasons blocked again: %q", res.Reasons)
 	}
-	f.snaps = append(f.snaps, engine.Snapshot{ID: id3, Time: f.now, Hostname: "evil", Tags: []string{"app"}, Paths: []string{f.src}})
+	f.snaps = append(f.snaps, engine.Snapshot{ID: id3, Time: f.now, Hostname: "evil", Tags: []string{"photos"}, Paths: []string{f.src}})
 	if res := f.audit(t); !res.Blocked || len(res.Reasons) != 1 || !strings.Contains(res.Reasons[0], "33333333") {
 		t.Fatalf("a new foreign snapshot must block: %q", res.Reasons)
 	}

@@ -21,5 +21,5 @@ func cmdPrune(c *config.Config, args []string) error {
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 || !repackRE.MatchString(*repack) {
 		return usageError(pruneUsage)
 	}
-	return retentionCommand(c, "prune", false, *repack, false)
+	return retentionCommand(c, "prune", false, *repack, nil)
 }

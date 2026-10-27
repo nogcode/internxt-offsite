@@ -18,10 +18,10 @@ import (
 	"github.com/NGarate/internxt-offsite/internal/state"
 )
 
-// MaxRemovePct is the share of a set's kept snapshots one forget may lose without force.
+// MaxRemovePct is the share of a set's kept snapshots one forget may lose unconfirmed.
 const MaxRemovePct = 25
 
-// KeepTag marks a manual snapshot (before an app or NAS upgrade) that forget always keeps (ADR-002 §8).
+// KeepTag: a snapshot tagged pre-upgrade by hand is always kept (ADR-002 §8).
 const KeepTag = "pre-upgrade"
 
 // HighUnusedPct is the unused space above which the quarterly report asks for
@@ -91,8 +91,9 @@ type ForgetResult struct {
 
 // Forget applies the set's retention (def when it has none), grouped by host
 // and paths. A dry run comes first; then exactly the snapshots it listed are
-// forgotten, so the MaxRemovePct check covers what is deleted.
-func Forget(ctx context.Context, e *engine.Engine, baseDir string, s config.Set, def config.Keep, g Guard, force bool) (*ForgetResult, error) {
+// forgotten, so the MaxRemovePct check covers what is deleted. Over it the
+// forget runs only if confirm (nil: refuse) returns true.
+func Forget(ctx context.Context, e *engine.Engine, baseDir string, s config.Set, def config.Keep, g Guard, confirm func(s config.Set, removed, kept int) bool) (*ForgetResult, error) {
 	if err := g.check(); err != nil {
 		return nil, err
 	}
@@ -128,9 +129,14 @@ func Forget(ctx context.Context, e *engine.Engine, baseDir string, s config.Set,
 			r.Forgot[s.Name] = f
 		})
 	}
-	if !force && refused(res.Total, kept, last) {
-		return res, fmt.Errorf("retention: set %s: forget would remove %d of %d snapshots, keeping %d (the last forget kept %d), more than %d%% lost; rerun with --force if that is intended",
-			s.Name, len(res.Removed), res.Total, kept, last, MaxRemovePct)
+	if refused(res.Total, kept, last) {
+		if confirm == nil {
+			return res, fmt.Errorf("retention: set %s: forget would remove %d of %d snapshots, keeping %d (the last forget kept %d), more than %d%% lost; rerun with --force at a terminal if that is intended",
+				s.Name, len(res.Removed), res.Total, kept, last, MaxRemovePct)
+		}
+		if !confirm(s, len(res.Removed), kept) {
+			return res, fmt.Errorf("retention: set %s: forget of %d of %d snapshots not confirmed; set skipped", s.Name, len(res.Removed), res.Total)
+		}
 	}
 	// recorded first: a crash mid-forget then excuses deletes that did not happen, never the reverse
 	if err := update(baseDir, s.Repo, func(r *Record) {
@@ -147,7 +153,7 @@ func Forget(ctx context.Context, e *engine.Engine, baseDir string, s config.Set,
 	return res, nil
 }
 
-// refused reports whether a forget leaving kept of total snapshots needs force:
+// refused reports whether a forget leaving kept of total snapshots needs confirming:
 // it loses more than MaxRemovePct of what the last forget kept. A monthly forget
 // of daily snapshots always removes about half of the total, so the total is
 // the base only for a set's first forget (last 0).

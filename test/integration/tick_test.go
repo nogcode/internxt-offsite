@@ -73,4 +73,20 @@ func TestTickNotify(t *testing.T) {
 	if len(pings) != 5 { // daily start and finish, tripwire, a seed ping per landed tranche (crit, main)
 		t.Errorf("%d pings, want 5", len(pings))
 	}
+
+	// a seeded set's incremental keeps the seed check green only once every set is seeded
+	seedPing := regexp.MustCompile(`^POST /ping/seed\?rid=` + uuid + ` 0$`).MatchString
+	for _, seeded := range []bool{false, true} { // empty is still seeding, then marked seed-complete
+		if seeded {
+			runWrite(t, filepath.Join(base, "state", "seed", "empty.json"), `{"k":1,"n":1}`, 0o600)
+		}
+		pings = nil
+		mu.Unlock()
+		code, out = x.run("run", "crit")
+		mu.Lock()
+		runExpect(t, "steady run", code, out, 0, "OK    set crit: snapshot")
+		if slices.ContainsFunc(pings, seedPing) != seeded {
+			t.Errorf("steady run, all sets seeded %v: seed ping %v in\n%s", seeded, !seeded, strings.Join(pings, "\n"))
+		}
+	}
 }

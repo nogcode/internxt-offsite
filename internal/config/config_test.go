@@ -22,13 +22,13 @@ remote = "offsite/restic-crit"
 remote = "offsite/restic-main"
 
 [[set]]
-name = "app"
+name = "photos"
 repo = "main"
 order = 2
-paths = ["/srv/app-upload"]
-exclude_file = "etc/app.exclude"
+paths = ["/srv/photos"]
+exclude_file = "etc/photos.exclude"
 snapshot = "btrfs"
-pre_hook = "etc/hooks/app-pre.sh"
+pre_hook = "etc/hooks/pre.sh"
 sanity = { min_files = 1000, max_shrink_pct = 10 }
 
 [[set]]

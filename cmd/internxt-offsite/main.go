@@ -24,7 +24,8 @@ commands:
   run [--keep-proxy] [set...]
                          back up now (all sets in order when none are named)
   verify                 read back unverified packs and a rotation subset
-  forget [--force]       apply retention (tripwire-gated); the first after the seed needs --force
+  forget [--force]       apply retention (tripwire-gated); a set losing over 25% (as the first
+                         after the seed does) needs --force and a phrase typed at the terminal
   prune [--max-repack-size <size>]
                          prune (tripwire-gated); default 0: delete unused packs only
   drill                  restore a sample to scratch and compare

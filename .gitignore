@@ -26,3 +26,8 @@ PLAN.md
 # Local tools and build output
 .tools/
 bin/
+/internxt-offsite
+/cmd/internxt-offsite/internxt-offsite
+*.test
+*.out
+coverage.*

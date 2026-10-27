@@ -37,12 +37,10 @@ $BASE/bin/internxt-offsite status
 - [ ] Gestor de contraseñas para `restic.pw` y el kit de escrow.
 - [ ] Para escrow: 2 YubiKey 5C con PIV y PIN, y `age-plugin-yubikey` en la
       máquina que exporta.
-- [ ] Si usas el set de app: el backup integrado de app activado (volcado
-      diario de la base de datos, que el hook exige con menos de 26 h).
 
 ## 2. Instalación
 
-`install` prepara la disposición. Los secretos y los hooks de app se crean a mano.
+`install` prepara la disposición. Los secretos y los hooks (opcionales) se crean a mano.
 
 ### 2.1 Instalar la disposición
 
@@ -75,7 +73,7 @@ Copia `bin/internxt-offsite` al NAS y, como root, ejecuta:
   `doctor` repite la comprobación (línea `base_dir`);
 - imprime los pasos siguientes.
 
-`install` no crea secretos ni copia los hooks de app: sigue con 2.2 y 2.3.
+`install` no crea secretos ni hooks: sigue con 2.2 y 2.3.
 Todo el árbol es para root. El tool no respalda `BASE` ni `BASE/secrets`.
 No pongas `BASE` dentro de una carpeta compartida de NAS (las ACL no se comprueban).
 
@@ -113,32 +111,22 @@ TOTP, no el código de 6 dígitos.
 
 > Si pierdes `restic.pw`, pierdes los datos. Guárdala antes del primer `init`.
 
-### 2.3 Hooks y exclusiones de app
+### 2.3 Hooks (opcionales)
 
-Los ficheros están en `examples/` del repositorio, no en el NAS. Cópialos desde
-el equipo donde compilaste (`install` ya creó `BASE/etc/hooks/`):
+Un set puede tener `pre_hook` (antes del snapshot) y `post_hook` (después), con rutas
+relativas a `BASE` sin `..`, por ejemplo `etc/hooks/pre.sh`. La herramienta no trae
+ninguno: los escribes tú para lo que el set necesite, como parar o volcar una app.
 
-```sh
-scp examples/app.exclude root@NAS:/srv/internxt-offsite/etc/
-scp examples/hooks/app-pre.sh examples/hooks/app-post.sh root@NAS:/srv/internxt-offsite/etc/hooks/
-```
-
-En el NAS, como root:
-
-```sh
-chown root:root "$BASE"/etc/app.exclude "$BASE"/etc/hooks/*.sh
-chmod 0644 "$BASE"/etc/app.exclude
-chmod 0755 "$BASE"/etc/hooks/*.sh
-```
-
-- Las rutas de `app.exclude` deben coincidir exactamente con `paths` del set.
-- Hooks y sus directorios: propiedad de root y sin escritura de grupo u otros,
-  desde `BASE` hasta el script. Si no, el tool no los ejecuta.
-- El tool pasa al hook `SET_NAME`, `SET_PATHS` (rutas del set separadas por `:`),
-  `SNAPSHOT_PATH`, `BASE_DIR` y `STATE_DIR`. El pre-hook toma la carpeta de
-  subidas de app de la primera ruta del set; pon esa ruta primero en `paths`.
-- Para parar `app_server` durante el snapshot, cambia en la copia
-  `BASE/etc/hooks/app-pre.sh` el valor por defecto de `STOP_app` a `1`.
+- Propiedad y modo: el script y cada directorio desde él hasta `BASE` deben ser de
+  root y sin escritura de grupo ni de otros. Si no, el hook no se ejecuta y se informa como fallo.
+- Entorno: `PATH` fijo (`/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`),
+  `HOME` y estas variables: `SET_NAME`, `SET_PATHS` (rutas del set separadas por `:`),
+  `SNAPSHOT_PATH` (rutas que restic va a respaldar; en btrfs, dentro del snapshot),
+  `BASE_DIR` y `STATE_DIR`. `post_hook` recibe además `HOOK_RESULT`: `ok` o `fail`.
+- Si `pre_hook` falla, el set no se respalda y `post_hook` corre igualmente, con `HOOK_RESULT=fail`.
+- `hook_timeout` por set (por defecto 30 min). Al expirar se mata el hook y se informa como fallo.
+- Con `snapshot = "btrfs"`, `post_hook` corre en cuanto el snapshot está tomado, antes de
+  subir nada. Sin btrfs, corre al terminar el backup.
 
 ## 3. Configuración
 
@@ -164,7 +152,7 @@ opcional. Si la configuración no valida, muestra `Not written:` con
 `fichero:línea` y sigue en el menú. La configuración no admite secretos en
 línea: va en `secrets/`.
 
-### 3.2 Ejemplo app
+### 3.2 Ejemplo
 
 Parte de `examples/config.example.toml`. Si prefieres copiarlo y editarlo en vez
 de usar el asistente, sustituye todos los `<...>` y `/srv`.
@@ -178,7 +166,7 @@ de usar el asistente, sustituye todos los `<...>` y `/srv`.
 | `bandwidth.timetable` | `"00:00,25M"` | cap de subida |
 | `seed.tranche_target` | `"20h"` | tamaño de cada tramo del seed |
 | `retention.default` | 14 / 4 / 12 / 2 | diario / semanal / mensual / anual |
-| `[[set]] app` | repo `main`, orden 2, `btrfs`, hooks, sanity | copia el bloque de `examples/config.example.toml` |
+| `[[set]] photos` | repo `main`, orden 2, `btrfs`, sanity; hooks comentados | copia el bloque de `examples/config.example.toml` |
 | `notify` | `healthchecks`, `secrets/hc.url`, `exit-code` | el único payload permitido |
 | `escrow.recipients` | dos `age1yubikey1...` | claves públicas, no secretos |
 
@@ -256,12 +244,11 @@ nohup $BASE/bin/internxt-offsite run > "$BASE/logs/primer-run.txt" 2>&1 &
 
 ### 4.6 Durante el seed
 
-- [ ] No actualices NAS ni app. Una actualización de NAS reinicia el NAS.
+- [ ] No actualices NAS. Una actualización de NAS reinicia el NAS.
 - [ ] No cambies las rutas de un set. El plan de tramos guardado se niega a
       reutilizarse con otras rutas (`built for paths ...; delete ... to replan`).
 - [ ] No ejecutes `forget` ni `prune`: el tool los rechaza hasta el seed completo.
 - [ ] Revisa `status` cada semana: cuota, tramos, presupuesto huérfano.
-- [ ] Pausa o borra el check `seed` en Healthchecks cuando el seed termine (manual).
 
 ## 5. Programador de tareas de NAS
 
@@ -299,12 +286,14 @@ mucho 3 abortos por ranura. Un bloqueo (exit 11) se reintenta una vez a los 30 m
 | Check | Periodo / gracia | Ping | Alerta si |
 |---|---|---|---|
 | `daily` | 1 d / 6 h (ADR: 30 h de gracia durante el seed) | inicio y resultado de `run` desde `tick` (no desde `run` manual) | resultado distinto de 0, o no llega ping (NAS apagado o tarea perdida) |
-| `seed` | 1 d (sugerido) / 4 d | al confirmarse cada tramo | el seed lleva 4 días sin tramos |
+| `seed` | 1 d (sugerido) / 4 d | al confirmarse cada tramo; con el seed completo, en cada backup de un set que crea snapshot | 4 días sin ningún ping de `seed` |
 | `verify` | 7 d / 2 d | inicio y resultado de la verificación semanal (también la del domingo dentro del seed) | error de check o de read-back, subconjunto atrasado |
 | `monthly` | 31 d / 7 d | inicio y resultado de `maintenance` | forget, prune o drill con error, o no ejecutado |
 | `tripwire` | 1 d / 6 h (sugerido) | en cada `run`: 0 si limpio, 13 si bloquea, 1 si su propio chequeo falla | borrados bloqueados (sección 8) |
 
 El ADR fija las gracias; los periodos de `seed` y `tripwire` son sugerencias.
+
+Tras el seed, el check `seed` se mantiene en verde con cada backup diario: no hay que pausarlo.
 
 ### 6.2 Fichero de URLs
 
@@ -334,7 +323,7 @@ Los pings de inicio van vacíos. No se envían rutas, nombres de sets ni mensaje
 |---|---|---|
 | 0 | OK | nada |
 | 1 | Error: forget o prune rechazados, read-back o check con `CRIT`, drill o escrow con diferencias, contraseña de restic incorrecta (restic 12), restic 1 sin transporte | `status` muestra el error de cada informe; las líneas `FAIL` y `CRIT` completas están en `logs/tick.log`; ver secciones 9 y 10 |
-| 2 | Uso o configuración inválida | `config` para corregir; `-h` para la sintaxis |
+| 2 | Uso o configuración inválida | `config` para corregir; `-h` para la sintaxis; `forget --force` sin terminal (10.1) |
 | 3 | Parcial: algún set falló (fuente ilegible, drift, sanity, hook, restic 3) | `status` o `logs/tick.log`: línea `FAIL` del set; corrige la causa y vuelve a ejecutar `run <set>` |
 | 10 | Transporte: proxy caído, red, 5xx, `proxy not ready` | `proxy status`; `tick` reintenta a los 30 min |
 | 11 | Bloqueado: otra acción tiene el lock, o restic reporta un lock | espera a que termine; `status` muestra si hay algo en curso |
@@ -414,6 +403,7 @@ $BASE/bin/internxt-offsite drill
 - Política por defecto: 14 diarios, 4 semanales, 12 mensuales, 2 anuales. Un set
   puede tener la suya propia con `retention = { ... }` en su `[[set]]`; reemplaza la entera.
 - Durante el seed no se borra nada.
+- `forget` nunca borra un snapshot con la etiqueta `pre-upgrade` (la pones tú, con restic).
 - Tras el seed, `maintenance` (primer domingo, 07:00) ejecuta `forget` por set,
   después `prune` solo de packs sin uso (`--max-repack-size 0`, nunca reempaqueta)
   y después `drill`.
@@ -421,18 +411,35 @@ $BASE/bin/internxt-offsite drill
   ejecuta una vez a mano `prune --max-repack-size 20G`: reempaqueta como mucho
   20 GiB (descarga y vuelve a subir). Pasa por los mismos frenos (tripwire y seed).
 
-### 10.1 El primer forget necesita `--force`
+### 10.1 El primer forget necesita confirmación
 
-Solo el primer forget tras el seed necesita `--force`.
+El primer forget tras el seed casi siempre necesita `--force`. Además, en un terminal
+hay que escribir una frase.
 
 ```sh
-$BASE/bin/internxt-offsite forget          # sin --force: aplica los sets que pasan el 25 % y rechaza el resto
-$BASE/bin/internxt-offsite forget --force  # acepta también los rechazados (todos los sets)
+$BASE/bin/internxt-offsite forget          # aplica los sets que pasan el 25 % y rechaza el resto
+$BASE/bin/internxt-offsite forget --force  # en un terminal, confirma cada set que lo supera
 $BASE/bin/internxt-offsite prune
 ```
 
 Primero ejecuta `forget` sin `--force` y lee las líneas `FAIL forget set X`, que
 indican cuántos snapshots se borrarían (`N of T`). Después decide.
+
+Con `--force`, la herramienta pregunta solo por los sets que superan el 25 %:
+
+```text
+set X (repo R): forget would remove N snapshots and keep K, more than 25% lost.
+Type "forget X N" to continue:
+```
+
+- Para confirmar, escribe exactamente `forget X N` (mismo set, mismo N) y pulsa Enter.
+  Cualquier otra respuesta, incluida una línea vacía o el fin de la entrada, omite
+  ese set: `FAIL  forget set X: ... not confirmed; set skipped`. Los demás sets se
+  aplican igual, y el comando sale con 1.
+- Sin terminal (cron, scripts), `forget --force` sale con 2 antes de tocar nada.
+- Mientras espera la respuesta, el comando retiene el bloqueo y el `tick` de esa hora
+  sale con 11. No lo dejes esperando: Ctrl-C o Enter omiten el set.
+- Los sets que no superan el 25 % no piden nada, con o sin `--force`.
 
 Por qué: el seed crea un snapshot por tramo. La política por defecto conserva
 como mucho 32 (14 + 4 + 12 + 2), así que el primer `forget` borra casi todo el
@@ -441,11 +448,10 @@ compara con el total: si pierde más del 25 % lo rechaza. Ese freno existe para
 un error de política o de etiquetas que vaciaría el historial, y el primer
 forget tiene exactamente esa forma.
 
-- `forget --force` afecta a todos los sets, también a los que no superaban el 25 %.
 - A partir del primero, cada `forget` se compara con lo que dejó el anterior. El
   mensual funciona sin intervención.
-- Si no haces el `forget --force` antes del primer domingo mensual, el check
-  `monthly` se pondrá en rojo una vez. Es lo esperado.
+- `tick` y `maintenance` nunca confirman. Si no haces el `forget --force` antes del
+  primer domingo mensual, el check `monthly` se pondrá en rojo una vez. Es lo esperado.
 
 Mientras el tripwire esté bloqueado, `forget` y `prune` salen con 13.
 
@@ -519,10 +525,10 @@ $BASE/bin/internxt-offsite proxy down
 | Semanal | `status`; comprobar que no hay checks en rojo |
 | Mensual (tras el primer domingo) | revisar el check `monthly`; tras el primer `forget --force` debe quedar en verde |
 | Mensual manual | entrar en la web de Internxt (recomendación del ADR §10; la herramienta no lo avisa) |
-| Trimestral | restauración de prueba de app (ADR-002 §9, manual); revisar el aviso de espacio sin uso (sección 10) |
+| Trimestral | revisar el aviso de espacio sin uso (sección 10) |
 | Anual | simulacro de DR: restaurar en otra máquina con el kit y ambas YubiKey |
 
-Durante el seed, no actualices NAS ni app.
+Durante el seed, no actualices NAS.
 
 ## 13. Restauración rápida
 
@@ -531,8 +537,7 @@ Durante el seed, no actualices NAS ni app.
 - La herramienta no tiene comando de restauración. Una restauración real usa
   restic contra el mismo proxy. Sigue el runbook de DR (`docs/runbook-dr.md`)
   y el `RUNBOOK.txt` dentro de cada kit de escrow.
-- Orden de recuperación: `crit` primero (el volcado de app, la versión y
-  los ficheros de compose), después `app`, luego el resto por prioridad.
+- Orden de recuperación: `crit` primero y después el resto por `order` (runbook, secciones 6 y 7).
 - Pérdida del NAS: la recuperación necesita solo el kit de escrow (con sus
   YubiKey) y una máquina con Docker. El kit ya contiene la contraseña de restic.
 
@@ -544,7 +549,4 @@ Revisa esta sección tras cada cambio de código. Si algo queda resuelto, bórra
   Criterio de M8: una instalación limpia en el NAS pasa `doctor`.
 - **Por verificar en NAS**: que `docker` y `btrfs` estén en el PATH fijo de
   `tick` y de los hooks (`/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`),
-  que `find -printf` y `gzip` existan, y los nombres de menú del Programador de tareas.
-- **Snapshot `pre-upgrade`**: no hay comando para crearlo; `forget` lo conserva si existe.
-- **Recordatorio mensual de Internxt**: no implementado.
-- **Check `seed`**: se pausa o borra a mano en Healthchecks cuando el seed termina.
+  y los nombres de menú del Programador de tareas.

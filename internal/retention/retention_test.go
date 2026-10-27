@@ -65,11 +65,14 @@ func TestForget(t *testing.T) {
 	set := config.Set{Name: "crit", Repo: "crit"}
 	custom := set
 	custom.Retention = &config.Keep{Daily: 60, Yearly: 5}
+	yes := func(s config.Set, removed, kept int) bool { return s.Name == "crit" && removed == 2 && kept == 4 }
+	no := func(config.Set, int, int) bool { return false }
+	never := func(config.Set, int, int) bool { panic("confirm asked under the threshold") }
 	tests := []struct {
 		name    string
 		set     config.Set
 		guard   Guard
-		force   bool
+		confirm func(config.Set, int, int) bool
 		files   map[string]string
 		code    int    // exitcode of the error; OK for none
 		errHas  string // substring of the error
@@ -83,13 +86,15 @@ func TestForget(t *testing.T) {
 		{name: "nothing matches", set: set, guard: good, calls: []string{"unlock", dryDefault}},
 		{name: "nothing to remove", set: set, guard: good, files: map[string]string{"forget.out": `[{"keep":[{"id":"k1"}],"remove":null}]`},
 			calls: []string{"unlock", dryDefault}},
-		{name: "25% is allowed", set: set, guard: good,
+		{name: "25% is allowed", set: set, guard: good, confirm: never,
 			files: map[string]string{"forget.out": `[{"keep":[{"id":"k1"},{"id":"k2"},{"id":"k3"}],"remove":[{"id":"r1"}]}]`},
 			calls: []string{"unlock", dryDefault, "forget -- r1"}, removed: []string{"r1"}},
 		{name: "over 25% across groups refused", set: set, guard: good, files: map[string]string{"forget.out": groups},
 			code: exitcode.Fail, errHas: "would remove 2 of 6", calls: []string{"unlock", dryDefault}, removed: []string{"r1", "r2"}},
-		{name: "over 25% forced", set: set, guard: good, force: true, files: map[string]string{"forget.out": groups},
+		{name: "over 25% confirmed", set: set, guard: good, confirm: yes, files: map[string]string{"forget.out": groups},
 			calls: []string{"unlock", dryDefault, "forget -- r1 r2"}, removed: []string{"r1", "r2"}},
+		{name: "over 25% declined", set: set, guard: good, confirm: no, files: map[string]string{"forget.out": groups},
+			code: exitcode.Fail, errHas: "not confirmed; set skipped", calls: []string{"unlock", dryDefault}, removed: []string{"r1", "r2"}},
 		{name: "set policy replaces default", set: custom, guard: good,
 			calls: []string{"unlock", "forget --dry-run --json --group-by host,paths --tag crit --keep-daily 60 --keep-weekly 0 --keep-monthly 0 --keep-yearly 5 --keep-tag pre-upgrade"}},
 		{name: "stale lock left", set: set, guard: good, files: map[string]string{"unlock.exit": "11"},
@@ -101,7 +106,7 @@ func TestForget(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			e, dir := fake(t, tt.files)
 			base := t.TempDir()
-			res, err := Forget(context.Background(), e, base, tt.set, config.Default().Retention.Default, tt.guard, tt.force)
+			res, err := Forget(context.Background(), e, base, tt.set, config.Default().Retention.Default, tt.guard, tt.confirm)
 			if exitcode.Code(err) != tt.code || (err != nil && !strings.Contains(err.Error(), tt.errHas)) {
 				t.Fatalf("err = %v (code %d), want code %d containing %q", err, exitcode.Code(err), tt.code, tt.errHas)
 			}
@@ -152,12 +157,12 @@ func TestForgetBaseline(t *testing.T) {
 	keep := config.Default().Retention.Default
 	// nothing removed still records the baseline (4 kept)
 	e, _ := fake(t, map[string]string{"forget.out": `[{"keep":[{"id":"k1"},{"id":"k2"},{"id":"k3"},{"id":"k4"}],"remove":null}]`})
-	if _, err := Forget(context.Background(), e, base, set, keep, good, false); err != nil {
+	if _, err := Forget(context.Background(), e, base, set, keep, good, nil); err != nil {
 		t.Fatal(err)
 	}
-	// a month later: 3 of 6 removed, 3 kept of the last 4: 75%, allowed without force
+	// a month later: 3 of 6 removed, 3 kept of the last 4: 75%, allowed unconfirmed
 	e, _ = fake(t, map[string]string{"forget.out": `[{"keep":[{"id":"k1"},{"id":"k5"},{"id":"k6"}],"remove":[{"id":"k2"},{"id":"k3"},{"id":"k4"}]}]`})
-	if _, err := Forget(context.Background(), e, base, set, keep, good, false); err != nil {
+	if _, err := Forget(context.Background(), e, base, set, keep, good, nil); err != nil {
 		t.Fatal(err)
 	}
 	if r, err := ReadRecord(base, "crit"); err != nil || r.Forgot["crit"].Kept != 3 || len(r.Forgot["crit"].IDs) != 3 {
