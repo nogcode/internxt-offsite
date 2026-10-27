@@ -128,7 +128,7 @@ func TestDrift(t *testing.T) {
 func hook(t *testing.T, base, name, code string) string {
 	t.Helper()
 	rel := "etc/" + name + ".sh"
-	body := "#!/bin/sh\necho \"$SET_NAME|$SNAPSHOT_PATH|$BASE_DIR|$STATE_DIR|$HOOK_RESULT\" >\"$BASE_DIR/logs/" + name + "\"\necho " + name + " says hi\nexit " + code + "\n"
+	body := "#!/bin/sh\necho \"$SET_NAME|$SNAPSHOT_PATH|$SET_PATHS|$BASE_DIR|$STATE_DIR|$HOOK_RESULT\" >\"$BASE_DIR/logs/" + name + "\"\necho " + name + " says hi\nexit " + code + "\n"
 	must(t, os.WriteFile(filepath.Join(base, rel), []byte(body), 0o700))
 	return rel
 }
@@ -169,7 +169,7 @@ func TestPrepareFinish(t *testing.T) {
 		t.Errorf("Prepared = %+v", p)
 	}
 	stateDir := filepath.Join(r.BaseDir, "state")
-	if got, want := read(t, filepath.Join(r.BaseDir, "logs", "pre")), "docs|"+s.Paths[0]+"|"+r.BaseDir+"|"+stateDir+"|\n"; got != want {
+	if got, want := read(t, filepath.Join(r.BaseDir, "logs", "pre")), "docs|"+s.Paths[0]+"|"+s.Paths[0]+"|"+r.BaseDir+"|"+stateDir+"|\n"; got != want {
 		t.Errorf("pre env = %q, want %q", got, want)
 	}
 	if _, err := os.Stat(filepath.Join(r.BaseDir, "logs", "post")); err == nil {

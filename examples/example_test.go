@@ -106,7 +106,7 @@ func TestappHooks(t *testing.T) {
 				"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"),
 				"LOG=" + logFile,
 				"RUNNING=" + tc.running,
-				"app_UPLOAD_LOCATION=" + upload,
+				"SET_PATHS=" + upload + ":/other", // what sets.Runner passes; the upload location is the first path
 				"STOP_app=" + tc.stop,
 				"STATE_DIR=" + state,
 			}

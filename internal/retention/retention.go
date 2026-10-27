@@ -33,8 +33,8 @@ type Guard struct {
 	// SeedComplete false refuses: seed snapshots are the next tranche's parents,
 	// and prune would delete the unindexed packs of interrupted tranches.
 	SeedComplete bool
-	// Blocked is the tripwire (BLOCK_DELETES); nil refuses.
-	Blocked func() (bool, error)
+	// Blocked is the tripwire (BLOCK_DELETES), true also when its state is unreadable; nil refuses.
+	Blocked func() bool
 }
 
 func (g Guard) check() error {
@@ -44,11 +44,7 @@ func (g Guard) check() error {
 	if g.Blocked == nil {
 		return errors.New("retention: refused: no tripwire check given")
 	}
-	blocked, err := g.Blocked()
-	if err != nil {
-		return fmt.Errorf("retention: refused: tripwire: %w", err)
-	}
-	if blocked {
+	if g.Blocked() {
 		return &exitcode.Error{Code: exitcode.Tripwire, Err: errors.New("retention: deletes blocked by the tripwire; investigate, then acknowledge it")}
 	}
 	return nil
@@ -190,9 +186,10 @@ func plan(set string, out []byte) (*ForgetResult, error) {
 	return res, nil
 }
 
-// Prune removes stale locks, then deletes only fully unused packs: it never
-// downloads or re-uploads (no repacking).
-func Prune(ctx context.Context, e *engine.Engine, baseDir, repo string, g Guard) error {
+// Prune removes stale locks, then prunes with restic --max-repack-size
+// maxRepack: "0" deletes only fully unused packs and never downloads or
+// re-uploads; a bound (by hand, after a high Unused) repacks up to it.
+func Prune(ctx context.Context, e *engine.Engine, baseDir, repo, maxRepack string, g Guard) error {
 	if err := g.check(); err != nil {
 		return err
 	}
@@ -202,7 +199,7 @@ func Prune(ctx context.Context, e *engine.Engine, baseDir, repo string, g Guard)
 	if err := update(baseDir, repo, func(r *Record) { r.LastPrune = time.Now().UTC() }); err != nil {
 		return fmt.Errorf("retention: repo %s: %w", repo, err)
 	}
-	if _, err := e.Prune(ctx, "--max-repack-size", "0"); err != nil {
+	if _, err := e.Prune(ctx, "--max-repack-size", maxRepack); err != nil {
 		return fmt.Errorf("retention: repo %s: %w", repo, err)
 	}
 	return nil

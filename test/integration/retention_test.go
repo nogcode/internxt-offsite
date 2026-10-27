@@ -32,7 +32,7 @@ func TestRetention(t *testing.T) {
 	}
 
 	set := config.Set{Name: "crit", Repo: "crit", Retention: &config.Keep{Daily: 1}}
-	g := retention.Guard{SeedComplete: true, Blocked: func() (bool, error) { return false, nil }}
+	g := retention.Guard{SeedComplete: true, Blocked: func() bool { return false }}
 	// five same-day snapshots and keep-daily 1: removing 4 of 5 trips the 25% rule
 	if _, err := retention.Forget(ctx, e, base, set, config.Keep{}, g, false); err == nil || !strings.Contains(err.Error(), "would remove 4 of 5") {
 		t.Fatalf("forget without force: %v", err)
@@ -52,7 +52,7 @@ func TestRetention(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := retention.Prune(ctx, e, base, "crit", g); err != nil {
+	if err := retention.Prune(ctx, e, base, "crit", "0", g); err != nil {
 		t.Fatalf("prune: %v", err)
 	}
 	after, err := e.List(ctx, "packs")

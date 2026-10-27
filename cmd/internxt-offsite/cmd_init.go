@@ -21,7 +21,7 @@ func cmdInit(c *config.Config, args []string) error {
 	if _, ok := c.Repos[args[0]]; !ok {
 		return usageError("init: unknown repo %q", args[0])
 	}
-	lock, err := schedule.Acquire(c.General.BaseDir, "run")
+	lock, err := schedule.Acquire(c.General.BaseDir)
 	if err != nil {
 		return err
 	}

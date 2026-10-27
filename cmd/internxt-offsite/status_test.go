@@ -23,7 +23,7 @@ func TestStatus(t *testing.T) {
 	t0 := time.Date(2026, 10, 1, 4, 30, 0, 0, time.UTC)
 	for i, r := range []state.Report{
 		{Action: "run", Start: t0, End: t0, Quota: &state.Quota{Used: 2 << 30, Limit: 10 << 30}, Verify: &state.VerifyReport{Unverified: 7}},
-		{Action: "run", Start: t0.Add(time.Hour), End: t0.Add(time.Hour), ExitCode: 3, Verify: &state.VerifyReport{Unverified: 4, Mismatches: 1}},
+		{Action: "run", Start: t0.Add(time.Hour), End: t0.Add(time.Hour), ExitCode: 3, Error: "set data: hook failed\ndrift: /x is not covered", Verify: &state.VerifyReport{Unverified: 4, Mismatches: 1}},
 		{Action: "verify", Start: t0.Add(-time.Hour), End: t0.Add(-time.Hour)},
 	} {
 		if _, err := state.WriteReport(base, &r); err != nil {
@@ -49,6 +49,7 @@ func TestStatus(t *testing.T) {
 	for _, want := range []string{
 		"run          last never",
 		"run          2026-10-01", ", exit 3", // newest run report
+		"exit 3\n    set data: hook failed\n    drift: /x is not covered\n", // and why
 		"set crit       seed-complete (3/3)",
 		"set main       tranche 1/4 landed",
 		"set new        not planned",

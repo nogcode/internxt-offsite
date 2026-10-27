@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/NGarate/internxt-offsite/internal/config"
-	"github.com/NGarate/internxt-offsite/internal/exitcode"
 	"github.com/NGarate/internxt-offsite/internal/schedule"
 	"github.com/NGarate/internxt-offsite/internal/seed"
 	"github.com/NGarate/internxt-offsite/internal/state"
@@ -30,7 +29,7 @@ func cmdVerify(c *config.Config, args []string) error {
 // manualAction runs one action from its command: under the run lock, with
 // the proxy up and watched, through env.session (run report, no pings); the proxy stops afterwards.
 func manualAction(c *config.Config, name string, fn func(context.Context, *env) int) error {
-	lock, err := schedule.Acquire(c.General.BaseDir, "run")
+	lock, err := schedule.Acquire(c.General.BaseDir)
 	if err != nil {
 		return err
 	}
@@ -42,10 +41,7 @@ func manualAction(c *config.Config, name string, fn func(context.Context, *env) 
 		return err
 	}
 	defer e.stopProxy(ctx, false)
-	if code := e.session(ctx, name, "", withProxy(fn)); code != exitcode.OK {
-		return &exitcode.Error{Code: code, Err: fmt.Errorf("%s: some checks failed, see FAIL lines", name)}
-	}
-	return nil
+	return codeErr(name, e.session(ctx, name, "", withProxy(fn)))
 }
 
 // verifyAction is the weekly verification of every repo: read-back of the
@@ -58,8 +54,7 @@ func verifyAction(ctx context.Context, e *env) int {
 	var fails []string
 	note := func(name, detail string, err error) bool {
 		if !k.report(name, detail, err) {
-			msg, _, _ := strings.Cut(err.Error(), "\n")
-			fails = append(fails, name+": "+msg)
+			fails = append(fails, name+": "+firstLine(err))
 			return !aborts(ctx, err)
 		}
 		return true

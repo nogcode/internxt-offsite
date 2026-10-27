@@ -155,7 +155,7 @@ func TestIntegration(t *testing.T) {
 	}
 
 	// drill: every file compared, the scratch dir removed
-	d, err := r.Drill(ctx, c.Sets, time.Now())
+	d, err := r.Drill(ctx, c.Sets)
 	if err != nil || len(d) != 1 || d[0].Compared != 3 || d[0].Skipped != 0 {
 		t.Fatalf("drill = %+v, %v", d, err)
 	}
@@ -168,7 +168,7 @@ func TestIntegration(t *testing.T) {
 	randFile(t, c0, 10)
 	_ = os.Chtimes(c0, fi.ModTime(), fi.ModTime())
 	_ = os.Chtimes(filepath.Join(src, "a.bin"), time.Now(), time.Now())
-	if d, err := r.Drill(ctx, c.Sets, time.Now()); !errors.Is(err, ErrDrill) || len(d) != 1 || d[0].Compared != 1 || d[0].Skipped != 1 || len(d[0].Mismatches) != 1 {
+	if d, err := r.Drill(ctx, c.Sets); !errors.Is(err, ErrDrill) || len(d) != 1 || d[0].Compared != 1 || d[0].Skipped != 1 || len(d[0].Mismatches) != 1 {
 		t.Fatalf("drill after change = %+v, %v", d, err)
 	}
 

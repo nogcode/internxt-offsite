@@ -16,7 +16,8 @@ import (
 )
 
 const (
-	minimalPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+	// MinimalPath is the PATH of hooks, and the one the install's scheduler line pins for tick.
+	MinimalPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 	tailLines   = 20
 	tailBytes   = 8 << 10
 )
@@ -26,15 +27,15 @@ const (
 // it kills the script's whole process group. It returns the last lines of
 // the combined output for the report.
 func Run(ctx context.Context, root, script string, timeout time.Duration, env ...string) (string, error) {
-	if err := trusted(root, script, os.Geteuid()); err != nil {
-		return "", err
+	if err := Trusted(root, script, os.Geteuid()); err != nil {
+		return "", fmt.Errorf("hook %w", err)
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	out := &tail{}
 	cmd := exec.CommandContext(ctx, script)
-	cmd.Env = append([]string{"PATH=" + minimalPath, "HOME=" + os.Getenv("HOME")}, env...)
+	cmd.Env = append([]string{"PATH=" + MinimalPath, "HOME=" + os.Getenv("HOME")}, env...)
 	cmd.Stdout, cmd.Stderr = out, out
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
@@ -53,39 +54,39 @@ func Run(ctx context.Context, root, script string, timeout time.Duration, env ..
 	return out.String(), err
 }
 
-// trusted checks that only root (or euid) can change script: hooks run as root,
-// so the file and every directory from it up to root, on the configured and
+// Trusted checks that only root (or euid) can change path: hooks and the tool's
+// own files run as root, so the file and every directory from it up to root, on the configured and
 // on the resolved path, must be owned by root or euid and not writable by
 // group or others. Symlinks are judged by the directory holding them.
 // shortcut: mode bits only, POSIX ACLs (NAS shares) are not read; keep base_dir outside shares.
-func trusted(root, script string, euid int) error {
+func Trusted(root, script string, euid int) error {
 	resolved, err := filepath.EvalSymlinks(script)
 	if err != nil {
-		return fmt.Errorf("hook: %w", err)
+		return err
 	}
 	resolvedRoot, err := filepath.EvalSymlinks(root)
 	if err != nil {
-		return fmt.Errorf("hook: %w", err)
+		return err
 	}
 	for _, c := range [][2]string{{filepath.Clean(root), filepath.Clean(script)}, {resolvedRoot, resolved}} {
 		top, p := c[0], c[1]
 		if !strings.HasPrefix(p, top+"/") {
-			return fmt.Errorf("hook %s: %s is not below %s", script, p, top)
+			return fmt.Errorf("%s: %s is not below %s", script, p, top)
 		}
 		for d := p; ; d = filepath.Dir(d) {
 			fi, err := os.Lstat(d)
 			if err != nil {
-				return fmt.Errorf("hook: %w", err)
+				return err
 			}
 			st, ok := fi.Sys().(*syscall.Stat_t)
 			switch {
 			case fi.Mode()&fs.ModeSymlink != 0:
 			case !ok:
-				return fmt.Errorf("hook %s: cannot read the owner of %s", script, d)
+				return fmt.Errorf("%s: cannot read the owner of %s", script, d)
 			case st.Uid != 0 && int(st.Uid) != euid:
-				return fmt.Errorf("hook %s: %s is owned by uid %d, want root", script, d, st.Uid)
+				return fmt.Errorf("%s: %s is owned by uid %d, want root", script, d, st.Uid)
 			case fi.Mode().Perm()&0o022 != 0:
-				return fmt.Errorf("hook %s: %s is writable by group or others (mode %v)", script, d, fi.Mode().Perm())
+				return fmt.Errorf("%s: %s is writable by group or others (mode %v)", script, d, fi.Mode().Perm())
 			}
 			if d == top {
 				break

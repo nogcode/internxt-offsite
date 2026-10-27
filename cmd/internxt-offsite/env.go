@@ -25,6 +25,7 @@ type env struct {
 
 	probeEvery, downAfter time.Duration // watchdog; zero: defaults
 	proxyUp               bool
+	fatal                 bool                  // run: a set hit restic exit 1, tick retries it like a transport abort
 	beforeSeeds           func(context.Context) // run calls it between read-back and the seed tranches; nil: nothing
 }
 

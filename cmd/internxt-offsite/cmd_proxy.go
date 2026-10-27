@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"time"
 
@@ -58,8 +59,8 @@ func startProxy(ctx context.Context, p *transport.Proxy) error {
 }
 
 func cmdProxy(c *config.Config, args []string) error {
-	if err := subcommand("proxy", args, "up", "down", "status"); err != nil {
-		return err
+	if len(args) != 1 || !slices.Contains([]string{"up", "down", "status"}, args[0]) {
+		return usageError("usage: proxy up|down|status")
 	}
 	ctx := context.Background()
 	p, err := newProxy(c)

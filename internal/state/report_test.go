@@ -18,7 +18,6 @@ func TestWriteReport(t *testing.T) {
 		ExitCode: 3,
 		Sets:     []SetReport{{Name: "app", Status: "fail", Seed: &Seed{K: 2, N: 9}, DataAdded: 42, Files: 7, Seconds: 61.5, Error: "boom"}},
 		Quota:    &Quota{Used: 1, Limit: 10},
-		HTTP:     &HTTPCounts{Throttled: 2, Unavailable: 1},
 	}
 	path, err := WriteReport(base, r)
 	if err != nil {
@@ -31,7 +30,7 @@ func TestWriteReport(t *testing.T) {
 	if err := Read(path, &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.ExitCode != 3 || got.Sets[0].Seed.N != 9 || got.Quota.Limit != 10 || got.HTTP.Throttled != 2 || got.Verify != nil {
+	if got.ExitCode != 3 || got.Sets[0].Seed.N != 9 || got.Quota.Limit != 10 || got.Verify != nil {
 		t.Fatalf("round trip = %+v", got)
 	}
 	for p, want := range map[string]os.FileMode{path: 0o600, ReportDir(base): 0o700} {

@@ -120,6 +120,9 @@ func TestDueNeverFires(t *testing.T) {
 	}
 }
 
+// fatalPartial in TestRecordRetries is a run that returned exitcode.Partial because a set hit restic exit 1.
+const fatalPartial = -1
+
 // TestRecordRetries runs the run action through a sequence of exit codes,
 // checking Due 29 and 30 minutes after each finish.
 func TestRecordRetries(t *testing.T) {
@@ -136,6 +139,9 @@ func TestRecordRetries(t *testing.T) {
 		{"transport then ok", 2, []int{exitcode.Transport, exitcode.OK}, []string{"run:1r", ""}},
 		{"locked once", 2, []int{exitcode.Locked, exitcode.Locked}, []string{"run:2r", ""}},
 		{"transport then locked", 2, []int{exitcode.Transport, exitcode.Locked, exitcode.Locked}, []string{"run:1r", "run:1r", ""}},
+		{"restic exit 1 three times", 2, []int{fatalPartial, fatalPartial, fatalPartial}, []string{"run:1r", "run:1r", ""}},
+		{"restic exit 1 and transport share the budget", 3, []int{fatalPartial, exitcode.Transport, fatalPartial}, []string{"run:2r", "run:1r", ""}},
+		{"restic exit 1 then ok", 2, []int{fatalPartial, exitcode.OK}, []string{"run:1r", ""}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -149,7 +155,11 @@ func TestRecordRetries(t *testing.T) {
 			}
 			for i, code := range tt.codes {
 				finish := now.Add(10 * time.Minute)
-				Record(st, due[0], now, finish, code)
+				fatal := code == fatalPartial
+				if fatal {
+					code = exitcode.Partial
+				}
+				Record(st, due[0], now, finish, code, fatal)
 				if got, _ := Due(finish.Add(retryDelay-time.Second), c, st, false); len(got) != 0 {
 					t.Fatalf("step %d: early Due = %q", i, show(got))
 				}
@@ -164,7 +174,7 @@ func TestRecordRetries(t *testing.T) {
 			if show(due) != fmt.Sprintf("run:%d", tt.conns) {
 				t.Fatalf("next slot Due = %q", show(due))
 			}
-			Record(st, due[0], at("2026-06-04 04:30:05"), at("2026-06-04 04:40:00"), exitcode.Transport)
+			Record(st, due[0], at("2026-06-04 04:30:05"), at("2026-06-04 04:40:00"), exitcode.Transport, false)
 			if s := st[Run]; s.Aborts != 1 || s.LockRetried || s.NextRetry.IsZero() {
 				t.Fatalf("budget not reset: %+v", s)
 			}

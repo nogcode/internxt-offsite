@@ -109,17 +109,19 @@ func runSetup(t *testing.T, addr string) (*runCLI, string, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, l := range [][2]string{
-		{docker, filepath.Join(fake, "docker")},
-		{engTool(t, "restic"), filepath.Join(base, "bin", "restic")},
-		{engTool(t, "rclone"), filepath.Join(base, "bin", "rclone")},
-	} {
-		if err := os.MkdirAll(filepath.Dir(l[1]), 0o700); err != nil {
+	if err := os.MkdirAll(fake, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(docker, filepath.Join(fake, "docker")); err != nil {
+		t.Fatal(err)
+	}
+	// copies, not symlinks: doctor and install refuse tool binaries that resolve outside base_dir
+	for _, b := range []string{"restic", "rclone"} {
+		data, err := os.ReadFile(engTool(t, b))
+		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Symlink(l[0], l[1]); err != nil {
-			t.Fatal(err)
-		}
+		runWrite(t, filepath.Join(base, "bin", b), string(data), 0o755)
 	}
 	runWrite(t, filepath.Join(base, "secrets", "restic.pw"), "ixo-e2e-restic\n", 0o600)
 	runWrite(t, filepath.Join(base, "secrets", "webdav.pw"), runPass+"\n", 0o600)

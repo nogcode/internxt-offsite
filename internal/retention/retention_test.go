@@ -51,7 +51,7 @@ func calls(t *testing.T, dir string) []string {
 	return strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
 }
 
-func ok() (bool, error) { return false, nil }
+func ok() bool { return false }
 
 var good = Guard{SeedComplete: true, Blocked: ok}
 
@@ -78,10 +78,8 @@ func TestForget(t *testing.T) {
 	}{
 		{name: "seed not complete", set: set, guard: Guard{Blocked: ok}, code: exitcode.Fail, errHas: "seed"},
 		{name: "no tripwire", set: set, guard: Guard{SeedComplete: true}, code: exitcode.Fail, errHas: "tripwire"},
-		{name: "tripwire blocked", set: set, guard: Guard{SeedComplete: true, Blocked: func() (bool, error) { return true, nil }},
+		{name: "tripwire blocked", set: set, guard: Guard{SeedComplete: true, Blocked: func() bool { return true }},
 			code: exitcode.Tripwire, errHas: "blocked"},
-		{name: "tripwire unreadable", set: set, guard: Guard{SeedComplete: true, Blocked: func() (bool, error) { return false, errors.New("bad state") }},
-			code: exitcode.Fail, errHas: "bad state"},
 		{name: "nothing matches", set: set, guard: good, calls: []string{"unlock", dryDefault}},
 		{name: "nothing to remove", set: set, guard: good, files: map[string]string{"forget.out": `[{"keep":[{"id":"k1"}],"remove":null}]`},
 			calls: []string{"unlock", dryDefault}},
@@ -176,7 +174,7 @@ func TestPrune(t *testing.T) {
 		calls []string
 	}{
 		{name: "seed not complete", guard: Guard{Blocked: ok}, code: exitcode.Fail},
-		{name: "tripwire blocked", guard: Guard{SeedComplete: true, Blocked: func() (bool, error) { return true, nil }}, code: exitcode.Tripwire},
+		{name: "tripwire blocked", guard: Guard{SeedComplete: true, Blocked: func() bool { return true }}, code: exitcode.Tripwire},
 		{name: "delete-only after unlock", guard: good, calls: []string{"unlock", "prune --max-repack-size 0"}},
 		{name: "prune fails", guard: good, files: map[string]string{"prune.exit": "1"}, code: exitcode.Fail,
 			calls: []string{"unlock", "prune --max-repack-size 0"}},
@@ -185,7 +183,7 @@ func TestPrune(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			e, dir := fake(t, tt.files)
 			base := t.TempDir()
-			err := Prune(context.Background(), e, base, "crit", tt.guard)
+			err := Prune(context.Background(), e, base, "crit", "0", tt.guard)
 			if exitcode.Code(err) != tt.code {
 				t.Fatalf("err = %v (code %d), want code %d", err, exitcode.Code(err), tt.code)
 			}

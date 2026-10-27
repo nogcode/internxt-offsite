@@ -36,6 +36,15 @@ func TestSize(t *testing.T) {
 		t.Errorf("state = %+v %v", st, err)
 	}
 
+	// exit 3 (some files unreadable) still records the size
+	e3 := &engine.Engine{Restic: fake, Repo: "r", Env: []string{"FAKE_DIR=" + dir, "FAKE_EXIT=3"}}
+	if n, err := s.Size(context.Background(), e3, "photos", engine.BackupOpts{Host: "nas", Paths: []string{"/src"}}); err != nil || n != 12345 {
+		t.Errorf("Size on exit 3 = %d %v", n, err)
+	}
+	if st, err := s.State("photos"); err != nil || st.SizedAt.IsZero() {
+		t.Errorf("state after exit 3 = %+v %v", st, err)
+	}
+
 	must(t, os.WriteFile(filepath.Join(dir, "stdout"), nil, 0o600))
 	if _, err := s.Size(context.Background(), e, "app", engine.BackupOpts{Host: "nas", Paths: []string{"/src"}}); err == nil {
 		t.Error("no summary: want error")
@@ -47,8 +56,8 @@ func TestSeedLifecycle(t *testing.T) {
 	s := Store{BaseDir: t.TempDir()}
 	ctx := context.Background()
 
-	if _, _, err := s.NextExcludes("app"); err == nil {
-		t.Error("NextExcludes before plan: want error")
+	if _, err := s.Excludes("app", 1); err == nil {
+		t.Error("Excludes before plan: want error")
 	}
 	if ok, err := s.Complete("app"); ok || err != nil {
 		t.Errorf("Complete before plan = %v %v", ok, err)
@@ -87,10 +96,10 @@ func TestSeedLifecycle(t *testing.T) {
 		t.Errorf("state after plan without N = %+v", st)
 	}
 
-	path, k, err := s.NextExcludes("app")
+	path, err := s.Excludes("app", 1)
 	must(t, err)
-	if k != 1 || Tag(k, 4) != TagPartial {
-		t.Errorf("next tranche = %d tag %s", k, Tag(k, 4))
+	if Tag(1, 4) != TagPartial {
+		t.Errorf("tranche 1 tag %s", Tag(1, 4))
 	}
 	data, err := os.ReadFile(path)
 	must(t, err)
@@ -112,17 +121,26 @@ func TestSeedLifecycle(t *testing.T) {
 	if ok, _ := s.Complete("app"); ok {
 		t.Error("complete at 3 of 4")
 	}
-	if _, k, _ = s.NextExcludes("app"); k != 4 || Tag(k, 4) != TagComplete {
-		t.Errorf("last tranche = %d tag %s", k, Tag(k, 4))
+	if Tag(4, 4) != TagComplete {
+		t.Errorf("last tranche tag %s", Tag(4, 4))
 	}
 	must(t, s.Commit("app", 4))
 	if ok, err := s.Complete("app"); !ok || err != nil {
 		t.Errorf("Complete = %v %v", ok, err)
 	}
-	path, k, err = s.NextExcludes("app")
+	path, err = s.Excludes("app", 4)
 	must(t, err)
-	if data, _ := os.ReadFile(path); k != 4 || strings.Count(string(data), "\n") != 1 {
-		t.Errorf("complete excludes k=%d:\n%s", k, data)
+	if data, _ := os.ReadFile(path); strings.Count(string(data), "\n") != 1 {
+		t.Errorf("complete excludes:\n%s", data)
+	}
+
+	// the documented replan (delete the plan) restarts the count: the old K must not mark the new plan landed
+	must(t, os.Remove(filepath.Join(s.BaseDir, "state", "seed", "app.plan")))
+	if _, err := s.Plan(ctx, "app", []string{src}, time.Hour, 1e9); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := s.State("app"); st.K != 0 || st.N == 0 {
+		t.Errorf("state after replan = %+v, want K 0", st)
 	}
 }
 

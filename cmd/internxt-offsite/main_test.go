@@ -53,6 +53,8 @@ func TestRun(t *testing.T) {
 		{[]string{"-c", good, "proxy", "up"}, exitcode.Fail},
 		{[]string{"-c", good, "escrow", "export", "extra"}, exitcode.Usage},
 		{[]string{"-c", good, "escrow", "test"}, exitcode.Fail},
+		{[]string{"-c", good, "prune", "--max-repack-size", "20GB"}, exitcode.Usage},
+		{[]string{"-c", good, "prune", "--max-repack-size", "-1"}, exitcode.Usage},
 	}
 	for _, tt := range tests {
 		if got := run(tt.args, io.Discard); got != tt.want {

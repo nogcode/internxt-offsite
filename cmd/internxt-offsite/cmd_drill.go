@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"time"
 
 	"github.com/NGarate/internxt-offsite/internal/config"
 	"github.com/NGarate/internxt-offsite/internal/verify"
@@ -23,14 +22,13 @@ func cmdDrill(c *config.Config, args []string) error {
 // the escrow copy. Read-only remotely.
 func drillAction(ctx context.Context, e *env) int {
 	k := &checks{w: e.w}
-	now := time.Now()
 	for _, name := range slices.Sorted(maps.Keys(e.c.Repos)) {
 		r, err := verify.New(e.c, name)
 		if err != nil {
 			k.report("drill repo "+name, "", err)
 			continue
 		}
-		res, err := r.Drill(ctx, e.c.Sets, now)
+		res, err := r.Drill(ctx, e.c.Sets)
 		for _, d := range res {
 			if len(d.Mismatches) == 0 {
 				k.report("drill set "+d.Set, fmt.Sprintf("snapshot %s: %d files equal the source, %d skipped (changed or not in the snapshot)", d.Snapshot[:min(8, len(d.Snapshot))], d.Compared, d.Skipped), nil)

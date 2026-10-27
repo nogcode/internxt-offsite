@@ -11,7 +11,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,10 +19,7 @@ import (
 	"github.com/NGarate/internxt-offsite/internal/exitcode"
 )
 
-var (
-	errEOF = errors.New("input ended; config not written")
-	nameRE = regexp.MustCompile(`^[a-z0-9-]+$`) // mirrors config's name rule
-)
+var errEOF = errors.New("input ended; config not written")
 
 // abort unwinds the prompt stack when input ends; Run recovers it.
 type abort struct{ err error }
@@ -140,7 +136,7 @@ func (w *wiz) repos() {
 	w.crud("repo", names, func() {
 		var name string
 		w.field("", "repo name ([a-z0-9-])", "", func(s string) error {
-			if !nameRE.MatchString(s) {
+			if !config.NameRE.MatchString(s) {
 				return errors.New("name must match [a-z0-9-]+")
 			}
 			if _, dup := w.c.Repos[s]; dup {

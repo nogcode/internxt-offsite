@@ -19,6 +19,7 @@ import (
 	"github.com/NGarate/internxt-offsite/internal/config"
 	"github.com/NGarate/internxt-offsite/internal/engine"
 	"github.com/NGarate/internxt-offsite/internal/exitcode"
+	"github.com/NGarate/internxt-offsite/internal/hooks"
 	"github.com/NGarate/internxt-offsite/internal/snapshot"
 	"github.com/NGarate/internxt-offsite/internal/transport"
 )
@@ -44,9 +45,8 @@ type checks struct {
 func (k *checks) report(name, detail string, err error) bool {
 	if err != nil {
 		// one line: restic errors carry a stderr tail after the first line
-		msg, _, _ := strings.Cut(err.Error(), "\n")
-		fmt.Fprintf(k.w, "FAIL  %s: %s\n", name, msg)
-		k.worst = max(k.worst, exitcode.Code(err)) // codes grow with severity: 14 auth > 10 transport > 1
+		fmt.Fprintf(k.w, "FAIL  %s: %s\n", name, firstLine(err))
+		k.worst = worse(k.worst, exitcode.Code(err))
 		return false
 	}
 	fmt.Fprintf(k.w, "OK    %s: %s\n", name, detail)
@@ -70,17 +70,24 @@ func doctor(ctx context.Context, c *config.Config, w io.Writer) error {
 	if warn != "" {
 		k.note("WARN", "secrets", warn)
 	}
+	k.report("base_dir", "tool files and their dirs writable by root only", checkTree(base))
 
 	proxyOK := false
 	p, err := newProxy(c)
 	if err == nil {
 		msg, failed := p.AuthFailed()
 		running := false
+		var serr error
 		if failed {
-			st, err := p.Status(ctx)
-			running = err == nil && st.Running()
+			var st transport.Status
+			st, serr = p.Status(ctx)
+			running = st.Running()
 		}
-		if failed && !running {
+		if serr != nil {
+			// docker itself is down (reboot, NAS update): the stale marker says nothing about the account
+			k.report("proxy", "", serr)
+			k.note("WARN", "auth", msg)
+		} else if failed && !running {
 			// no start from doctor: that would spend a login on known-bad credentials
 			k.report("auth", "", &exitcode.Error{Code: exitcode.Auth, Err: fmt.Errorf("%s (fix secrets/internxt.env or the account, then run proxy up)", msg)})
 			k.note("SKIP", "proxy", "AUTH_FAILED")
@@ -140,10 +147,25 @@ func doctor(ctx context.Context, c *config.Config, w io.Writer) error {
 		k.report("btrfs set "+s.Name, "paths on btrfs, no nested subvolumes", err)
 	}
 
-	if k.worst != exitcode.OK {
-		return &exitcode.Error{Code: k.worst, Err: errors.New("doctor: some checks failed")}
+	return codeErr("doctor", k.worst)
+}
+
+// rootFiles are what tick runs as root or hands to docker; set hooks are checked when they run.
+var rootFiles = []string{"bin/internxt-offsite", "bin/restic", "bin/rclone", "etc/config.toml", "etc/compose.yaml", "proxy/entrypoint.sh"}
+
+// checkTree wants each present root file, and every dir up to base, owned by
+// root (or euid) and not writable by group or others: a writable one is root code execution.
+// shortcut: missing files pass here (binVersion and the proxy report them); the dirs above base are not checked.
+func checkTree(base string) error {
+	var errs []error
+	for _, f := range rootFiles {
+		p := filepath.Join(base, f)
+		if _, err := os.Lstat(p); errors.Is(err, fs.ErrNotExist) { //nolint:gosec // fixed names under base_dir
+			continue
+		}
+		errs = append(errs, hooks.Trusted(base, p, os.Geteuid()))
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // accountChecks runs the CLI probes through the proxy's stored session: a Drive
@@ -156,9 +178,6 @@ func accountChecks(ctx context.Context, k *checks, p *transport.Proxy) {
 	}
 	k.report("entitlement", "the CLI session lists the Drive root", err)
 	u, err := p.ConfigUsage(ctx)
-	if err == nil && u.Limit <= 0 {
-		err = fmt.Errorf("internxt config: plan limit is %d bytes", u.Limit)
-	}
 	k.report("quota", fmt.Sprintf("%.1f GiB used of %.1f GiB (%d%%)", float64(u.Used)/(1<<30), float64(u.Limit)/(1<<30), percent(u.Used, u.Limit)), err)
 }
 

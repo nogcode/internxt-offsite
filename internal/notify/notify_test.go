@@ -1,7 +1,6 @@
 package notify
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -40,10 +39,8 @@ func TestNew(t *testing.T) {
 			if _, isHC := got.(*Healthchecks); isHC != tt.wantHC {
 				t.Fatalf("notifier %T, want healthchecks %v", got, tt.wantHC)
 			}
-			if !tt.wantHC {
-				if err := got.Finish(context.Background(), CheckDaily, "rid", 1); err != nil {
-					t.Errorf("none notifier Finish: %v", err)
-				}
+			if !tt.wantHC && got != nil {
+				t.Errorf("none notifier = %T, want nil", got)
 			}
 		})
 	}

@@ -442,35 +442,50 @@ func LatestKit(baseDir string) (string, error) {
 	return slices.Max(kits), nil // ISO dates sort lexically
 }
 
-const runbook = `internxt-offsite disaster recovery (lost NAS), from ADR-002 section 12.
-Everything named here is in this kit; see versions.txt for exact pins.
+const runbook = `internxt-offsite disaster recovery (lost NAS). Long version: docs/runbook-dr.md
+in the repo. Everything named here is in this kit; versions.txt has the pins and
+"repo <name> = rclone:inxt:<remote>" lines. Never run "internxt whoami".
 
-1. Proxy. On any x86_64/arm64 Linux machine with Docker, create <base_dir>
-   with secrets/ (0700): secrets/internxt.env from this kit, and a new
-   secrets/webdav.pw (any password; it only guards the local proxy).
-   Install deploy/compose.yaml as <base_dir>/etc/compose.yaml and
-   deploy/entrypoint.sh as <base_dir>/proxy/entrypoint.sh. Start the pinned
-   proxy image ONLY with this entrypoint: the stock one runs
-   "internxt whoami" every 30 s. Never run "internxt whoami".
-   Login needs the TOTP secret in internxt.env; if 2FA is lost use
-   secrets/recovery-codes.txt in the Internxt web app.
-2. Client. Fetch the pinned static restic and rclone binaries (check the
-   sha256 in versions.txt). Use rclone.conf from this kit and add
-   "pass = <rclone obscure of the new webdav.pw>".
-3. crit first: restic -r rclone:inxt:<crit remote> snapshots, then
-   restore latest --target <scratch>/crit --verify (app dump and version,
-   compose and .env files, excluded-paths manifest).
-4. app: restore the app set from <main remote>, deploy the exact
-   app version and Postgres digest, touch the .app markers, load the
-   DB via onboarding "Restore from backup", run Thumbnails ALL and
-   Transcode ALL.
-5. Remaining sets in priority order.
-6. Bulk alternative: rclone copy inxt:<repo remote> <disk>/repo (resumable),
-   restic check --read-data, restore at disk speed.
-7. Damaged repo config or key: repos/<repo>/config and keys/* here are the
-   originals (restic-encrypted); copy them back with rclone.
-8. Restic password: secrets/restic.pw. Losing it loses the data.
-   Account mnemonic: secrets/mnemonic.txt.
-9. CLI revoked: download /<repo remote> with the Internxt web or desktop
-   app, then restore locally with restic.
+0. NAS possibly stolen: root there controls the Internxt account. Change the
+   Internxt password and 2FA in the web app first; put them in internxt.env.
+1. Open: age-plugin-yubikey --identity > id.txt; age -d -i id.txt kit.tar.age |
+   tar -x -C <tmpfs dir>; sha256sum -c MANIFEST.sha256.
+2. Layout (umask 077): <base_dir>/{bin,etc,proxy,secrets,proxy-home,state/proxy,
+   cache,tmp}. secrets/restic.pw and secrets/internxt.env from this kit, a new
+   random secrets/webdav.pw (no ':'; it only guards the local proxy).
+   deploy/compose.yaml -> etc/compose.yaml, deploy/entrypoint.sh -> proxy/entrypoint.sh.
+3. Proxy, ONLY with this entrypoint (the stock one runs whoami every 30 s):
+   BASE_DIR=<base_dir> INXT_WEBDAV_IMAGE=<proxy image in versions.txt>
+   WEBDAV_USERNAME=offsite PROXY_TRASH_MODE=1 \
+   docker compose -p internxt-offsite -f <base_dir>/etc/compose.yaml up -d
+   Wait for "WebDAV server started" in docker logs inxt-webdav.
+   state/proxy/AUTH_FAILED: fix internxt.env (TOTP secret; if 2FA is lost use
+   secrets/recovery-codes.txt in the web app), then compose down and up -d.
+   401/402 = CLI access revoked: step 9.
+4. Client: static restic 0.19.1 and rclone 1.75.2 in bin/ (sha256 in
+   versions.txt, same arch). rclone.conf from this kit -> state/rclone.conf,
+   then append "pass = " + output of: rclone obscure - < secrets/webdav.pw.
+   Env: RCLONE_CONFIG=state/rclone.conf, RESTIC_PASSWORD_FILE=secrets/restic.pw,
+   PATH with bin/. Every restic call: -o rclone.connections=2 -o "rclone.args=
+   serve restic --stdio --append-only --tpslimit 3 --tpslimit-burst 3".
+   Restore only: no backup, forget or prune from this machine.
+5. crit first: restic -r rclone:inxt:<crit remote> snapshots --host nas --latest 1
+   (Tags = set name), then restore latest --host nas --tag <set> --target <dir>
+   --verify. Rerun the same command to resume. Tag seed-partial = set never
+   finished its seed.
+6. app: from crit take its compose and .env (exact version, Postgres digest)
+   and the newest app-db-backup-*.sql.gz, if the crit set holds them. Restore
+   the app set from <main remote> into UPLOAD_LOCATION ("latest:<path shown
+   by snapshots>"), copy the dump into UPLOAD_LOCATION/backups, check the six
+   .app markers, deploy that exact app, load the DB via onboarding
+   "Restore from backup", run Thumbnails ALL and Transcode ALL.
+7. Remaining sets in priority order (set names = snapshot tags).
+8. Bulk alternative: rclone copy inxt:<remote> <disk>/<repo> (resumable), then
+   restic -r <disk>/<repo> check --read-data and restore at disk speed.
+   Damaged repo config or key: repos/<repo>/config and keys/* here are the
+   originals (restic-encrypted); put them into that local copy.
+9. CLI revoked: download /<remote> with the Internxt web or desktop app, then
+   restic -r <download> check --read-data and restore locally.
+10. Secrets: secrets/restic.pw (losing it loses the data), secrets/mnemonic.txt
+   (account mnemonic), secrets/recovery-codes.txt (2FA).
 `

@@ -30,20 +30,12 @@ type Notifier interface {
 	Finish(ctx context.Context, check, runID string, exitCode int) error
 }
 
-// None is the notifier for notify.type = "none".
-type None struct{}
-
-// Start does nothing.
-func (None) Start(context.Context, string, string) error { return nil }
-
-// Finish does nothing.
-func (None) Finish(context.Context, string, string, int) error { return nil }
-
-// New returns the notifier for n; a healthchecks URL file is read from under baseDir.
+// New returns the notifier for n, nil for notify.type = "none"; a healthchecks
+// URL file is read from under baseDir.
 func New(n config.Notify, baseDir string) (Notifier, error) {
 	switch n.Type {
 	case "none":
-		return None{}, nil
+		return nil, nil
 	case "healthchecks":
 		h, err := NewHealthchecks(filepath.Join(baseDir, n.URLFile))
 		if err != nil {

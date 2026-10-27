@@ -14,11 +14,29 @@ tripwire and dead-man alerts.
 
 | Path | What |
 |---|---|
+| `cmd/internxt-offsite/` | Command entry point, one file per subcommand |
+| `internal/` | Packages: config, wizard, engine (restic), transport (proxy), sets, seed, verify, tripwire, retention, notify, escrow, state, schedule, exitcode |
+| `deploy/` | Proxy compose file and entrypoint, installed under the base directory |
+| `examples/` | Example config, app exclude file and hooks |
+| `docs/` | User guide and DR runbook (Spanish): install, first run, alerts, exit codes, recovery |
 | `phase0/` | Measurement kit run on the NAS before any real seed (Spanish README) |
 | `tools/` | Read-only helpers: NAS inventory and Internxt account probe |
 
-The tool itself (Go) is being built; the design record lives outside this
-repository.
+Milestones M0-M8 are implemented: the installer, the user guide and the DR
+runbook. M8's check on the NAS (a fresh install passes `doctor`) is pending.
+The design record (ADR-002) lives outside this repository.
+
+## Usage
+
+```sh
+make build                                       # bin/internxt-offsite
+make test                                        # unit tests, with -race
+bin/internxt-offsite -c etc/config.toml config   # interactive config wizard
+bin/internxt-offsite -c etc/config.toml doctor   # preflight on the NAS
+```
+
+Installation, first run, alerts and the exit-code table are in
+[docs/guia-usuario.md](docs/guia-usuario.md) (Spanish).
 
 ## Rules for this repository
 

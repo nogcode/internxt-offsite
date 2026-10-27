@@ -28,6 +28,9 @@ var ErrInterrupted = errors.New("restic interrupted")
 // ErrNoRepo means restic exit 10: the repo is not initialised (or repos.remote is wrong).
 var ErrNoRepo = errors.New("repository does not exist")
 
+// ErrFatal means restic exit 1 without a transport match: usually its retry budget ran out.
+var ErrFatal = errors.New("fatal (exit status 1)")
+
 // DefaultGrace is how long restic gets after SIGINT to remove its lock before SIGKILL.
 const DefaultGrace = 2 * time.Minute
 
@@ -135,6 +138,8 @@ func exitError(op string, code int, interrupted bool, stderr string) error {
 		return coded(exitcode.Fail, "wrong restic password: check secrets/restic.pw")
 	case code == 1 && transportRE.MatchString(stderr):
 		return coded(exitcode.Transport, "transport failure (proxy, network or 5xx)")
+	case code == 1:
+		return &exitcode.Error{Code: exitcode.Fail, Err: fmt.Errorf("restic %s: %w\n%s", op, ErrFatal, stderr)}
 	default:
 		return coded(exitcode.Fail, fmt.Sprintf("exit status %d", code))
 	}

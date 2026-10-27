@@ -214,3 +214,37 @@ func TestAccountChecks(t *testing.T) {
 		})
 	}
 }
+
+func TestWorse(t *testing.T) {
+	tests := []struct{ a, b, want int }{
+		{exitcode.OK, exitcode.Partial, exitcode.Partial},
+		{exitcode.Quota, exitcode.Transport, exitcode.Transport}, // the abort must reach tick's retry
+		{exitcode.Transport, exitcode.Locked, exitcode.Transport},
+		{exitcode.Transport, exitcode.Auth, exitcode.Auth},
+		{exitcode.Partial, exitcode.Quota, exitcode.Quota},
+	}
+	for _, tt := range tests {
+		if got := worse(tt.a, tt.b); got != tt.want {
+			t.Errorf("worse(%d, %d) = %d, want %d", tt.a, tt.b, got, tt.want)
+		}
+	}
+}
+
+// A stale AUTH_FAILED marker while docker is down is a transport problem, not an auth one.
+func TestDoctorDockerDown(t *testing.T) {
+	t.Setenv("PATH", t.TempDir()) // no docker
+	c := config.Default()
+	c.General.BaseDir = t.TempDir()
+	if err := os.MkdirAll(filepath.Join(c.General.BaseDir, "state", "proxy"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(c.General.BaseDir, "state", "proxy", "AUTH_FAILED"), []byte("AUTH_FAILED old\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	err := doctor(context.Background(), c, &b)
+	if exitcode.Code(err) != exitcode.Transport || !strings.Contains(b.String(), "FAIL  proxy: docker compose ps") ||
+		!strings.Contains(b.String(), "WARN  auth: AUTH_FAILED old") || strings.Contains(b.String(), "FAIL  auth") {
+		t.Errorf("doctor = %v:\n%s", err, b.String())
+	}
+}

@@ -44,7 +44,7 @@ func cmdTick(c *config.Config, args []string) error {
 		return usageError("usage: tick [--keep-proxy]")
 	}
 	// the run lock is shared with run and the manual actions: no overlap, and a busy lock just waits for the next tick
-	lock, err := schedule.Acquire(c.General.BaseDir, "run")
+	lock, err := schedule.Acquire(c.General.BaseDir)
 	if exitcode.Code(err) == exitcode.Locked {
 		fmt.Fprintln(os.Stdout, "SKIP  tick: another run holds the lock")
 		return nil
@@ -91,8 +91,9 @@ func tick(ctx context.Context, c *config.Config, w io.Writer, now time.Time, kee
 	// do runs a as its own session and records it; notBefore is the earliest start recorded
 	do := func(ctx context.Context, a schedule.Action, notBefore time.Time) int {
 		done[a.Name] = true
-		prev := e.c
-		defer func() { e.c = prev }()
+		prev, prevFatal := e.c, e.fatal // the seed's Sunday verify runs nested in the run
+		defer func() { e.c, e.fatal = prev, prevFatal }()
+		e.fatal = false
 		cc := *c
 		cc.Bandwidth.Connections = a.Connections
 		e.c = &cc
@@ -103,7 +104,7 @@ func tick(ctx context.Context, c *config.Config, w io.Writer, now time.Time, kee
 		if start.Before(notBefore) {
 			start = notBefore
 		}
-		schedule.Record(st, a, start, clock(), code)
+		schedule.Record(st, a, start, clock(), code, e.fatal)
 		saveErr = errors.Join(saveErr, schedule.Save(base, st))
 		worst = max(worst, code)
 		return code

@@ -49,7 +49,7 @@ type Usage struct {
 	Limit int64
 }
 
-// ConfigUsage reads "Used space" and "Available space" (the plan limit) from config --json.
+// ConfigUsage reads "Used space" and "Available space" (the plan limit) from config --json; a zero limit is an error.
 func (p *Proxy) ConfigUsage(ctx context.Context) (Usage, error) {
 	var r struct {
 		Config map[string]string `json:"config"`
@@ -64,6 +64,9 @@ func (p *Proxy) ConfigUsage(ctx context.Context) (Usage, error) {
 	limit, err := ParseSize(r.Config["Available space"])
 	if err != nil {
 		return Usage{}, fmt.Errorf("internxt config: available space: %w", err)
+	}
+	if limit <= 0 {
+		return Usage{}, fmt.Errorf("internxt config: plan limit is %d bytes", limit)
 	}
 	return Usage{Used: used, Limit: limit}, nil
 }

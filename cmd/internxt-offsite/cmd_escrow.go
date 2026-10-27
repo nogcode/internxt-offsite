@@ -46,7 +46,7 @@ func escrowExport(ctx context.Context, c *config.Config, out string) error {
 		return usageError("escrow export: escrow.recipients is empty (add them with config)")
 	}
 	// the remote config and keys/* are read through the proxy; the run lock keeps a tick from stopping it mid-fetch
-	lock, err := schedule.Acquire(c.General.BaseDir, "run")
+	lock, err := schedule.Acquire(c.General.BaseDir)
 	if err != nil {
 		return err
 	}

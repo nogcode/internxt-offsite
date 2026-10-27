@@ -21,6 +21,7 @@ func ReportDir(baseDir string) string { return filepath.Join(baseDir, "logs", "r
 
 // Report is one action's local record. It names sets and carries error text,
 // so it never leaves the NAS.
+// shortcut: no 429/1015/503 counts from the proxy log (ADR-002 §6 run report); add them with the S7 threshold alert.
 type Report struct {
 	Action   string        `json:"action"` // run, tick, verify, forget, prune, drill
 	Start    time.Time     `json:"start"`
@@ -31,7 +32,6 @@ type Report struct {
 	Quota    *Quota        `json:"quota,omitempty"`    // nil: not probed
 	Verify   *VerifyReport `json:"verify,omitempty"`   // nil: no verification ran
 	Tripwire []string      `json:"tripwire,omitempty"` // block reasons; empty when no block
-	HTTP     *HTTPCounts   `json:"http,omitempty"`     // nil: the proxy log had no lines for the window
 }
 
 // SetReport is one set's outcome in a run.
@@ -64,13 +64,6 @@ type VerifyReport struct {
 	Unverified int `json:"unverified_packs"` // still waiting for read-back
 	Subset     int `json:"subset_n"`         // n of n/T; 0 when no read-data subset ran
 	Subsets    int `json:"subset_t"`         // T
-}
-
-// HTTPCounts are throttle and outage responses from the proxy log for the run's window.
-type HTTPCounts struct {
-	Throttled   int `json:"http_429"`
-	Banned      int `json:"http_1015"`
-	Unavailable int `json:"http_503"`
 }
 
 // WriteReport stores r as logs/runs/<start>-<action>.json (0600) and then

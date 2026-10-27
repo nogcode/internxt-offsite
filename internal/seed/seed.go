@@ -12,6 +12,7 @@ import (
 
 	"github.com/NGarate/internxt-offsite/internal/config"
 	"github.com/NGarate/internxt-offsite/internal/engine"
+	"github.com/NGarate/internxt-offsite/internal/exitcode"
 	"github.com/NGarate/internxt-offsite/internal/state"
 )
 
@@ -76,7 +77,8 @@ func (s Store) update(set string, fn func(*State) error) error {
 func (s Store) Size(ctx context.Context, e *engine.Engine, set string, o engine.BackupOpts) (int64, error) {
 	o.DryRun = true
 	sum, err := e.Backup(ctx, o, nil)
-	if err != nil {
+	// exit 3 (unreadable files) still sizes: the tranche backups report those files again
+	if err != nil && (exitcode.Code(err) != exitcode.Partial || sum == nil) {
 		return 0, fmt.Errorf("seed size %s: %w", set, err)
 	}
 	if sum == nil {
@@ -115,7 +117,8 @@ func (s Store) Plan(ctx context.Context, set string, paths []string, target time
 	if err := state.Write(s.planPath(set), np); err != nil {
 		return nil, err
 	}
-	return np, s.update(set, func(st *State) error { st.N = np.N(); return nil })
+	// a new plan restarts at tranche 1: K counted the old plan's tranches (landed ones dedup)
+	return np, s.update(set, func(st *State) error { st.K, st.N = 0, np.N(); return nil })
 }
 
 // Excludes writes the exclude file for a backup of tranches 1..k of set,
@@ -140,21 +143,6 @@ func (s Store) Excludes(set string, k int) (string, error) {
 	}
 	path := filepath.Join(s.dir(), set+".exclude")
 	return path, state.WriteFile(path, []byte(b.String()))
-}
-
-// NextExcludes writes the exclude file for the next tranche, K+1 (capped at
-// N), and returns its path and that tranche number.
-func (s Store) NextExcludes(set string) (string, int, error) {
-	st, err := s.State(set)
-	if err != nil {
-		return "", 0, err
-	}
-	if st.N == 0 {
-		return "", 0, fmt.Errorf("seed excludes %s: no plan", set)
-	}
-	k := min(st.K+1, st.N)
-	path, err := s.Excludes(set, k)
-	return path, k, err
 }
 
 // Commit records that tranche k landed with a snapshot.

@@ -156,11 +156,16 @@ func TestTick(t *testing.T) {
 	c.Notify.Type = "none"
 	var ran []string
 	codes := map[string]int{}
+	const fatalPartial = -1 // a set hit restic exit 1
 	saved := tickActions
 	t.Cleanup(func() { tickActions = saved })
 	tickActions = fakeActions(func(name string) func(context.Context, *env) int {
 		return func(_ context.Context, e *env) int {
 			ran = append(ran, fmt.Sprintf("%s/%d", name, e.c.Bandwidth.Connections))
+			if codes[name] == fatalPartial {
+				e.fatal = true
+				return exitcode.Partial
+			}
 			return codes[name]
 		}
 	})
@@ -180,6 +185,11 @@ func TestTick(t *testing.T) {
 		{now.Add(time.Hour), nil, nil, exitcode.OK},
 		// next morning's slot
 		{time.Date(2026, 10, 28, 4, 31, 0, 0, time.Local), nil, []string{"run/2"}, exitcode.OK},
+		// a partial run waits for the next slot; one with restic exit 1 is retried like an abort
+		{time.Date(2026, 10, 29, 4, 31, 0, 0, time.Local), map[string]int{schedule.Run: exitcode.Partial}, []string{"run/2"}, exitcode.Partial},
+		{time.Date(2026, 10, 29, 5, 2, 0, 0, time.Local), nil, nil, exitcode.OK},
+		{time.Date(2026, 10, 30, 4, 31, 0, 0, time.Local), map[string]int{schedule.Run: fatalPartial}, []string{"run/2"}, exitcode.Partial},
+		{time.Date(2026, 10, 30, 5, 2, 0, 0, time.Local), nil, []string{"run/1"}, exitcode.OK},
 	}
 	for i, s := range steps {
 		ran, codes = nil, s.codes
@@ -192,8 +202,8 @@ func TestTick(t *testing.T) {
 	if err != nil || st[schedule.Run].LastResult != 0 || !st[schedule.Run].NextRetry.IsZero() {
 		t.Fatalf("schedule state %+v, %v", st, err)
 	}
-	if files, _ := filepath.Glob(filepath.Join(state.ReportDir(base), "*.json")); len(files) != 4 {
-		t.Fatalf("reports %q, want 4", files)
+	if files, _ := filepath.Glob(filepath.Join(state.ReportDir(base), "*.json")); len(files) != 7 {
+		t.Fatalf("reports %q, want 7", files)
 	}
 }
 

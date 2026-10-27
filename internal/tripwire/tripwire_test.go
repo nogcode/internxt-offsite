@@ -59,7 +59,7 @@ func (f *fake) audit(t *testing.T) Result {
 	res, err := Audit(context.Background(), Deps{
 		Config:    f.c,
 		Host:      "nas",
-		ExtraTags: []string{"tranche-*"},
+		ExtraTags: []string{"seed-partial"},
 		Now:       func() time.Time { return f.now },
 		Snapshots: func(_ context.Context, repo string) ([]engine.Snapshot, error) {
 			if repo != "main" {
@@ -100,7 +100,7 @@ func TestForeignSnapshots(t *testing.T) {
 		block bool
 	}{
 		{"tool snapshot", func(*fake, *engine.Snapshot) {}, false},
-		{"seed tag", func(_ *fake, s *engine.Snapshot) { s.Tags = append(s.Tags, "tranche-3") }, false},
+		{"seed tag", func(_ *fake, s *engine.Snapshot) { s.Tags = append(s.Tags, "seed-partial") }, false},
 		{"30 min ahead", func(f *fake, s *engine.Snapshot) { s.Time = f.now.Add(30 * time.Minute) }, false},
 		{"btrfs snapshot path", func(f *fake, s *engine.Snapshot) {
 			s.Paths = []string{filepath.Dir(f.src) + "/.offsite-snap/app/0/src"}

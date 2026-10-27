@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"slices"
-	"strings"
 
 	"github.com/NGarate/internxt-offsite/internal/config"
 	"github.com/NGarate/internxt-offsite/internal/exitcode"
@@ -17,24 +15,29 @@ import (
 const usage = `usage: internxt-offsite [-c config.toml] <command> [args]
 
 commands:
+  install --base-dir <dir> [--arch amd64|arm64]
+                         lay out base_dir, fetch pinned restic/rclone, write proxy files
   config                 create or edit the config (wizard)
   doctor                 preflight checks; reports repos that are not initialised
   init <repo>            create a repo (once; run never creates one)
-  tick                   run whatever is due per schedule
-  run [set...]           back up now (all sets in order when none are named)
+  tick [--keep-proxy]    run whatever is due per schedule
+  run [--keep-proxy] [set...]
+                         back up now (all sets in order when none are named)
   verify                 read back unverified packs and a rotation subset
-  forget                 apply retention (tripwire-gated)
-  prune                  delete-only prune (tripwire-gated)
+  forget [--force]       apply retention (tripwire-gated); the first after the seed needs --force
+  prune [--max-repack-size <size>]
+                         prune (tripwire-gated); default 0: delete unused packs only
   drill                  restore a sample to scratch and compare
-  status                 last runs, seed progress, quota, verify coverage
-  escrow export|test     build the encrypted kit or test decrypting it
+  status                 last runs and their errors, seed progress, quota, verify coverage
+  escrow export [-o file] | test [-i identity] [kit]
+                         build the encrypted kit or test decrypting it
   proxy up|down|status   proxy lifecycle
 
 The config path defaults to $INTERNXT_OFFSITE_CONFIG, else etc/config.toml.
 `
 
-// commands run with a loaded, valid config; "config" is dispatched apart
-// because the wizard must work without one.
+// commands run with a loaded, valid config; "config" and "install" are
+// dispatched apart because they must work without one.
 var commands = map[string]func(c *config.Config, args []string) error{
 	"doctor": cmdDoctor,
 	"init":   cmdInit,
@@ -80,8 +83,11 @@ func dispatch(path string, args []string) error {
 		return usageError("missing command")
 	}
 	name, args := args[0], args[1:]
-	if name == "config" {
+	switch name {
+	case "config":
 		return cmdConfig(path, args)
+	case "install":
+		return cmdInstall(args)
 	}
 	cmd, ok := commands[name]
 	if !ok {
@@ -96,12 +102,4 @@ func dispatch(path string, args []string) error {
 
 func usageError(format string, args ...any) error {
 	return &exitcode.Error{Code: exitcode.Usage, Err: fmt.Errorf(format+" (see -h)", args...)}
-}
-
-// subcommand checks that args is exactly one of names.
-func subcommand(cmd string, args []string, names ...string) error {
-	if len(args) != 1 || !slices.Contains(names, args[0]) {
-		return usageError("usage: %s %s", cmd, strings.Join(names, "|"))
-	}
-	return nil
 }

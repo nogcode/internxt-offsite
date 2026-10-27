@@ -301,6 +301,10 @@ func TestCLI(t *testing.T) {
 	if _, err := p.ConfigUsage(ctx); err == nil {
 		t.Error(`ConfigUsage accepted "-"`)
 	}
+	t.Setenv("FAKE_DOCKER_OUT", `{"success":true,"config":{"Used space":"0 B","Available space":"0 B"}}`)
+	if _, err := p.ConfigUsage(ctx); err == nil || !strings.Contains(err.Error(), "plan limit is 0 bytes") {
+		t.Errorf("ConfigUsage with a zero limit: %v", err)
+	}
 
 	id := "0a1b2c3d-0000-4000-8000-123456789abc"
 	t.Setenv("FAKE_DOCKER_OUT", `{"success":true,"list":{"folders":[{"uuid":"f1","plainName":"data","type":"folder"}],"files":[{"uuid":"a","plainName":"config","type":"","size":"155"},{"uuid":"b","plainName":"x","type":"bin","size":67108864}]}}`)

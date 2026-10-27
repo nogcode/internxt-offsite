@@ -134,7 +134,7 @@ func parsePS(out []byte) (Status, error) {
 		}
 		var c struct{ Service, State, Health string }
 		if err := json.Unmarshal(line, &c); err != nil {
-			return Status{}, fmt.Errorf("docker compose ps: %w", err)
+			return Status{}, fmt.Errorf("docker compose ps: %w (needs docker compose v2.21+)", err)
 		}
 		if c.Service == Container {
 			return Status{State: c.State, Health: c.Health}, nil

@@ -11,7 +11,6 @@ import (
 	"io/fs"
 	"maps"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -44,7 +43,7 @@ var (
 type Deps struct {
 	Config    *config.Config
 	Host      string           // restic --host of every snapshot the tool makes
-	ExtraTags []string         // path.Match patterns of tags allowed besides set names (seed tranche tags)
+	ExtraTags []string         // tags allowed besides set names
 	Now       func() time.Time // nil: time.Now
 
 	Snapshots   func(ctx context.Context, repo string) ([]engine.Snapshot, error)
@@ -335,7 +334,7 @@ func (a *audit) foreign(s engine.Snapshot, sets map[string][]string) []string {
 	for _, t := range s.Tags {
 		if _, ok := sets[t]; ok {
 			own = append(own, t)
-		} else if !slices.ContainsFunc(a.ExtraTags, func(p string) bool { ok, _ := path.Match(p, t); return ok }) {
+		} else if !slices.Contains(a.ExtraTags, t) {
 			why = append(why, fmt.Sprintf("unknown tag %q", t))
 		}
 	}

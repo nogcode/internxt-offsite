@@ -221,6 +221,12 @@ func TestExitError(t *testing.T) {
 	if err := exitError("op", 10, false, ""); !errors.Is(err, ErrNoRepo) {
 		t.Errorf("10: %v, want ErrNoRepo", err)
 	}
+	if err := exitError("op", 1, false, "Fatal: repository contains errors"); !errors.Is(err, ErrFatal) {
+		t.Errorf("1: %v, want ErrFatal", err)
+	}
+	if err := exitError("op", 1, false, "connection refused"); errors.Is(err, ErrFatal) {
+		t.Errorf("1 transport: %v, want no ErrFatal", err)
+	}
 	if err := exitError("op", 12, false, ""); !strings.Contains(err.Error(), "wrong restic password") {
 		t.Errorf("12: %v", err)
 	}

@@ -30,7 +30,7 @@ func TestRun(t *testing.T) {
 		wantOut    string
 		wantErr    string // "" means success
 	}{
-		{"env", `echo "$SET_NAME $PATH"; echo "${SECRET:-unset}"`, 0o700, "app " + minimalPath + "\nunset", ""},
+		{"env", `echo "$SET_NAME $PATH"; echo "${SECRET:-unset}"`, 0o700, "app " + MinimalPath + "\nunset", ""},
 		{"exit code", "echo boom >&2; exit 3", 0o700, "boom", "exit status 3"},
 		{"tail", "seq 1 100", 0o700, seqLines(81, 100), ""},
 		{"group writable", "true", 0o770, "", "writable by group or others"},
@@ -95,7 +95,7 @@ func TestTrusted(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := trusted(filepath.Dir(filepath.Dir(tt.path)), tt.path, tt.euid)
+			err := Trusted(filepath.Dir(filepath.Dir(tt.path)), tt.path, tt.euid)
 			if tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
 				t.Errorf("trusted = %v, want %q", err, tt.want)
 			}

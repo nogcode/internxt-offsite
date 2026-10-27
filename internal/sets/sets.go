@@ -23,9 +23,6 @@ import (
 // never are entry names no set backs up, wherever they appear below a set path.
 var never = []string{"@eaDir", "#recycle", "@snapshot", snapshot.Dir}
 
-// systemNever mirrors config's lexical never list; Prepare re-checks it with symlinks resolved.
-var systemNever = []string{"/", "/etc", "/usr", "/root"}
-
 // Resolve returns the sets named (all when none are), sorted by order then name.
 func Resolve(c *config.Config, names ...string) ([]config.Set, error) {
 	sets := slices.Clone(c.Sets)
@@ -103,8 +100,8 @@ func (r *Runner) plan(ctx context.Context, s config.Set) ([]string, []snapshot.M
 		if err != nil {
 			return nil, nil, fmt.Errorf("path: %w", err)
 		}
-		for _, n := range append(systemNever, base) {
-			if within(resolved, n) || within(n, resolved) {
+		for _, n := range append(slices.Clip(config.SystemNever), base) {
+			if config.Within(resolved, n) || config.Within(n, resolved) {
 				return nil, nil, fmt.Errorf("path %s resolves to %s, which overlaps never-backed-up %s", p, resolved, n)
 			}
 		}
@@ -188,6 +185,7 @@ func (r *Runner) hook(ctx context.Context, p *Prepared, name, rel string, env ..
 	env = append([]string{
 		"SET_NAME=" + p.set.Name,
 		"SNAPSHOT_PATH=" + strings.Join(p.Paths, ":"), // pre: where the snapshot will be
+		"SET_PATHS=" + strings.Join(p.set.Paths, ":"), // the live paths: the pre hook runs before the snapshot exists
 		"BASE_DIR=" + r.BaseDir,
 		"STATE_DIR=" + state.Dir(r.BaseDir),
 	}, env...)
@@ -305,7 +303,7 @@ func mapPattern(line string, from, to []string) string {
 	pat = strings.TrimPrefix(pat, "!")
 	best := -1
 	for i, p := range from {
-		if within(pat, p) && (best < 0 || len(p) > len(from[best])) { //nolint:gosec // best is a past index of from
+		if config.Within(pat, p) && (best < 0 || len(p) > len(from[best])) { //nolint:gosec // best is a past index of from
 			best = i
 		}
 	}
@@ -338,15 +336,10 @@ func Drift(c *config.Config) ([]string, error) {
 		for _, e := range entries {
 			p := filepath.Join(root, e.Name())
 			if !slices.Contains(never, e.Name()) &&
-				!slices.ContainsFunc(covered, func(c string) bool { return within(p, c) || within(c, p) }) {
+				!slices.ContainsFunc(covered, func(c string) bool { return config.Within(p, c) || config.Within(c, p) }) {
 				found = append(found, p)
 			}
 		}
 	}
 	return found, errors.Join(errs...)
-}
-
-// within reports whether p is root or below it; "/" contains only itself here, as in config.
-func within(p, root string) bool {
-	return p == root || strings.HasPrefix(p, root+"/")
 }

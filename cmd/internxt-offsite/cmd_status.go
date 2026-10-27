@@ -73,6 +73,11 @@ func status(ctx context.Context, c *config.Config, w io.Writer) error {
 	for _, a := range slices.Sorted(maps.Keys(reports.byAction)) {
 		r := reports.byAction[a]
 		fmt.Fprintf(w, "  %-12s %s, exit %d\n", a, when(r.End), r.ExitCode)
+		if r.ExitCode != 0 && r.Error != "" { // a scheduled tick's FAIL lines live only here
+			for l := range strings.SplitSeq(r.Error, "\n") {
+				fmt.Fprintf(w, "    %s\n", l)
+			}
+		}
 	}
 
 	fmt.Fprintln(w, "seed:")

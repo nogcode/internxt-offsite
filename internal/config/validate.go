@@ -15,7 +15,10 @@ import (
 )
 
 var (
-	nameRE = regexp.MustCompile(`^[a-z0-9-]+$`)
+	// NameRE is the rule for set and repo names.
+	NameRE = regexp.MustCompile(`^[a-z0-9-]+$`)
+	// SystemNever are paths no set may overlap; runtime re-checks them with symlinks resolved.
+	SystemNever = []string{"/", "/etc", "/usr", "/root"}
 	// reservedTags are seed.TagPartial, seed.TagComplete and retention.KeepTag: a set named so would select other sets' snapshots in forget
 	reservedTags = []string{"seed-partial", "seed-complete", "pre-upgrade"}
 	rateRE       = regexp.MustCompile(`^(?i:off|\d+(\.\d+)?[bkmgtp]?)$`)
@@ -65,7 +68,7 @@ func (c *Config) validate(file string, lines map[string]int) error {
 
 	base := c.General.BaseDir
 	// Lexical only: runtime must re-check with filepath.EvalSymlinks before backing up.
-	never := []string{"/", "/etc", "/usr", "/root"}
+	never := slices.Clone(SystemNever)
 	if isAbs(base) {
 		never = append(never, base, filepath.Join(base, "secrets"))
 	} else {
@@ -94,7 +97,7 @@ func (c *Config) validate(file string, lines map[string]int) error {
 	names := slices.Sorted(maps.Keys(c.Repos))
 	for i, name := range names {
 		k := "repos." + name
-		if !nameRE.MatchString(name) {
+		if !NameRE.MatchString(name) {
 			v.add(k, "name must match [a-z0-9-]+")
 		}
 		r := c.Repos[name].Remote
@@ -103,7 +106,7 @@ func (c *Config) validate(file string, lines map[string]int) error {
 			continue
 		}
 		for _, o := range names[:i] {
-			if or := c.Repos[o].Remote; within(r, or) || within(or, r) {
+			if or := c.Repos[o].Remote; Within(r, or) || Within(or, r) {
 				v.add(k+".remote", "%q overlaps repo %s's remote %q", r, o, or)
 			}
 		}
@@ -137,7 +140,7 @@ func (c *Config) validate(file string, lines map[string]int) error {
 	seen := map[string]bool{}
 	for i, s := range c.Sets {
 		k := fmt.Sprintf("set[%d]", i)
-		if !nameRE.MatchString(s.Name) {
+		if !NameRE.MatchString(s.Name) {
 			v.add(k+".name", "must match [a-z0-9-]+, got %q", s.Name)
 		} else if slices.Contains(reservedTags, s.Name) {
 			v.add(k+".name", "%q is a tag the tool sets itself", s.Name)
@@ -158,7 +161,7 @@ func (c *Config) validate(file string, lines map[string]int) error {
 				continue
 			}
 			for _, n := range never {
-				if within(p, n) || within(n, p) {
+				if Within(p, n) || Within(n, p) {
 					v.add(pk, "%q overlaps never-backed-up path %q", p, n)
 					break
 				}
@@ -247,8 +250,8 @@ func checkCron(expr string) error {
 
 func isAbs(p string) bool { return filepath.IsAbs(p) && filepath.Clean(p) == p }
 
-// within reports whether p is root or below it; "/" contains only itself here.
-func within(p, root string) bool {
+// Within reports whether p is root or below it; "/" contains only itself here.
+func Within(p, root string) bool {
 	return p == root || strings.HasPrefix(p, root+"/")
 }
 

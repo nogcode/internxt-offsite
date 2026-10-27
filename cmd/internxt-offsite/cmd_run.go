@@ -51,7 +51,7 @@ func cmdRun(c *config.Config, args []string) error {
 	if err != nil {
 		return usageError("%s: %v", runUsage, err)
 	}
-	lock, err := schedule.Acquire(c.General.BaseDir, "run")
+	lock, err := schedule.Acquire(c.General.BaseDir)
 	if err != nil {
 		return err
 	}
@@ -182,6 +182,7 @@ func (x *runState) jobs(ctx context.Context, jobs, later []runJob) error {
 		}
 		x.fail(setCode(ctx, err), "set "+j.set.Name, err)
 		x.report.Sets = append(x.report.Sets, state.SetReport{Name: j.set.Name, Status: "fail", Error: firstLine(err)})
+		x.fatal = x.fatal || errors.Is(err, engine.ErrFatal)
 		if exitcode.Code(err) == exitcode.Locked {
 			// stale locks only; tick retries in 30 min (schedule.Record)
 			if eng, eerr := engine.New(x.c, j.set.Repo); eerr == nil {
@@ -219,9 +220,6 @@ const (
 // shortcut: "crit" is the first selected set's repo; add a per-repo flag if crit ever stops sorting first.
 func (x *runState) quota(ctx context.Context, selected []config.Set) []config.Set {
 	u, err := x.proxy.ConfigUsage(ctx)
-	if err == nil && u.Limit <= 0 {
-		err = fmt.Errorf("internxt config: plan limit is %d bytes", u.Limit)
-	}
 	if err != nil {
 		x.fail(exitcode.Fail, "quota probe", err)
 		return selected
@@ -311,6 +309,9 @@ func (x *runState) tranches(ctx context.Context, eng *engine.Engine, s config.Se
 	}
 	plan, err := x.store.Plan(ctx, s.Name, p.Paths, target, rate)
 	if err != nil {
+		return err
+	}
+	if st, err = x.store.State(s.Name); err != nil { // a new plan restarts K
 		return err
 	}
 	n := plan.N()
@@ -412,14 +413,7 @@ func (x *runState) backup(ctx context.Context, eng *engine.Engine, s config.Set,
 
 // tripwire audits the repos and pings its own check; it never blocks backups.
 func (x *runState) tripwire(ctx context.Context) {
-	res, err := auditTripwire(ctx, x.c, x.proxy)
-	for _, a := range res.Alerts {
-		x.note("WARN", "tripwire", a)
-	}
-	for _, h := range res.Hits {
-		x.note("ALERT", "tripwire", h)
-	}
-	x.report.Tripwire = res.Reasons
+	res, err := auditTripwire(ctx, x.env)
 	code := exitcode.OK
 	switch {
 	case err != nil:
@@ -481,11 +475,20 @@ func (x *runState) note(level, name, detail string) {
 	fmt.Fprintf(x.w, "%-5s %s: %s\n", level, name, detail)
 }
 
-// fail prints a FAIL line and keeps the worst code; codes grow with severity (exitcode).
+// fail prints a FAIL line and keeps the worst code (worse).
 func (x *runState) fail(code int, name string, err error) {
 	fmt.Fprintf(x.w, "FAIL  %s: %v\n", name, err)
-	x.worst = max(x.worst, code)
+	x.worst = worse(x.worst, code)
 	x.fails = append(x.fails, name+": "+firstLine(err))
+}
+
+// worse is the higher code, except that a transport abort (10) beats locked
+// (11) and quota (12): tick plans its retry and stops the tick on 10 alone.
+func worse(a, b int) int {
+	if hi := max(a, b); min(a, b) == exitcode.Transport && hi <= exitcode.Quota {
+		return exitcode.Transport
+	}
+	return max(a, b)
 }
 
 func (x *runState) skip(rest []config.Set) {

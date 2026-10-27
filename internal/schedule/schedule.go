@@ -24,7 +24,7 @@ const (
 
 const (
 	retryDelay         = 30 * time.Minute
-	maxAborts          = 3 // transport aborts per scheduled slot before giving up (ADR-002 exit table)
+	maxAborts          = 3 // transport aborts or restic exit 1 per scheduled slot before giving up (ADR-002 exit table)
 	maintenanceCatchUp = 7 * 24 * time.Hour
 	windowMargin       = time.Hour // seed tranches stop 1 h before the next run (04:30 -> 03:30)
 	futureSlack        = 24 * time.Hour
@@ -44,7 +44,7 @@ type ActionState struct {
 	LastResult       int       `json:"last_result"`
 	NextRetry        time.Time `json:"next_retry,omitzero"`
 	RetryConnections int       `json:"retry_connections,omitzero"`
-	Aborts           int       `json:"aborts,omitzero"` // transport aborts since the last scheduled start
+	Aborts           int       `json:"aborts,omitzero"` // transport aborts and restic exit 1 since the last scheduled start
 	LockRetried      bool      `json:"lock_retried,omitzero"`
 }
 
@@ -127,23 +127,24 @@ func slotPassed(sched cron.Schedule, firstWeek bool, last, now time.Time) bool {
 }
 
 // Record stores a finished attempt of a (from Due) with its exit code and plans
-// the retry: after exitcode.Transport one retry 30 min later with one
-// connection less (min 1), until 3 aborts in the slot; after exitcode.Locked
-// one retry 30 min later. Anything else waits for the next scheduled slot.
-func Record(st State, a Action, start, finish time.Time, code int) {
+// the retry: after exitcode.Transport, or when fatal (a set hit restic exit 1,
+// which run reports as exitcode.Partial; ADR-002 exit table), one retry 30 min later with one connection
+// less (min 1), until 3 aborts in the slot; after exitcode.Locked one retry 30
+// min later. Anything else, exitcode.Partial included, waits for the next slot.
+func Record(st State, a Action, start, finish time.Time, code int, fatal bool) {
 	s := st[a.Name]
 	if !a.Retry { // a new slot gets a fresh retry budget
 		s.Aborts, s.LockRetried = 0, false
 	}
 	s.LastStart, s.LastFinish, s.LastResult = start, finish, code
 	s.NextRetry, s.RetryConnections = time.Time{}, 0
-	switch code {
-	case exitcode.Transport:
+	switch {
+	case code == exitcode.Transport || fatal:
 		s.Aborts++
 		if s.Aborts < maxAborts {
 			s.NextRetry, s.RetryConnections = finish.Add(retryDelay), max(1, a.Connections-1)
 		}
-	case exitcode.Locked:
+	case code == exitcode.Locked:
 		if !s.LockRetried {
 			s.LockRetried = true
 			s.NextRetry, s.RetryConnections = finish.Add(retryDelay), a.Connections

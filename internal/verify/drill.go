@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/NGarate/internxt-offsite/internal/config"
 	"github.com/NGarate/internxt-offsite/internal/engine"
@@ -44,14 +43,18 @@ type sample struct {
 }
 
 // Drill restores verify.drill_files random files (at most verify.drill_bytes)
-// of the latest snapshot of each set of this repo into <base_dir>/restore/<ts>,
+// of the latest snapshot of each set of this repo into <base_dir>/restore/.drill,
 // compares each with its source file when the source's size and mtime equal
 // the restored ones (restic restores the snapshot's mtime), and deletes the
 // scratch dir. Files are sampled from the live source, so ones that are not
 // in the snapshot count as skipped.
 // shortcut: engine.Restore has no --verify; the sha256 comparison with the source covers it for unchanged files. Add --verify to Engine.Restore when the integrators touch it.
-func (r *Repo) Drill(ctx context.Context, sets []config.Set, now time.Time) ([]DrillResult, error) {
-	scratch := filepath.Join(r.BaseDir, "restore", now.UTC().Format("20060102T150405Z"))
+func (r *Repo) Drill(ctx context.Context, sets []config.Set) ([]DrillResult, error) {
+	// a fixed name no set can take (set names have no dot), so a drill killed hard leaves at most one sample behind
+	scratch := filepath.Join(r.BaseDir, "restore", ".drill")
+	if err := os.RemoveAll(scratch); err != nil {
+		return nil, fmt.Errorf("drill: %w", err)
+	}
 	if err := os.MkdirAll(scratch, 0o700); err != nil {
 		return nil, fmt.Errorf("drill: %w", err)
 	}
