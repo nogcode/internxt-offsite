@@ -19,7 +19,7 @@ import (
 func TestParseVersion(t *testing.T) {
 	for out, want := range map[string]string{
 		"restic 0.19.1 compiled with go1.26.4 on linux/amd64\n": "0.19.1",
-		"rclone v1.75.2\n- os/version: x\n":                     "1.75.2",
+		"rclone v1.76.0\n- os/version: x\n":                     "1.76.0",
 		"":                                                      "",
 		"garbage":                                               "",
 	} {

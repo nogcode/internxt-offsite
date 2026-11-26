@@ -110,10 +110,10 @@ docker logs -f inxt-webdav      # espera "logged in" y "WebDAV server started"; 
 cd "$(mktemp -d)"
 A=amd64                                          # o arm64
 curl -fLO https://github.com/restic/restic/releases/download/v0.19.1/restic_0.19.1_linux_$A.bz2
-curl -fLO https://downloads.rclone.org/v1.75.2/rclone-v1.75.2-linux-$A.zip
-sha256sum restic_0.19.1_linux_$A.bz2 rclone-v1.75.2-linux-$A.zip   # = SHA256SUMS oficiales (o los de scripts/dev-tools.sh)
+curl -fLO https://downloads.rclone.org/v1.76.0/rclone-v1.76.0-linux-$A.zip
+sha256sum restic_0.19.1_linux_$A.bz2 rclone-v1.76.0-linux-$A.zip   # = SHA256SUMS oficiales (o los de scripts/dev-tools.sh)
 bzip2 -dc restic_0.19.1_linux_$A.bz2 > restic
-unzip -p rclone-v1.75.2-linux-$A.zip rclone-v1.75.2-linux-$A/rclone > rclone
+unzip -p rclone-v1.76.0-linux-$A.zip rclone-v1.76.0-linux-$A/rclone > rclone
 install -m 0755 restic rclone "$B/bin/"
 sha256sum "$B/bin/restic" "$B/bin/rclone"; grep -E '^(restic|rclone) =' "$K/versions.txt"   # iguales si es la arquitectura del NAS
 

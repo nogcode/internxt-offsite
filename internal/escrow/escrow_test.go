@@ -31,7 +31,7 @@ const (
 
 // fakeRclone answers lsf/cat read-only and fails on anything else, so a write or delete fails the test.
 const fakeRclone = `#!/bin/sh
-[ "$1" = version ] && { echo "rclone v1.75.2"; exit 0; }
+[ "$1" = version ] && { echo "rclone v1.76.0"; exit 0; }
 [ -n "$RCLONE_CONFIG" ] || { echo "no RCLONE_CONFIG" >&2; exit 2; }
 case "$1" in
 lsf) echo "` + keyA + `"; exit 0;;

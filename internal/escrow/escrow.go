@@ -462,7 +462,7 @@ in the repo. Everything named here is in this kit; versions.txt has the pins and
    state/proxy/AUTH_FAILED: fix internxt.env (TOTP secret; if 2FA is lost use
    secrets/recovery-codes.txt in the web app), then compose down and up -d.
    401/402 = CLI access revoked: step 8.
-4. Client: static restic 0.19.1 and rclone 1.75.2 in bin/ (sha256 in
+4. Client: static restic 0.19.1 and rclone 1.76.0 in bin/ (sha256 in
    versions.txt, same arch). rclone.conf from this kit -> state/rclone.conf,
    then append "pass = " + output of: rclone obscure - < secrets/webdav.pw.
    Env: RCLONE_CONFIG=state/rclone.conf, RESTIC_PASSWORD_FILE=secrets/restic.pw,

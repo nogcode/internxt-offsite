@@ -29,7 +29,7 @@ $BASE/bin/internxt-offsite status
       fallar `doctor` con `docker compose ps: json: cannot unmarshal array ...`.
 - [ ] Volúmenes Btrfs para las fuentes con `snapshot = "btrfs"`.
 - [ ] Binario `internxt-offsite` linux/amd64. `install` descarga `restic` 0.19.1 y
-      `rclone` 1.75.2 con sha256 comprobado; si el NAS no tiene red, cópialos tú a `BASE/bin/`.
+      `rclone` 1.76.0 con sha256 comprobado; si el NAS no tiene red, cópialos tú a `BASE/bin/`.
 - [ ] Imagen `internxt/webdav:v1.6.10` fijada por digest (ADR-002 §2).
 - [ ] Cuenta Internxt con 2FA: correo, contraseña, secreto TOTP, códigos de
       recuperación y mnemónico. El mnemónico se exporta desde la web; nunca con `whoami`.
@@ -62,7 +62,7 @@ Copia `bin/internxt-offsite` al NAS y, como root, ejecuta:
   `escrow/` (0755) y `secrets/`, `proxy-home/`, `state/`, `cache/`, `tmp/`,
   `restore/` (0700);
 - copia su propio binario a `BASE/bin/internxt-offsite`;
-- descarga `restic` 0.19.1 y `rclone` 1.75.2 de sus publicadores y comprueba el
+- descarga `restic` 0.19.1 y `rclone` 1.76.0 de sus publicadores y comprueba el
   sha256 antes de instalarlos. Si la comprobación falla, no toca nada. Necesita red;
 - escribe `etc/compose.yaml` y `proxy/entrypoint.sh` desde el propio binario;
 - crea `etc/config.toml` inicial si no existe: sin sets ni destinatarios de

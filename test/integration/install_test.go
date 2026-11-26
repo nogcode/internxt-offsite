@@ -19,7 +19,7 @@ func TestInstallDoctor(t *testing.T) {
 	engStartStandIn(t, filepath.Join(base, "bin", "rclone"), t.TempDir(), addr, "offsite", runPass)
 
 	code, out := x.run("install", "--base-dir", base)
-	runExpect(t, "install", code, out, 0, "OK    bin/restic: 0.19.1 already installed", "OK    bin/rclone: 1.75.2 already installed",
+	runExpect(t, "install", code, out, 0, "OK    bin/restic: 0.19.1 already installed", "OK    bin/rclone: 1.76.0 already installed",
 		"OK    bin/internxt-offsite: installed", "OK    etc/compose.yaml: installed", "OK    etc/config.toml: exists, kept")
 	for name, want := range map[string][]byte{"etc/compose.yaml": deploy.Compose, "proxy/entrypoint.sh": deploy.Entrypoint} {
 		if b, err := os.ReadFile(filepath.Join(base, name)); err != nil || !bytes.Equal(b, want) {

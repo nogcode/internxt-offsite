@@ -26,7 +26,7 @@ import (
 	"github.com/NGarate/internxt-offsite/internal/hooks"
 )
 
-const fakeRclone = "#!/bin/sh\necho 'rclone v1.75.2'\n"
+const fakeRclone = "#!/bin/sh\necho 'rclone v1.76.0'\n"
 
 func zipOf(t *testing.T, entries map[string]string) []byte {
 	t.Helper()
@@ -65,10 +65,10 @@ func fakeReleases(t *testing.T) *atomic.Int32 {
 	toolSums = map[string]map[string]string{"restic": {}, "rclone": {}}
 	served := map[string][]byte{}
 	for _, arch := range []string{"amd64", "arm64"} {
-		dir := "rclone-v1.75.2-linux-" + arch
+		dir := "rclone-v1.76.0-linux-" + arch
 		zp := zipOf(t, map[string]string{dir + "/rclone": fakeRclone, dir + "/README.txt": "x"})
 		served["/v0.19.1/restic_0.19.1_linux_"+arch+".bz2"] = bz
-		served["/v1.75.2/"+dir+".zip"] = zp
+		served["/v1.76.0/"+dir+".zip"] = zp
 		toolSums["restic"][arch], toolSums["rclone"][arch] = hexSum(bz), hexSum(zp)
 	}
 	var hits atomic.Int32
@@ -222,15 +222,15 @@ func TestInstallBadChecksum(t *testing.T) {
 }
 
 func TestUnzipRclone(t *testing.T) {
-	const want = "rclone-v1.75.2-linux-amd64/rclone"
+	const want = "rclone-v1.76.0-linux-amd64/rclone"
 	tests := []struct {
 		name    string
 		entries map[string]string
 		err     string
 	}{
-		{"ok", map[string]string{want: "bin", "rclone-v1.75.2-linux-amd64/rclone.1": "man"}, ""},
+		{"ok", map[string]string{want: "bin", "rclone-v1.76.0-linux-amd64/rclone.1": "man"}, ""},
 		{"traversal", map[string]string{want: "bin", "../../etc/cron.d/x": "evil"}, "unsafe entry"},
-		{"nested traversal", map[string]string{want: "bin", "rclone-v1.75.2-linux-amd64/../../x": "evil"}, "unsafe entry"},
+		{"nested traversal", map[string]string{want: "bin", "rclone-v1.76.0-linux-amd64/../../x": "evil"}, "unsafe entry"},
 		{"absolute", map[string]string{want: "bin", "/etc/passwd": "evil"}, "unsafe entry"},
 		{"missing", map[string]string{"rclone": "bin"}, "no " + want},
 	}
