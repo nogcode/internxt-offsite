@@ -163,15 +163,15 @@ func TestSeed(t *testing.T) {
 	seedRun(t, base, func(a *schedule.ActionState) { a.LastStart = a.LastStart.AddDate(-1, 0, 0) })
 	start := time.Now()
 	code, out = seedTick(t, x, "tranche 3/4 started", func() { time.Sleep(2 * time.Second); dav.kill() })
-	runExpect(t, "tick with proxy killed", code, out, 10, "TICK  run: start (2 connections, retry false)", "OK    set big: snapshot", "tranche 2/4", "watchdog: proxy unreachable")
+	runExpect(t, "tick with proxy killed", code, out, 10, "TICK  run: start (4 connections, retry false)", "OK    set big: snapshot", "tranche 2/4", "watchdog: proxy unreachable")
 	if d := time.Since(start); d > 4*time.Minute {
 		t.Fatalf("watchdog took %s", d)
 	}
 	if st := seedState(t, base); st.K != 2 {
 		t.Fatalf("after proxy kill: %+v, want k 2", st)
 	}
-	if a := seedRun(t, base, nil); a.NextRetry.IsZero() || a.RetryConnections != 1 || a.Aborts != 1 {
-		t.Fatalf("after proxy kill: run state %+v, want a retry with 1 connection", a)
+	if a := seedRun(t, base, nil); a.NextRetry.IsZero() || a.RetryConnections != 3 || a.Aborts != 1 {
+		t.Fatalf("after proxy kill: run state %+v, want a retry with 3 connections", a)
 	}
 
 	// 3. the retry 30 min later (moved into the past); the network hangs for 3 s mid-tranche 3,
@@ -184,7 +184,7 @@ func TestSeed(t *testing.T) {
 		time.Sleep(3 * time.Second)
 		_ = dav.cmd.Process.Signal(syscall.SIGCONT)
 	})
-	runExpect(t, "retry tick with a network hang", code, out, 0, "TICK  run: start (1 connections, retry true)", "tranche 3/4", "tranche 4/4")
+	runExpect(t, "retry tick with a network hang", code, out, 0, "TICK  run: start (3 connections, retry true)", "tranche 3/4", "tranche 4/4")
 	if st := seedState(t, base); st.K != 4 || st.N != 4 {
 		t.Fatalf("after the retry: %+v, want 4 of 4", st)
 	}

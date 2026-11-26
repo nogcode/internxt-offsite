@@ -134,6 +134,7 @@ func TestAborts(t *testing.T) {
 		{live, &exitcode.Error{Code: exitcode.Partial, Err: errors.New("x")}, false},
 		{live, &exitcode.Error{Code: exitcode.Locked, Err: errors.New("x")}, false},
 		{live, errors.Join(errors.New("post"), &exitcode.Error{Code: exitcode.Transport, Err: errors.New("x")}), true},
+		{live, &exitcode.Error{Code: exitcode.Auth, Err: errors.New("x")}, true},
 		{live, fmt.Errorf("restic backup: %w", engine.ErrInterrupted), true},
 		{done, errors.New("hook killed"), true},
 	}

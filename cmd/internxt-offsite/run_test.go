@@ -85,6 +85,7 @@ func TestSetCode(t *testing.T) {
 		{live, &exitcode.Error{Code: exitcode.Partial, Err: errors.New("unreadable")}, exitcode.Partial},
 		{live, &exitcode.Error{Code: exitcode.Locked, Err: errors.New("locked")}, exitcode.Locked},
 		{live, &exitcode.Error{Code: exitcode.Transport, Err: errors.New("down")}, exitcode.Transport},
+		{live, &exitcode.Error{Code: exitcode.Auth, Err: errors.New("login")}, exitcode.Auth},
 		{live, fmt.Errorf("restic backup: %w", engine.ErrInterrupted), exitcode.Fail},
 		{done, errors.New("hook killed"), exitcode.Fail},
 	}
@@ -177,19 +178,19 @@ func TestTick(t *testing.T) {
 		wantErr int
 	}{
 		// never ran: run and verify due; maintenance waits for the seed; transport stops the tick
-		{now, map[string]int{schedule.Run: exitcode.Transport}, []string{"run/2"}, exitcode.Transport},
+		{now, map[string]int{schedule.Run: exitcode.Transport}, []string{"run/4"}, exitcode.Transport},
 		// verify was skipped, so it is still due
-		{now.Add(10 * time.Minute), map[string]int{schedule.Verify: exitcode.Fail}, []string{"verify/2"}, exitcode.Fail},
+		{now.Add(10 * time.Minute), map[string]int{schedule.Verify: exitcode.Fail}, []string{"verify/4"}, exitcode.Fail},
 		// the retry 30 min after the abort, with one connection less
-		{now.Add(31 * time.Minute), nil, []string{"run/1"}, exitcode.OK},
+		{now.Add(31 * time.Minute), nil, []string{"run/3"}, exitcode.OK},
 		{now.Add(time.Hour), nil, nil, exitcode.OK},
 		// next morning's slot
-		{time.Date(2026, 10, 28, 4, 31, 0, 0, time.Local), nil, []string{"run/2"}, exitcode.OK},
+		{time.Date(2026, 10, 28, 4, 31, 0, 0, time.Local), nil, []string{"run/4"}, exitcode.OK},
 		// a partial run waits for the next slot; one with restic exit 1 is retried like an abort
-		{time.Date(2026, 10, 29, 4, 31, 0, 0, time.Local), map[string]int{schedule.Run: exitcode.Partial}, []string{"run/2"}, exitcode.Partial},
+		{time.Date(2026, 10, 29, 4, 31, 0, 0, time.Local), map[string]int{schedule.Run: exitcode.Partial}, []string{"run/4"}, exitcode.Partial},
 		{time.Date(2026, 10, 29, 5, 2, 0, 0, time.Local), nil, nil, exitcode.OK},
-		{time.Date(2026, 10, 30, 4, 31, 0, 0, time.Local), map[string]int{schedule.Run: fatalPartial}, []string{"run/2"}, exitcode.Partial},
-		{time.Date(2026, 10, 30, 5, 2, 0, 0, time.Local), nil, []string{"run/1"}, exitcode.OK},
+		{time.Date(2026, 10, 30, 4, 31, 0, 0, time.Local), map[string]int{schedule.Run: fatalPartial}, []string{"run/4"}, exitcode.Partial},
+		{time.Date(2026, 10, 30, 5, 2, 0, 0, time.Local), nil, []string{"run/3"}, exitcode.OK},
 	}
 	for i, s := range steps {
 		ran, codes = nil, s.codes

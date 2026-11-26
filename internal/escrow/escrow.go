@@ -76,7 +76,7 @@ func Export(ctx context.Context, c *config.Config, out string, prompt Prompt) (p
 		}
 		members = append(members, file{f.name, data})
 	}
-	conf, err := os.ReadFile(filepath.Join(state.Dir(b), "rclone.conf"))
+	conf, err := os.ReadFile(filepath.Join(b, "secrets", "rclone.conf")) //nolint:gosec // fixed name under base_dir
 	if err != nil {
 		return "", "", fmt.Errorf("escrow: %w", err)
 	}
@@ -253,7 +253,7 @@ func rclone(ctx context.Context, baseDir string, args ...string) ([]byte, error)
 	cmd.Env = []string{
 		"PATH=" + os.Getenv("PATH"),
 		"HOME=" + os.Getenv("HOME"),
-		"RCLONE_CONFIG=" + filepath.Join(state.Dir(baseDir), "rclone.conf"),
+		"RCLONE_CONFIG=" + filepath.Join(baseDir, "secrets", "rclone.conf"),
 	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -463,10 +463,10 @@ in the repo. Everything named here is in this kit; versions.txt has the pins and
    secrets/recovery-codes.txt in the web app), then compose down and up -d.
    401/402 = CLI access revoked: step 8.
 4. Client: static restic 0.19.1 and rclone 1.76.0 in bin/ (sha256 in
-   versions.txt, same arch). rclone.conf from this kit -> state/rclone.conf,
+   versions.txt, same arch). rclone.conf from this kit -> secrets/rclone.conf,
    then append "pass = " + output of: rclone obscure - < secrets/webdav.pw.
-   Env: RCLONE_CONFIG=state/rclone.conf, RESTIC_PASSWORD_FILE=secrets/restic.pw,
-   PATH with bin/. Every restic call: -o rclone.connections=2 -o "rclone.args=
+   Env: RCLONE_CONFIG=secrets/rclone.conf, RESTIC_PASSWORD_FILE=secrets/restic.pw,
+   PATH with bin/. Every restic call: -o rclone.connections=4 -o "rclone.args=
    serve restic --stdio --append-only --tpslimit 3 --tpslimit-burst 3".
    Restore only: no backup, forget or prune from this machine.
 5. crit first: restic -r rclone:inxt:<crit remote> snapshots --host nas --latest 1

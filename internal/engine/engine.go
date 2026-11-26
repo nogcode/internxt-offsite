@@ -28,7 +28,7 @@ var ErrInterrupted = errors.New("restic interrupted")
 // ErrNoRepo means restic exit 10: the repo is not initialised (or repos.remote is wrong).
 var ErrNoRepo = errors.New("repository does not exist")
 
-// ErrFatal means restic exit 1 without a transport match: usually its retry budget ran out.
+// ErrFatal means restic exit 1 without an auth or transport match: usually its retry budget ran out.
 var ErrFatal = errors.New("fatal (exit status 1)")
 
 // DefaultGrace is how long restic gets after SIGINT to remove its lock before SIGKILL.
@@ -71,7 +71,7 @@ func New(c *config.Config, repo string) (*Engine, error) {
 			"RESTIC_CACHE_DIR=" + filepath.Join(b, "cache"),
 			"RESTIC_PACK_SIZE=64",
 			"RESTIC_COMPRESSION=auto",
-			"RCLONE_CONFIG=" + filepath.Join(b, "state", "rclone.conf"),
+			"RCLONE_CONFIG=" + filepath.Join(b, "secrets", "rclone.conf"), // rclone rotates its token in it: keep it writable
 			"TMPDIR=" + filepath.Join(b, "tmp"),
 		},
 	}, nil
@@ -116,12 +116,31 @@ func (e *Engine) output(ctx context.Context, mutating bool, sub ...string) ([]by
 	return out.Bytes(), err
 }
 
-var transportRE = regexp.MustCompile(`(?i)connection refused|connection reset|broken pipe|timeout|deadline exceeded|no such host|unreachable|error talking http to rclone|rclone exited|rclone stdio|too many requests|\b5\d\d (internal server error|bad gateway|service unavailable|gateway time)`)
+// The patterns come from rclone 1.76.0 (internxt backend, rclone-adapter "<op>: <msg> (status N)")
+// and restic 0.19.1 stderr. Status codes anchor on "status NNN", never on bare numbers
+// (restic retry durations and IDs). Known limit: on read paths (GET/HEAD) serve restic hides
+// the Internxt status behind a 500, so a mid-run 401/402 shows as Transport until the next
+// start, when rclone fails at NewFs with a CRITICAL line.
+var (
+	authRE      = regexp.MustCompile(`(?m)^rclone: .*(?:\bstatus 40[12]\b|rclone config reconnect|2FA code required)`)
+	transportRE = regexp.MustCompile(`(?i)connection refused|connection reset|broken pipe|i/o timeout|timeout awaiting|handshake timeout|Client\.Timeout|deadline exceeded|no such host|server misbehaving|dial tcp|unreachable|unexpected HTTP response \(5\d\d\)|\bstatus (?:408|429|5\d\d)\b|too many requests|rclone stdio connection already closed|use of closed network connection|server closed idle connection|http2: server sent GOAWAY|\bEOF\b|connection timed out`)
+)
 
 // exitError maps a restic exit code (ADR-002 exit table) to an error carrying the process exit code.
 func exitError(op string, code int, interrupted bool, stderr string) error {
 	coded := func(c int, msg string) error {
 		return &exitcode.Error{Code: c, Err: fmt.Errorf("restic %s: %s\n%s", op, msg, stderr)}
+	}
+	// DAT-04: a corrupt repo is never auth or transport, and restic --json error
+	// items carry file paths, which must not classify; rclone DEBUG lines (-vv)
+	// log retries that later succeeded
+	var msgs strings.Builder
+	if !strings.Contains(stderr, "repository contains errors") {
+		for l := range strings.Lines(stderr) {
+			if !strings.HasPrefix(l, `{"message_type":"error"`) && !strings.Contains(l, " DEBUG : ") {
+				msgs.WriteString(l)
+			}
+		}
 	}
 	switch {
 	case code == 0:
@@ -136,8 +155,10 @@ func exitError(op string, code int, interrupted bool, stderr string) error {
 		return coded(exitcode.Locked, "repository is locked")
 	case code == 12:
 		return coded(exitcode.Fail, "wrong restic password: check secrets/restic.pw")
-	case code == 1 && transportRE.MatchString(stderr):
-		return coded(exitcode.Transport, "transport failure (proxy, network or 5xx)")
+	case code == 1 && authRE.MatchString(msgs.String()):
+		return coded(exitcode.Auth, `Internxt login failed: run "rclone config reconnect inxt:" with RCLONE_CONFIG=secrets/rclone.conf (status 402: the plan lacks rclone access)`)
+	case code == 1 && transportRE.MatchString(msgs.String()):
+		return coded(exitcode.Transport, "transport failure (network, rate limit or 5xx after retries)")
 	case code == 1:
 		return &exitcode.Error{Code: exitcode.Fail, Err: fmt.Errorf("restic %s: %w\n%s", op, ErrFatal, stderr)}
 	default:
@@ -285,7 +306,8 @@ func (e *Engine) Snapshots(ctx context.Context, args ...string) ([]Snapshot, err
 
 // Restore restores snapshot into target, limited to include patterns when given.
 func (e *Engine) Restore(ctx context.Context, snapshot, target string, include ...string) error {
-	a := []string{"restore", "--target", target}
+	// NAS SMACK labels (security.SMACK64*) make restore fail even as root
+	a := []string{"restore", "--target", target, "--exclude-xattr", "security.*"}
 	for _, i := range include {
 		a = append(a, "--include", i)
 	}

@@ -25,11 +25,12 @@ func (p *Proxy) password() (string, error) {
 	return pw, nil
 }
 
-// RcloneConf returns the path WriteRcloneConf writes (RCLONE_CONFIG).
-func (p *Proxy) RcloneConf() string { return p.path("state", "rclone.conf") }
+// RcloneConf returns the path WriteRcloneConf writes (RCLONE_CONFIG, as engine.New sets it).
+func (p *Proxy) RcloneConf() string { return p.path("secrets", "rclone.conf") }
 
-// WriteRcloneConf writes state/rclone.conf (0600, atomically) with the [inxt]
+// WriteRcloneConf writes secrets/rclone.conf (0600, atomically) with the [inxt]
 // remote. The password reaches rclone obscure on stdin, never on argv.
+// M2 deletes it: the native internxt remote comes from "rclone config create".
 func (p *Proxy) WriteRcloneConf(ctx context.Context) error {
 	pw, err := p.password()
 	if err != nil {

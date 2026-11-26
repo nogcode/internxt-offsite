@@ -32,7 +32,7 @@ const (
 // fakeRclone answers lsf/cat read-only and fails on anything else, so a write or delete fails the test.
 const fakeRclone = `#!/bin/sh
 [ "$1" = version ] && { echo "rclone v1.76.0"; exit 0; }
-[ -n "$RCLONE_CONFIG" ] || { echo "no RCLONE_CONFIG" >&2; exit 2; }
+[ -f "$RCLONE_CONFIG" ] || { echo "no RCLONE_CONFIG" >&2; exit 2; }
 case "$1" in
 lsf) echo "` + keyA + `"; exit 0;;
 cat) echo "blob:$2"; exit 0;;
@@ -59,7 +59,7 @@ func fixture(t *testing.T, recipients ...string) *config.Config {
 	writeFile(t, filepath.Join(b, "secrets/internxt.env"), "INXT_USER=a@example.invalid\n", 0o600)
 	writeFile(t, filepath.Join(b, "etc/compose.yaml"), "name: internxt-offsite\n", 0o600)
 	writeFile(t, filepath.Join(b, "proxy/entrypoint.sh"), "#!/bin/sh\n", 0o600)
-	writeFile(t, filepath.Join(b, "state/rclone.conf"), "[inxt]\ntype = webdav\nuser = offsite\npass = OBSCURED\n", 0o600)
+	writeFile(t, filepath.Join(b, "secrets/rclone.conf"), "[inxt]\ntype = webdav\nuser = offsite\npass = OBSCURED\n", 0o600)
 	writeFile(t, filepath.Join(b, "bin/rclone"), fakeRclone, 0o700)
 	writeFile(t, filepath.Join(b, "bin/restic"), "#!/bin/sh\necho restic 0.19.1 compiled with go\n", 0o700)
 	c := config.Default()
@@ -292,7 +292,7 @@ func TestExportFailsBeforePrompting(t *testing.T) {
 		{"no recipients", func(c *config.Config) { c.Escrow.Recipients = nil }, "escrow.recipients is empty"},
 		{"bad recipient", func(c *config.Config) { c.Escrow.Recipients = []string{"bogus"} }, "escrow.recipients[0]"},
 		{"missing secret", func(c *config.Config) { os.Remove(filepath.Join(c.General.BaseDir, "secrets/restic.pw")) }, "restic.pw"},
-		{"missing rclone.conf", func(c *config.Config) { os.Remove(filepath.Join(c.General.BaseDir, "state/rclone.conf")) }, "rclone.conf"},
+		{"missing rclone.conf", func(c *config.Config) { os.Remove(filepath.Join(c.General.BaseDir, "secrets/rclone.conf")) }, "rclone.conf"},
 		{"remote unreachable", func(c *config.Config) {
 			writeFile(t, filepath.Join(c.General.BaseDir, "bin/rclone"), "#!/bin/sh\n[ \"$1\" = version ] && exit 0\necho refused >&2; exit 1\n", 0o700)
 		}, "list keys"},

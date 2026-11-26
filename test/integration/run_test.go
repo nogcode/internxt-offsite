@@ -184,7 +184,7 @@ func TestRun(t *testing.T) {
 	runExpect(t, "doctor before init", code, out, 1, "OK    restic: 0.19.1", "OK    rclone: 1.76.0",
 		"OK    proxy: running (healthy)", "OK    proxy config:", "OK    entitlement:", "OK    quota: 1.0 GiB used of 10240.0 GiB (0%)",
 		"FAIL  repo crit: not initialised: run internxt-offsite init crit")
-	if fi, err := os.Stat(filepath.Join(state, "rclone.conf")); err != nil || fi.Mode().Perm() != 0o600 {
+	if fi, err := os.Stat(filepath.Join(base, "secrets", "rclone.conf")); err != nil || fi.Mode().Perm() != 0o600 {
 		t.Fatalf("rclone.conf: %v %v", fi, err)
 	}
 	for _, r := range []string{"crit", "main"} {

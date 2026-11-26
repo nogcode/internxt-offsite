@@ -93,7 +93,7 @@ func setup(t *testing.T) (*Repo, *engine.Engine, *config.Config, string) {
 		t.Fatal(err)
 	}
 	conf := fmt.Sprintf("[inxt]\ntype = webdav\nurl = http://%s/\nvendor = other\nuser = ixo\npass = %s\n", addr, bytes.TrimSpace(pass))
-	if err := os.WriteFile(filepath.Join(base, "state", "rclone.conf"), []byte(conf), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(base, "secrets", "rclone.conf"), []byte(conf), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	c := config.Default()

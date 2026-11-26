@@ -117,21 +117,20 @@ unzip -p rclone-v1.76.0-linux-$A.zip rclone-v1.76.0-linux-$A/rclone > rclone
 install -m 0755 restic rclone "$B/bin/"
 sha256sum "$B/bin/restic" "$B/bin/rclone"; grep -E '^(restic|rclone) =' "$K/versions.txt"   # iguales si es la arquitectura del NAS
 
-install -m 0600 "$K/rclone.conf" "$B/state/rclone.conf"
-{ printf 'pass = '; "$B/bin/rclone" obscure - < "$B/secrets/webdav.pw"; } >> "$B/state/rclone.conf"   # la contraseña no pasa por argv
+install -m 0600 "$K/rclone.conf" "$B/secrets/rclone.conf"
+{ printf 'pass = '; "$B/bin/rclone" obscure - < "$B/secrets/webdav.pw"; } >> "$B/secrets/rclone.conf"   # la contraseña no pasa por argv
 
-export RCLONE_CONFIG="$B/state/rclone.conf" RESTIC_PASSWORD_FILE="$B/secrets/restic.pw" \
+export RCLONE_CONFIG="$B/secrets/rclone.conf" RESTIC_PASSWORD_FILE="$B/secrets/restic.pw" \
        RESTIC_CACHE_DIR="$B/cache" TMPDIR="$B/tmp" PATH="$B/bin:$PATH"
 # mismos ajustes que la herramienta, siempre append-only
-rs() { r=$1; shift; restic -r "rclone:inxt:$r" -o rclone.connections=2 \
+rs() { r=$1; shift; restic -r "rclone:inxt:$r" -o rclone.connections=4 \
   -o "rclone.args=serve restic --stdio --append-only --timeout 15m --contimeout 1m --low-level-retries 10 --tpslimit 3 --tpslimit-burst 3" "$@"; }
 
 rclone lsd inxt:                                 # el proxy responde
 grep '^repo ' "$K/versions.txt"                  # repo <nombre> = rclone:inxt:<remote>
 ```
 
-`rclone.connections` puede subir a 3 o 4 si no aparecen 429. No lo subas por
-encima de 4.
+Si aparecen 429, baja `rclone.connections` a 2.
 
 ## 6. `crit` primero
 

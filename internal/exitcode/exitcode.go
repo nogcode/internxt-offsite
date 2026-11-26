@@ -8,11 +8,11 @@ const (
 	Fail      = 1  // generic error
 	Usage     = 2  // usage or config invalid
 	Partial   = 3  // some sets failed
-	Transport = 10 // proxy, network, 5xx after retries
+	Transport = 10 // network, 429 or 5xx after retries
 	Locked    = 11 // another run or stale exclusive lock
 	Quota     = 12 // quota gate refused
 	Tripwire  = 13 // deletes blocked
-	Auth      = 14 // auth or entitlement failure (402, AUTH_FAILED)
+	Auth      = 14 // auth or entitlement failure (401/402: rclone config reconnect inxt:)
 )
 
 // Error carries the exit code an error should end the process with.

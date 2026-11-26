@@ -564,8 +564,9 @@ func (e *env) watch(ctx context.Context, fn func(context.Context) error) error {
 	return err
 }
 
-// aborts reports whether a failure ends the run: a dead proxy fails every
-// later set too, and a signal means stop.
+// aborts reports whether a failure ends the run: a dead network, proxy or
+// login fails every later set too, and a signal means stop.
 func aborts(ctx context.Context, err error) bool {
-	return ctx.Err() != nil || errors.Is(err, engine.ErrInterrupted) || exitcode.Code(err) == exitcode.Transport
+	c := exitcode.Code(err)
+	return ctx.Err() != nil || errors.Is(err, engine.ErrInterrupted) || c == exitcode.Transport || c == exitcode.Auth
 }

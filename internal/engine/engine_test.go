@@ -53,11 +53,11 @@ func TestNew(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if e.Restic != "/base/bin/restic" || e.Rclone != "/base/bin/rclone" || e.Repo != "rclone:inxt:offsite/restic-crit" || e.Connections != 2 {
+	if e.Restic != "/base/bin/restic" || e.Rclone != "/base/bin/rclone" || e.Repo != "rclone:inxt:offsite/restic-crit" || e.Connections != 4 {
 		t.Errorf("engine = %+v", e)
 	}
 	want := []string{"PATH=", "HOME=", "RESTIC_PASSWORD_FILE=/base/secrets/restic.pw", "RESTIC_CACHE_DIR=/base/cache",
-		"RESTIC_PACK_SIZE=64", "RESTIC_COMPRESSION=auto", "RCLONE_CONFIG=/base/state/rclone.conf", "TMPDIR=/base/tmp"}
+		"RESTIC_PACK_SIZE=64", "RESTIC_COMPRESSION=auto", "RCLONE_CONFIG=/base/secrets/rclone.conf", "TMPDIR=/base/tmp"}
 	if len(e.Env) != len(want) {
 		t.Fatalf("env = %q", e.Env)
 	}
@@ -89,7 +89,7 @@ func TestArgs(t *testing.T) {
 	}
 	for _, tt := range tests {
 		want := []string{"-r", "rclone:inxt:offsite/restic-crit", "-o", "rclone.program=/base/bin/rclone",
-			"-o", "rclone.connections=2", "-o", tt.serve, "snapshots"}
+			"-o", "rclone.connections=4", "-o", tt.serve, "snapshots"}
 		if got := e.args(tt.mutating, "snapshots"); !slices.Equal(got, want) {
 			t.Errorf("args(%v) =\n%q\nwant\n%q", tt.mutating, got, want)
 		}
@@ -111,7 +111,7 @@ func TestProfiles(t *testing.T) {
 		{func() error { _, err := e.Prune(ctx); return err }, []string{"prune"}, true},
 		{func() error { _, err := e.Prune(ctx, "--dry-run"); return err }, []string{"prune", "--dry-run"}, false},
 		{func() error { _, err := e.Check(ctx, "--read-data-subset", "1%"); return err }, []string{"check", "--read-data-subset", "1%"}, false},
-		{func() error { return e.Restore(ctx, "abc", "/t", "/a", "/b") }, []string{"restore", "--target", "/t", "--include", "/a", "--include", "/b", "--", "abc"}, false},
+		{func() error { return e.Restore(ctx, "abc", "/t", "/a", "/b") }, []string{"restore", "--target", "/t", "--exclude-xattr", "security.*", "--include", "/a", "--include", "/b", "--", "abc"}, false},
 		{func() error { return e.Cat(ctx, &strings.Builder{}, "pack", "ff") }, []string{"cat", "pack", "ff"}, false},
 	}
 	for _, c := range calls {
@@ -199,9 +199,39 @@ func TestExitError(t *testing.T) {
 		{10, false, "", exitcode.Fail},
 		{11, false, "", exitcode.Locked},
 		{12, false, "", exitcode.Fail},
-		{1, false, "Fatal: unable to open repository at rclone:inxt:x: error talking HTTP to rclone: exit status 1", exitcode.Transport},
-		{1, false, "dial tcp 127.0.0.1:3005: connect: connection refused", exitcode.Transport},
-		{1, false, "Save(<data/ab>) returned error: 503 Service Unavailable", exitcode.Transport},
+		// rclone 1.76.0 internxt backend and restic 0.19.1 lines (scratchpad research-native-errors.json)
+		{1, false, `rclone: 2026/11/26 17:19:01 CRITICAL: Failed to create file system for "inxt:offsite/restic-crit": failed to fetch user info (re-auth failed: re-login fallback failed: re-login check failed: login: Unauthorized (status 401)): failed to fetch user info: refresh token: Unauthorized (status 401)
+Fatal: unable to open repository at rclone:inxt:offsite/restic-crit: error talking HTTP to rclone: exit status 1`, exitcode.Auth},
+		{1, false, `rclone: 2026/11/26 17:19:01 CRITICAL: Failed to create file system for "inxt:x": failed to fetch user info (re-auth failed: re-login fallback failed: account requires 2FA - please run: rclone config reconnect inxt:): failed to fetch user info: refresh token: Unauthorized (status 401)`, exitcode.Auth},
+		{1, false, `rclone: 2026/11/26 17:19:01 CRITICAL: Failed to create file system for "inxt:x": mnemonic is required - please run: rclone config reconnect inxt:
+Fatal: unable to open repository at rclone:inxt:x: error talking HTTP to rclone: exit status 1`, exitcode.Auth},
+		{1, false, `rclone: 2026/11/26 17:19:01 CRITICAL: Failed to create file system for "inxt:x": failed to fetch user info: failed to fetch user info: refresh token: Payment Required (status 402)
+{"message_type":"exit_error","code":1,"message":"Fatal: unable to open repository at rclone:inxt:x: error talking HTTP to rclone: exit status 1"}`, exitcode.Auth},
+		// a non-JSON body pushes the status onto a continuation line
+		{1, false, "rclone: 2026/11/26 17:56:58 CRITICAL: Failed to create file system for \"inxt:x\": failed to fetch user info: failed to fetch user info: refresh token: <html>\nrclone: </html>\nrclone:  (status 402)", exitcode.Auth},
+		// auth wins over transport: restic adds its own 500 line to a write-path 401
+		{1, false, `rclone: 2026/11/26 17:19:01 ERROR : data: Create repo failed to Mkdir: failed to list all folders: page 0: list folders: Unauthorized (status 401)
+Fatal: Fatal: create repository at rclone:inxt:x failed: unexpected HTTP response (500): 500 Internal Server Error`, exitcode.Auth},
+		{1, false, `rclone: 2026/11/26 17:19:01 ERROR : data: Create repo failed to Mkdir: failed to list all folders: page 0: list folders: Too Many Requests (status 429): trying again in 1s`, exitcode.Transport},
+		{1, false, `rclone: 2026/11/26 17:19:01 CRITICAL: Failed to create file system for "inxt:x": failed to fetch user info: failed to fetch user info: refresh token: Service Unavailable (status 503)`, exitcode.Transport},
+		{1, false, `Stat(<config/>) returned error, retrying after 1.066048152s: unexpected HTTP response (500): 500 Internal Server Error
+Fatal: unable to open config file: unexpected HTTP response (500): 500 Internal Server Error`, exitcode.Transport},
+		{1, false, `rclone: 2026/11/26 17:19:01 CRITICAL: Failed to create file system for "inxt:x": failed to fetch user info: failed to fetch user info: failed to execute refresh token request: Get "https://gateway.internxt.com/drive/users/cli/refresh": dial tcp 127.0.0.1:443: connect: connection refused`, exitcode.Transport},
+		{1, false, `rclone: 2026/11/26 17:56:53 CRITICAL: Failed to create file system for "inxt:x": failed to fetch user info: failed to fetch user info: failed to execute refresh token request: Get "https://gateway.internxt.com/drive/users/cli/refresh": EOF
+{"message_type":"exit_error","code":1,"message":"Fatal: unable to open repository at rclone:inxt:x: error talking HTTP to rclone: exit status 1"}`, exitcode.Transport},
+		{1, false, `rclone: 2026/11/26 17:19:01 CRITICAL: Failed to create file system for "inxt:x": didn't find section in config file ("inxt")
+Fatal: unable to open repository at rclone:inxt:x: error talking HTTP to rclone: exit status 1`, exitcode.Fail},
+		{1, false, `Load(<data/ab>) returned error, retrying after 720.3ms: unexpected HTTP response (500): 500 Internal Server Error
+Fatal: repository contains errors`, exitcode.Fail},
+		{1, false, `{"message_type":"error","error":{"message":"lstat: permission denied"},"during":"archival","item":"/src/i/o timeout/status 401 status 503"}
+Fatal: unable to save snapshot`, exitcode.Fail},
+		{1, false, `List(data) returned error, retrying after 402.557014ms: data/4015034029 does not exist`, exitcode.Fail},
+		{1, false, `Save(<lock/ab>) returned error, retrying after 402.557014ms: unexpected HTTP response (403): 403 Forbidden`, exitcode.Fail},
+		{1, false, `rclone: 2026/11/26 17:19:01 DEBUG : pacer: low level retry 1/10 (error list folders: Unauthorized (status 401))
+Fatal: unable to open config file: unexpected HTTP response (500): 500 Internal Server Error`, exitcode.Transport},
+		{1, false, `rclone: 2026/11/26 17:19:01 ERROR : data/402/503: Post request: file already exists, refusing to overwrite in append-only mode`, exitcode.Fail},
+		{1, false, `Fatal: unable to save snapshot: lstat /src/timeout-notes.txt: permission denied`, exitcode.Fail},
+		{1, false, `rclone: 2026/11/26 17:19:01 CRITICAL: Failed to create file system for "inxt:x": failed to fetch user info: failed to fetch user info: refresh token: Forbidden (status 403)`, exitcode.Fail},
 		{1, false, "Fatal: repository contains errors", exitcode.Fail},
 		{2, false, "connection refused", exitcode.Fail},
 		{99, false, "", exitcode.Fail},
@@ -226,6 +256,12 @@ func TestExitError(t *testing.T) {
 	}
 	if err := exitError("op", 1, false, "connection refused"); errors.Is(err, ErrFatal) {
 		t.Errorf("1 transport: %v, want no ErrFatal", err)
+	}
+	if err := exitError("op", 1, false, "rclone: 2026/11/26 17:19:01 CRITICAL: x: refresh token: y (status 402)"); !strings.Contains(err.Error(), `rclone config reconnect inxt:`) {
+		t.Errorf("1 auth: %v", err)
+	}
+	if err := exitError("op", 1, false, "connection refused"); strings.Contains(err.Error(), "proxy") {
+		t.Errorf("1 transport: %v", err)
 	}
 	if err := exitError("op", 12, false, ""); !strings.Contains(err.Error(), "wrong restic password") {
 		t.Errorf("12: %v", err)

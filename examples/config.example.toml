@@ -24,7 +24,7 @@ maintenance = "0 7 * * 0"  # forget, prune, drill on the first Sunday (tick adds
 
 [bandwidth]
 timetable = "00:00,25M"  # rclone --bwlimit syntax
-connections = 2
+connections = 4
 
 [seed]
 tranche_target = "20h"  # of measured upload rate

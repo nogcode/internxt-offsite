@@ -131,7 +131,7 @@ func Default() *Config {
 	return &Config{
 		Proxy:     Proxy{TrashMode: true},
 		Schedule:  Schedule{Run: "30 4 * * *", Verify: "0 6 * * 0", Maintenance: "0 7 * * 0"},
-		Bandwidth: Bandwidth{Timetable: "00:00,25M", Connections: 2},
+		Bandwidth: Bandwidth{Timetable: "00:00,25M", Connections: 4},
 		Seed:      Seed{TrancheTarget: Duration(20 * time.Hour)},
 		Retention: Retention{Default: Keep{Daily: 14, Weekly: 4, Monthly: 12, Yearly: 2}},
 		Notify:    Notify{Payload: "exit-code"},
