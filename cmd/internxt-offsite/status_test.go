@@ -14,7 +14,6 @@ import (
 )
 
 func TestStatus(t *testing.T) {
-	t.Setenv("PATH", t.TempDir()) // no docker: the live quota probe fails, never reaching a real proxy
 	base := t.TempDir()
 	c := config.Default()
 	c.General.BaseDir = base

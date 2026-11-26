@@ -30,20 +30,19 @@ import (
 // backupHost is restic's --host for every snapshot: parents are found by host and paths.
 const backupHost = "nas"
 
-// Watchdog defaults: restic and rclone alone retried a dead proxy for 20-45 min (M1 measurement).
+// Watchdog defaults: restic and rclone alone retried a dead network for 20-45 min (M1 measurement).
 const (
 	probeEvery = 30 * time.Second
 	downAfter  = 5 * time.Minute
 )
 
-var errProxyDown = errors.New("proxy unreachable")
+var errRemoteDown = errors.New("remote unreachable")
 
-const runUsage = "usage: run [--keep-proxy] [set...]"
+const runUsage = "usage: run [set...]"
 
 func cmdRun(c *config.Config, args []string) error {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	keep := fs.Bool("keep-proxy", false, "leave the proxy running afterwards")
 	if err := fs.Parse(args); err != nil {
 		return usageError(runUsage)
 	}
@@ -62,7 +61,6 @@ func cmdRun(c *config.Config, args []string) error {
 	if err != nil {
 		return err
 	}
-	defer e.stopProxy(ctx, *keep)
 	// no daily ping: a manual run may cover only some sets
 	code := e.session(ctx, schedule.Run, "", func(ctx context.Context, e *env) int { return runAction(ctx, e, selected) })
 	return codeErr("run", code)
@@ -101,7 +99,7 @@ func runAction(ctx context.Context, e *env, selected []config.Set) int {
 	x := &runState{env: e, r: &sets.Runner{BaseDir: base}, store: seed.Store{BaseDir: base}}
 	defer func() { x.report.Error = strings.Join(x.fails, "\n") }()
 
-	// before the proxy (ADR-002 preflight): a proxy failure must not hide the drift alert
+	// before the remote (ADR-002 preflight): a remote failure must not hide the drift alert
 	drift, err := sets.Drift(e.c)
 	for _, d := range drift {
 		x.fail(exitcode.Partial, "drift", fmt.Errorf("%s is not covered by any set or drift_ignore", d))
@@ -109,18 +107,18 @@ func runAction(ctx context.Context, e *env, selected []config.Set) int {
 	if err != nil {
 		x.fail(exitcode.Partial, "drift", err)
 	}
-	if err := e.up(ctx); err != nil {
-		x.fail(exitcode.Code(err), "proxy", err)
-		return x.worst // no set can run without the proxy
+	if err := preflight(ctx, e.remote); err != nil {
+		x.fail(exitcode.Code(err), "remote", err)
+		return x.worst // no set can run without the remote
 	}
-	// everything that talks to the proxy runs under the watchdog, not only the backups
-	if err := e.watch(ctx, func(ctx context.Context) error { return x.backups(ctx, selected) }); errors.Is(err, errProxyDown) {
-		x.fail(exitcode.Transport, "watchdog", errors.New(firstLine(err))) // the set FAIL line above has the stderr tail
+	// everything that talks to the remote runs under the watchdog, not only the backups
+	if err := e.watch(ctx, func(ctx context.Context) error { return x.backups(ctx, selected) }); errors.Is(err, errRemoteDown) {
+		x.fail(exitcode.Code(err), "watchdog", errors.New(firstLine(err))) // the set FAIL line above has the stderr tail
 	}
 	return x.worst
 }
 
-// backups is the part of the run after the proxy is up; it returns the error that aborted it.
+// backups is the part of the run after the preflight; it returns the error that aborted it.
 func (x *runState) backups(ctx context.Context, selected []config.Set) error {
 	e := x.env
 	// a run killed during an exclusive op leaves a stale lock that blocks every later backup (exit 11)
@@ -222,7 +220,7 @@ const (
 // probe alerts and the run goes on. It returns the sets to back up.
 // shortcut: "crit" is the first selected set's repo; add a per-repo flag if crit ever stops sorting first.
 func (x *runState) quota(ctx context.Context, selected []config.Set) []config.Set {
-	u, err := x.proxy.ConfigUsage(ctx)
+	u, err := x.remote.Usage(ctx)
 	if err != nil {
 		x.fail(exitcode.Fail, "quota probe", err)
 		return selected
@@ -527,8 +525,9 @@ func firstLine(err error) string {
 	return l
 }
 
-// watch runs fn and cancels it (restic gets SIGINT, rclone is killed) once the proxy has not
-// answered a PROPFIND for downAfter: restic and rclone alone retry for 20-45 min.
+// watch runs fn and cancels it (restic gets SIGINT, rclone is killed) once every Ping has
+// failed for downAfter: restic and rclone alone retry for 20-45 min. The last failed
+// Ping decides the code: Auth (14) for a login rclone rejects, else Transport (10).
 func (e *env) watch(ctx context.Context, fn func(context.Context) error) error {
 	every, after := cmp.Or(e.probeEvery, probeEvery), cmp.Or(e.downAfter, downAfter)
 	wctx, cancel := context.WithCancelCause(ctx)
@@ -536,35 +535,44 @@ func (e *env) watch(ctx context.Context, fn func(context.Context) error) error {
 	wg.Go(func() {
 		t := time.NewTicker(every)
 		defer t.Stop()
-		var since time.Time // first failed probe of the current outage
+		var since time.Time // start of the first failed probe of the current outage
 		for {
 			select {
 			case <-wctx.Done():
 				return
 			case <-t.C:
 			}
+			start := time.Now()
+			err := e.remote.Ping(wctx) // bounded by Remote.Timeout, killed when wctx ends
 			switch {
-			case e.proxy.WaitReady(wctx, 0) == nil:
+			case err == nil:
 				since = time.Time{}
+				continue
 			case since.IsZero():
-				since = time.Now()
-			case time.Since(since) >= after:
-				cancel(errProxyDown)
+				since = start // a slow probe counts from its start
+			}
+			if time.Since(since) >= after {
+				code := exitcode.Transport
+				if exitcode.Code(err) == exitcode.Auth {
+					code = exitcode.Auth
+				}
+				// the cause carries code and Ping: a nested watch (the seed's Sunday verify) inherits both
+				cancel(&exitcode.Error{Code: code, Err: fmt.Errorf("%w for %s (%s)", errRemoteDown, after, firstLine(err))})
 				return
 			}
 		}
 	})
 	err := fn(wctx)
-	down := errors.Is(context.Cause(wctx), errProxyDown)
+	cause := context.Cause(wctx)
 	cancel(nil)
 	wg.Wait()
-	if err != nil && down {
-		return &exitcode.Error{Code: exitcode.Transport, Err: fmt.Errorf("%w for %s, stopped restic: %w", errProxyDown, after, err)}
+	if err != nil && errors.Is(cause, errRemoteDown) {
+		return &exitcode.Error{Code: exitcode.Code(cause), Err: fmt.Errorf("%w, stopped restic: %w", cause, err)}
 	}
 	return err
 }
 
-// aborts reports whether a failure ends the run: a dead network, proxy or
+// aborts reports whether a failure ends the run: a dead network or
 // login fails every later set too, and a signal means stop.
 func aborts(ctx context.Context, err error) bool {
 	c := exitcode.Code(err)

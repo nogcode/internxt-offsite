@@ -48,9 +48,7 @@ func TestRun(t *testing.T) {
 		{[]string{"-c", bad, "status"}, exitcode.Usage},
 		{[]string{"-c", good, "status"}, exitcode.Fail},
 		{[]string{"-c", missing, "config"}, exitcode.Fail},
-		{[]string{"-c", good, "proxy"}, exitcode.Usage},
-		{[]string{"-c", good, "proxy", "sideways"}, exitcode.Usage},
-		{[]string{"-c", good, "proxy", "up"}, exitcode.Fail},
+		{[]string{"-c", good, "proxy", "up"}, exitcode.Usage}, // the subcommand is gone
 		{[]string{"-c", good, "escrow", "export", "extra"}, exitcode.Usage},
 		{[]string{"-c", good, "escrow", "test"}, exitcode.Fail},
 		{[]string{"-c", good, "prune", "--max-repack-size", "20GB"}, exitcode.Usage},

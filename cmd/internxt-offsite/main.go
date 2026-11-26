@@ -20,9 +20,8 @@ commands:
   config                 create or edit the config (wizard)
   doctor                 preflight checks; reports repos that are not initialised
   init <repo>            create a repo (once; run never creates one)
-  tick [--keep-proxy]    run whatever is due per schedule
-  run [--keep-proxy] [set...]
-                         back up now (all sets in order when none are named)
+  tick                   run whatever is due per schedule
+  run [set...]           back up now (all sets in order when none are named)
   verify                 read back unverified packs and a rotation subset
   forget [--force]       apply retention (tripwire-gated); a set losing over 25% (as the first
                          after the seed does) needs --force and a phrase typed at the terminal
@@ -32,7 +31,6 @@ commands:
   status                 last runs and their errors, seed progress, quota, verify coverage
   escrow export [-o file] | test [-i identity] [kit]
                          build the encrypted kit or test decrypting it
-  proxy up|down|status   proxy lifecycle
 
 The config path defaults to $INTERNXT_OFFSITE_CONFIG, else etc/config.toml.
 `
@@ -50,7 +48,6 @@ var commands = map[string]func(c *config.Config, args []string) error{
 	"drill":  cmdDrill,
 	"status": cmdStatus,
 	"escrow": cmdEscrow,
-	"proxy":  cmdProxy,
 }
 
 func main() {

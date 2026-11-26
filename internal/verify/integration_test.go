@@ -8,8 +8,6 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
-	"fmt"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -29,32 +27,6 @@ func tool(t *testing.T, name string) string {
 		t.Fatalf("%s not on PATH: run make tools and put .tools/bin on PATH", name)
 	}
 	return p
-}
-
-// standIn serves dir over WebDAV as the Internxt proxy would and returns its address.
-func standIn(t *testing.T, dir string) string {
-	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := l.Addr().String()
-	_ = l.Close()
-	cmd := exec.Command(tool(t, "rclone"), "serve", "webdav", dir, "--addr", addr)
-	cmd.Env = append(os.Environ(), "RCLONE_USER=ixo", "RCLONE_PASS=ixo-test-pass") // off argv
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
-	for range 100 {
-		if c, err := net.Dial("tcp", addr); err == nil {
-			_ = c.Close()
-			return addr
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	t.Fatal("stand-in did not start")
-	return ""
 }
 
 func randFile(t *testing.T, path string, size int) {
@@ -85,14 +57,8 @@ func setup(t *testing.T) (*Repo, *engine.Engine, *config.Config, string) {
 	if err := os.WriteFile(filepath.Join(base, "secrets", "restic.pw"), []byte("ixo-test-restic\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	addr := standIn(t, remote)
-	ob := exec.Command(tool(t, "rclone"), "obscure", "-")
-	ob.Stdin = strings.NewReader("ixo-test-pass")
-	pass, err := ob.Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	conf := fmt.Sprintf("[inxt]\ntype = webdav\nurl = http://%s/\nvendor = other\nuser = ixo\npass = %s\n", addr, bytes.TrimSpace(pass))
+	// alias, not local: a local remote's root is the working directory
+	conf := "[inxt]\ntype = alias\nremote = " + remote + "\n"
 	if err := os.WriteFile(filepath.Join(base, "secrets", "rclone.conf"), []byte(conf), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +169,7 @@ func TestIntegration(t *testing.T) {
 		t.Fatal("seed complete with unverified packs")
 	}
 
-	// corrupt every unverified pack on the stand-in's disk: truncate one, flip a byte in the others
+	// corrupt every unverified pack on the remote's disk: truncate one, flip a byte in the others
 	_, todo, err := r.unverified(ctx)
 	if err != nil || len(todo) == 0 {
 		t.Fatal(todo, err)

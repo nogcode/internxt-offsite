@@ -28,14 +28,10 @@ func cmdInit(c *config.Config, args []string) error {
 	defer lock.Close()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	p, err := newProxy(c)
-	if err != nil {
-		return err
-	}
 	if err := ensureDirs(c.General.BaseDir); err != nil {
 		return err
 	}
-	if err := startProxy(ctx, p); err != nil {
+	if err := preflight(ctx, newRemote(c)); err != nil {
 		return err
 	}
 	e, err := engine.New(c, args[0])

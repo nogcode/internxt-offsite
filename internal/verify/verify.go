@@ -28,6 +28,7 @@ import (
 	"github.com/NGarate/internxt-offsite/internal/engine"
 	"github.com/NGarate/internxt-offsite/internal/exitcode"
 	"github.com/NGarate/internxt-offsite/internal/state"
+	"github.com/NGarate/internxt-offsite/internal/transport"
 )
 
 // ErrMismatch means a remote file's sha256 is not its name: corruption or
@@ -42,7 +43,10 @@ func Critical(err error) bool { return errors.Is(err, ErrMismatch) }
 
 const week = 7 * 24 * time.Hour
 
-var idRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
+var (
+	idRE   = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	authRE = regexp.MustCompile(transport.AuthPattern)
+)
 
 // Repo verifies one repo. New fills every field; tests may override them.
 type Repo struct {
@@ -71,7 +75,7 @@ func New(c *config.Config, repo string) (*Repo, error) {
 
 // rclone runs rclone with the engine's environment (RCLONE_CONFIG) and its
 // bandwidth and rate limits. A failure is a transport error unless rclone
-// reports the object missing (exit 3 or 4).
+// reports the object missing (exit 3 or 4) or a rejected login (exitcode.Auth).
 func (r *Repo) rclone(ctx context.Context, stdout io.Writer, args ...string) error {
 	e := r.Engine
 	// same limits as the engine's serve restic: Internxt rate-limits, and downloads share the line
@@ -95,6 +99,9 @@ func (r *Repo) rclone(ctx context.Context, stdout io.Writer, args ...string) err
 	var ee *exec.ExitError
 	if ctx.Err() == nil && errors.As(err, &ee) && (ee.ExitCode() == 3 || ee.ExitCode() == 4) {
 		return &exitcode.Error{Code: exitcode.Fail, Err: err}
+	}
+	if authRE.MatchString(msg) {
+		return &exitcode.Error{Code: exitcode.Auth, Err: err}
 	}
 	return &exitcode.Error{Code: exitcode.Transport, Err: err}
 }

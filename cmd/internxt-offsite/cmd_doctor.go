@@ -72,62 +72,16 @@ func doctor(ctx context.Context, c *config.Config, w io.Writer) error {
 	}
 	k.report("base_dir", "tool files and their dirs writable by root only", checkTree(base))
 
-	proxyOK := false
-	p, err := newProxy(c)
-	if err == nil {
-		msg, failed := p.AuthFailed()
-		running := false
-		var serr error
-		if failed {
-			var st transport.Status
-			st, serr = p.Status(ctx)
-			running = st.Running()
-		}
-		if serr != nil {
-			// docker itself is down (reboot, NAS update): the stale marker says nothing about the account
-			k.report("proxy", "", serr)
-			k.note("WARN", "auth", msg)
-		} else if failed && !running {
-			// no start from doctor: that would spend a login on known-bad credentials
-			k.report("auth", "", &exitcode.Error{Code: exitcode.Auth, Err: fmt.Errorf("%s (fix secrets/internxt.env or the account, then run proxy up)", msg)})
-			k.note("SKIP", "proxy", "AUTH_FAILED")
-		} else {
-			if failed { // the entrypoint also writes it after a network outage: WaitReady decides
-				k.note("WARN", "auth", msg)
-			} else {
-				k.report("auth", "no AUTH_FAILED marker", nil)
-			}
-			err := ensureDirs(base)
-			if err == nil {
-				err = p.WriteRcloneConf(ctx)
-			}
-			if err == nil {
-				err = p.Up(ctx)
-			}
-			if err == nil {
-				err = p.WaitReady(ctx, proxyReadyTimeout)
-			}
-			var st transport.Status
-			if err == nil {
-				st, err = p.Status(ctx)
-			}
-			if k.report("proxy", describe(st)+", WebDAV ready at "+p.URL, err) {
-				proxyOK = k.report("proxy config", fmt.Sprintf("host 0.0.0.0, trash_mode %v", c.Proxy.TrashMode), p.CheckConfig())
-			}
-			if proxyOK {
-				accountChecks(ctx, k, p)
-			}
-		}
-	} else {
-		k.report("proxy", "", err)
-	}
-
+	loginOK := remoteChecks(ctx, k, newRemote(c))
 	for _, name := range slices.Sorted(maps.Keys(c.Repos)) {
-		if !proxyOK {
-			k.note("SKIP", "repo "+name, "proxy not ready")
+		if !loginOK {
+			k.note("SKIP", "repo "+name, "login failed")
 			continue
 		}
 		e, err := engine.New(c, name)
+		if err == nil {
+			err = ensureDirs(base) // restic's cache and TMPDIR
+		}
 		var snaps []engine.Snapshot
 		if err == nil {
 			snaps, err = e.Snapshots(ctx)
@@ -155,7 +109,7 @@ var rootFiles = []string{"bin/internxt-offsite", "bin/restic", "bin/rclone", "et
 
 // checkTree wants each present root file, and every dir up to base, owned by
 // root (or euid) and not writable by group or others: a writable one is root code execution.
-// shortcut: missing files pass here (binVersion and the proxy report them); the dirs above base are not checked.
+// shortcut: missing files pass here (binVersion and the remote checks report them); the dirs above base are not checked.
 func checkTree(base string) error {
 	var errs []error
 	for _, f := range rootFiles {
@@ -168,17 +122,16 @@ func checkTree(base string) error {
 	return errors.Join(errs...)
 }
 
-// accountChecks runs the CLI probes through the proxy's stored session: a Drive
-// listing (entitlement: a failure past a ready proxy is auth or a revoked plan)
-// and the quota.
-func accountChecks(ctx context.Context, k *checks, p *transport.Proxy) {
-	_, err := p.List(ctx, "")
-	if err != nil && exitcode.Code(err) != exitcode.Transport {
-		err = &exitcode.Error{Code: exitcode.Auth, Err: err}
+// remoteChecks reports the rclone conf, the login (a listing of inxt:) and,
+// once logged in, the quota. It returns whether the login works.
+func remoteChecks(ctx context.Context, k *checks, r *transport.Remote) bool {
+	k.report("rclone conf", "mode 0600, [inxt] type = "+r.Type, r.CheckConf())
+	if !k.report("login", "inxt: lists", r.Ping(ctx)) {
+		return false
 	}
-	k.report("entitlement", "the CLI session lists the Drive root", err)
-	u, err := p.ConfigUsage(ctx)
+	u, err := r.Usage(ctx)
 	k.report("quota", fmt.Sprintf("%.1f GiB used of %.1f GiB (%d%%)", float64(u.Used)/(1<<30), float64(u.Limit)/(1<<30), percent(u.Used, u.Limit)), err)
+	return true
 }
 
 func percent(used, limit int64) int64 {

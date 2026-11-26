@@ -1,0 +1,14 @@
+#!/bin/sh
+# Installed as base/bin/rclone over the real base/bin/rclone.real. A file under
+# base/fault named after the rclone subcommand (or "all") replaces the call:
+# first line "out" prints the rest as stdout and exits 0, anything else goes to
+# stderr with exit 1 (its text decides Auth or Transport).
+d=${0%/*}/../fault
+for f in "$d/$1" "$d/all"; do
+  [ -e "$f" ] || continue
+  case $(head -n1 "$f") in
+    out) sed 1d "$f"; exit 0 ;;
+    *)   cat "$f" >&2; exit 1 ;;
+  esac
+done
+exec "$0.real" "$@"

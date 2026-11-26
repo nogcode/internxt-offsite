@@ -34,6 +34,7 @@ type Remote struct {
 	Conf    string        // RCLONE_CONFIG; rclone rewrites its token in it
 	Env     []string      // the complete child environment
 	Timeout time.Duration // per rclone call (REL-02)
+	Type    string        // the [inxt] type CheckConf wants
 }
 
 func NewRemote(c *config.Config) *Remote {
@@ -44,6 +45,7 @@ func NewRemote(c *config.Config) *Remote {
 		Conf:    conf,
 		Env:     []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "RCLONE_CONFIG=" + conf},
 		Timeout: 2 * time.Minute,
+		Type:    "internxt",
 	}
 }
 
@@ -111,7 +113,7 @@ func (r *Remote) Ping(ctx context.Context) error {
 }
 
 // CheckConf checks that the conf is a regular 0600 file whose [inxt] has
-// type = internxt. Errors never quote the file: it holds the account secrets.
+// type = r.Type. Errors never quote the file: it holds the account secrets.
 func (r *Remote) CheckConf() error {
 	fi, err := os.Lstat(r.Conf)
 	if err != nil {
@@ -133,8 +135,8 @@ func (r *Remote) CheckConf() error {
 			section = strings.TrimSpace(l[1 : len(l)-1])
 		case section == "inxt":
 			if k, v, ok := strings.Cut(l, "="); ok && strings.TrimSpace(k) == "type" {
-				if strings.TrimSpace(v) != "internxt" {
-					return fmt.Errorf("rclone conf: [inxt] in %s is not type = internxt", r.Conf)
+				if strings.TrimSpace(v) != r.Type {
+					return fmt.Errorf("rclone conf: [inxt] in %s is not type = %s", r.Conf, r.Type)
 				}
 				return nil
 			}

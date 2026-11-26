@@ -18,9 +18,7 @@ import (
 func TestRetention(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	addr := engFreeAddr(t)
-	e, base := engSetup(t, addr)
-	engStartStandIn(t, e.Rclone, t.TempDir(), addr, "ixo", "ixo-test-pass")
+	e, base := engSetup(t)
 	if err := e.Init(ctx); err != nil {
 		t.Fatalf("init: %v", err)
 	}
@@ -114,7 +112,6 @@ func TestTripwireCLI(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	v.restart()
 	for _, cmd := range []string{"forget", "prune"} {
 		code, out = x.run(cmd)
 		runExpect(t, cmd+" after a mass deletion", code, out, 13, "2 of 5 recorded snapshots", "deletes blocked")

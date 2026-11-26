@@ -5,6 +5,7 @@ package integration
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,8 +13,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
-	"syscall"
+	"sync"
 	"testing"
 	"time"
 
@@ -97,6 +99,7 @@ func seedTick(t *testing.T, x *runCLI, marker string, at func()) (int, string) {
 		t.Fatal(err)
 	}
 	var out strings.Builder
+	var atDone sync.WaitGroup // at uses t: it must end before the test does
 	read := make(chan struct{})
 	go func() {
 		defer close(read)
@@ -106,7 +109,7 @@ func seedTick(t *testing.T, x *runCLI, marker string, at func()) (int, string) {
 			out.WriteString(sc.Text() + "\n")
 			if !fired && strings.Contains(sc.Text(), marker) {
 				fired = true
-				go at()
+				atDone.Go(at)
 			}
 		}
 	}()
@@ -114,6 +117,7 @@ func seedTick(t *testing.T, x *runCLI, marker string, at func()) (int, string) {
 	err := cmd.Wait()
 	_ = pw.Close()
 	<-read
+	atDone.Wait()
 	t.Logf("tick (%s) -> %v after %s\n%s", marker, err, time.Since(start).Round(time.Second), out.String())
 	var ee *exec.ExitError
 	if err != nil && !errors.As(err, &ee) {
@@ -125,17 +129,35 @@ func seedTick(t *testing.T, x *runCLI, marker string, at func()) (int, string) {
 	return 0, out.String()
 }
 
+// seedDropCut deletes the packs a stopped upload left cut short under remote. Internxt
+// keeps no partial upload (plan §1, DAT-07); rclone's local backend writes in place and
+// leaves them under their final name, which the next read-back would report as corrupt.
+func seedDropCut(t *testing.T, remote string) {
+	t.Helper()
+	err := filepath.WalkDir(filepath.Join(remote, "offsite", "restic-main", "data"), func(p string, d os.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return err
+		}
+		b, err := os.ReadFile(p)
+		if err == nil && fmt.Sprintf("%x", sha256.Sum256(b)) != d.Name() {
+			t.Logf("dropping cut pack %s (%d bytes)", d.Name(), len(b))
+			err = os.Remove(p)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestSeed is M3 Done: a set seeds in 4 tranches across ticks that lose restic,
-// the proxy and the network mid-tranche; the next due tick (next slot, or the
+// the remote and the network mid-tranche; the next due tick (next slot, or the
 // scheduler's retry) resumes, and the final snapshot restores to the source.
 func TestSeed(t *testing.T) {
 	ctx := context.Background()
-	addr := engFreeAddr(t)
-	x, base, src := runSetup(t, addr)
+	x, base, src, remote := runSetup(t)
 	runWrite(t, x.cfg, seedConfig(base, src), 0o600)
 	rclone := filepath.Join(base, "bin", "rclone")
-	remote := t.TempDir()
-	dav := engStartStandIn(t, rclone, remote, addr, "offsite", runPass)
 	data := filepath.Join(src, "seed", "data")
 	for i := range 4 {
 		engWriteTree(t, filepath.Join(data, fmt.Sprintf("d%d", i)), map[string]int{"a": 2 << 20, "b": 2 << 20, "c": 2 << 20})
@@ -158,31 +180,38 @@ func TestSeed(t *testing.T) {
 	if a := seedRun(t, base, nil); !a.NextRetry.IsZero() || a.LastResult != 3 {
 		t.Fatalf("after restic kill: run state %+v, want no retry", a)
 	}
+	seedDropCut(t, remote)
 
-	// 2. next slot (a year on: schedule.run fires on Jan 1); proxy killed mid-tranche 3: the watchdog stops restic within its threshold (10)
+	// 2. next slot (a year on: schedule.run fires on Jan 1); the remote stops answering mid-tranche 3:
+	// the watchdog stops restic within its threshold (10). restic still uploads here, so a 3 s
+	// threshold keeps the trip inside the 6 s tranche.
 	seedRun(t, base, func(a *schedule.ActionState) { a.LastStart = a.LastStart.AddDate(-1, 0, 0) })
+	env := x.env
+	x.env = append(slices.Clip(env), "INTERNXT_OFFSITE_WATCHDOG=1s,3s") // the last value wins
 	start := time.Now()
-	code, out = seedTick(t, x, "tranche 3/4 started", func() { time.Sleep(2 * time.Second); dav.kill() })
-	runExpect(t, "tick with proxy killed", code, out, 10, "TICK  run: start (4 connections, retry false)", "OK    set big: snapshot", "tranche 2/4", "watchdog: proxy unreachable")
+	code, out = seedTick(t, x, "tranche 3/4 started", func() { engFault(t, base, "lsjson", faultTransport) })
+	x.env = env
+	engFault(t, base, "lsjson", "")
+	runExpect(t, "tick with the remote down", code, out, 10, "TICK  run: start (4 connections, retry false)", "OK    set big: snapshot", "tranche 2/4", "watchdog: remote unreachable")
 	if d := time.Since(start); d > 4*time.Minute {
 		t.Fatalf("watchdog took %s", d)
 	}
 	if st := seedState(t, base); st.K != 2 {
-		t.Fatalf("after proxy kill: %+v, want k 2", st)
+		t.Fatalf("after the remote went down: %+v, want k 2", st)
 	}
 	if a := seedRun(t, base, nil); a.NextRetry.IsZero() || a.RetryConnections != 3 || a.Aborts != 1 {
-		t.Fatalf("after proxy kill: run state %+v, want a retry with 3 connections", a)
+		t.Fatalf("after the remote went down: run state %+v, want a retry with 3 connections", a)
 	}
+	seedDropCut(t, remote)
 
-	// 3. the retry 30 min later (moved into the past); the network hangs for 3 s mid-tranche 3,
-	// shorter than the watchdog threshold: rclone waits it out and the tick finishes the seed
-	dav = engStartStandIn(t, rclone, remote, addr, "offsite", runPass)
+	// 3. the retry 30 min later (moved into the past); the remote fails probes for 3 s mid-tranche 3,
+	// shorter than the watchdog threshold: the watchdog lets restic go on and the tick finishes the seed
 	seedRun(t, base, func(a *schedule.ActionState) { a.NextRetry = time.Now().Add(-time.Minute) })
 	code, out = seedTick(t, x, "tranche 3/4 started", func() {
 		time.Sleep(2 * time.Second)
-		_ = dav.cmd.Process.Signal(syscall.SIGSTOP)
+		engFault(t, base, "lsjson", faultTransport)
 		time.Sleep(3 * time.Second)
-		_ = dav.cmd.Process.Signal(syscall.SIGCONT)
+		engFault(t, base, "lsjson", "")
 	})
 	runExpect(t, "retry tick with a network hang", code, out, 0, "TICK  run: start (3 connections, retry true)", "tranche 3/4", "tranche 4/4")
 	if st := seedState(t, base); st.K != 4 || st.N != 4 {

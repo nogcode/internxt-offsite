@@ -26,8 +26,8 @@ func cmdVerify(c *config.Config, args []string) error {
 	return manualAction(c, "verify", verifyAction)
 }
 
-// manualAction runs one action from its command: under the run lock, with
-// the proxy up and watched, through env.session (run report, no pings); the proxy stops afterwards.
+// manualAction runs one action from its command: under the run lock, after the
+// preflight and with the remote watched, through env.session (run report, no pings).
 func manualAction(c *config.Config, name string, fn func(context.Context, *env) int) error {
 	lock, err := schedule.Acquire(c.General.BaseDir)
 	if err != nil {
@@ -40,8 +40,7 @@ func manualAction(c *config.Config, name string, fn func(context.Context, *env) 
 	if err != nil {
 		return err
 	}
-	defer e.stopProxy(ctx, false)
-	return codeErr(name, e.session(ctx, name, "", withProxy(fn)))
+	return codeErr(name, e.session(ctx, name, "", withRemote(fn)))
 }
 
 // verifyAction is the weekly verification of every repo: read-back of the

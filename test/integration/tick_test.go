@@ -19,9 +19,7 @@ import (
 // the code as the only body, plus the tripwire and seed checks, and no ping
 // carries a set name or a path.
 func TestTickNotify(t *testing.T) {
-	addr := engFreeAddr(t)
-	x, base, src := runSetup(t, addr)
-	engStartStandIn(t, filepath.Join(base, "bin", "rclone"), t.TempDir(), addr, "offsite", runPass)
+	x, base, src, _ := runSetup(t)
 	var mu sync.Mutex
 	var pings []string // "<path>?<query> <body>"
 	hc := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -18,19 +18,13 @@ import (
 // vfy is a CLI with repo crit initialised, set crit backed up and seed-complete, and subset_t = 2.
 type vfy struct {
 	*runCLI
-	base, remote string // base_dir and the stand-in's root
+	base, remote string // base_dir and the remote's root dir
 	c            *config.Config
-	restart      func() // drops the stand-in's directory cache after files changed under remote
 }
 
 func vfySetup(t *testing.T) vfy {
 	t.Helper()
-	addr := engFreeAddr(t)
-	x, base, src := runSetup(t, addr)
-	remote := t.TempDir()
-	rclone := filepath.Join(base, "bin", "rclone")
-	dav := engStartStandIn(t, rclone, remote, addr, "offsite", runPass)
-	restart := func() { dav.kill(); dav = engStartStandIn(t, rclone, remote, addr, "offsite", runPass) }
+	x, base, src, remote := runSetup(t)
 	// one repo and one set: every restic call here is paced by --tpslimit 3
 	runWrite(t, x.cfg, strings.NewReplacer("BASE", base, "SRC", src).Replace(`[general]
 base_dir = "BASE"
@@ -62,7 +56,7 @@ subset_t = 2
 	}
 	// steady state: the seed's read-back backlog was swept, so every unverified pack is read back
 	runWrite(t, filepath.Join(base, "state", "read-back-swept-crit"), "", 0o600)
-	return vfy{x, base, remote, c, restart}
+	return vfy{x, base, remote, c}
 }
 
 // vfyBackup backs up set s as host, the way run does for an incremental.
@@ -142,7 +136,6 @@ func TestVerifyCLI(t *testing.T) {
 		flipped[i] ^= 0xff
 	}
 	runWrite(t, flip, string(flipped), 0o600)
-	v.restart()
 
 	code, out := x.run("verify")
 	runExpect(t, "verify with corrupted packs", code, out, 1, "CRIT  repo crit: 2 remote file(s)",
@@ -166,7 +159,6 @@ func TestVerifyCLI(t *testing.T) {
 	for p, data := range orig {
 		runWrite(t, p, string(data), 0o600)
 	}
-	v.restart()
 	code, out = x.run("verify")
 	runExpect(t, "verify after repair", code, out, 0, "OK    repo crit read-back: 2 packs", "OK    repo crit check",
 		"OK    repo crit read-data "+failed[1])
@@ -188,7 +180,7 @@ func TestVerifyCLI(t *testing.T) {
 		"repo crit      coverage age 0 of 2 weeks", "unverified packs: 0", "tripwire: deletes allowed")
 }
 
-// vfyReadBack records every pack on the stand-in as read back, which the
+// vfyReadBack records every pack on the remote as read back, which the
 // verify run would do; forget and prune need it for seed-complete.
 func vfyReadBack(t *testing.T, v vfy) {
 	t.Helper()

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -32,16 +33,15 @@ var tickActions = map[string]tickAction{
 		all, _ := sets.Resolve(e.c) // no names to reject
 		return runAction(ctx, e, all)
 	}},
-	schedule.Verify:      {notify.CheckVerify, withProxy(verifyAction)},
-	schedule.Maintenance: {notify.CheckMonthly, withProxy(maintenanceAction)},
+	schedule.Verify:      {notify.CheckVerify, withRemote(verifyAction)},
+	schedule.Maintenance: {notify.CheckMonthly, withRemote(maintenanceAction)},
 }
 
 func cmdTick(c *config.Config, args []string) error {
 	fs := flag.NewFlagSet("tick", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	keep := fs.Bool("keep-proxy", false, "leave the proxy running afterwards")
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
-		return usageError("usage: tick [--keep-proxy]")
+		return usageError("usage: tick")
 	}
 	// the run lock is shared with run and the manual actions: no overlap, and a busy lock just waits for the next tick
 	lock, err := schedule.Acquire(c.General.BaseDir)
@@ -55,12 +55,12 @@ func cmdTick(c *config.Config, args []string) error {
 	defer lock.Close()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return tick(ctx, c, os.Stdout, time.Now(), *keep)
+	return tick(ctx, c, os.Stdout, time.Now())
 }
 
 // tick runs every due action one after the other and records each outcome
 // right away, so a crash mid-action leaves it due for the next tick.
-func tick(ctx context.Context, c *config.Config, w io.Writer, now time.Time, keep bool) error {
+func tick(ctx context.Context, c *config.Config, w io.Writer, now time.Time) error {
 	base := c.General.BaseDir
 	seeding := false
 	for _, repo := range slices.Sorted(maps.Keys(c.Repos)) {
@@ -82,7 +82,6 @@ func tick(ctx context.Context, c *config.Config, w io.Writer, now time.Time, kee
 	if err != nil {
 		return err
 	}
-	defer e.stopProxy(ctx, keep)
 	t0 := time.Now()
 	clock := func() time.Time { return now.Add(time.Since(t0)) } // now is injectable for tests
 	worst := exitcode.OK
@@ -122,7 +121,7 @@ func tick(ctx context.Context, c *config.Config, w io.Writer, now time.Time, kee
 			return saveErr
 		}
 		if code == exitcode.Transport || code == exitcode.Auth || ctx.Err() != nil {
-			break // the rest stays due; a dead proxy or account fails it too
+			break // the rest stays due; a dead network or login fails it too
 		}
 	}
 	return codeErr("tick", worst)
@@ -146,19 +145,20 @@ func sundayVerify(ctx context.Context, c *config.Config, st schedule.State, now 
 	}
 }
 
-// withProxy starts the proxy before an action that expects it running and watches it meanwhile.
-func withProxy(fn func(context.Context, *env) int) func(context.Context, *env) int {
+// withRemote runs the preflight before an action that talks to the remote and watches the remote meanwhile.
+func withRemote(fn func(context.Context, *env) int) func(context.Context, *env) int {
 	return func(ctx context.Context, e *env) int {
-		if err := e.up(ctx); err != nil {
-			fmt.Fprintf(e.w, "FAIL  proxy: %v\n", err)
-			e.report.Error = "proxy: " + firstLine(err)
+		if err := preflight(ctx, e.remote); err != nil {
+			fmt.Fprintf(e.w, "FAIL  remote: %v\n", err)
+			e.report.Error = "remote: " + firstLine(err)
 			return exitcode.Code(err)
 		}
 		code := exitcode.OK
 		err := e.watch(ctx, func(ctx context.Context) error { code = fn(ctx, e); return codeErr("", code) })
-		if errors.Is(err, errProxyDown) {
+		if errors.Is(err, errRemoteDown) {
 			fmt.Fprintf(e.w, "FAIL  watchdog: %s\n", firstLine(err))
-			return exitcode.Transport
+			e.report.Error = strings.TrimSpace("watchdog: " + firstLine(err) + "\n" + e.report.Error) // status shows only the report
+			return exitcode.Code(err)
 		}
 		return code
 	}

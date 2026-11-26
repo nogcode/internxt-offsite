@@ -17,14 +17,13 @@ import (
 // env is what one action (run, verify, maintenance) gets from its command or from tick.
 // The caller holds the lock; the action fills report and returns an exit code.
 type env struct {
-	c      *config.Config   // Bandwidth.Connections already reflects a scheduler retry
-	proxy  *transport.Proxy // running and ready for verify and maintenance; run starts it itself (up)
-	w      io.Writer        // operator output (OK/FAIL/SKIP lines)
-	report *state.Report    // never nil; Action, Start, End and ExitCode are set by the caller
-	n      notify.Notifier  // nil: no pings
+	c      *config.Config    // Bandwidth.Connections already reflects a scheduler retry
+	remote *transport.Remote // preflight, watchdog and quota probes
+	w      io.Writer         // operator output (OK/FAIL/SKIP lines)
+	report *state.Report     // never nil; Action, Start, End and ExitCode are set by the caller
+	n      notify.Notifier   // nil: no pings
 
-	probeEvery, downAfter time.Duration // watchdog; zero: defaults
-	proxyUp               bool
+	probeEvery, downAfter time.Duration         // watchdog; zero: defaults
 	fatal                 bool                  // run: a set hit restic exit 1, tick retries it like a transport abort
 	beforeSeeds           func(context.Context) // run calls it between read-back and the seed tranches; nil: nothing
 }
@@ -32,16 +31,31 @@ type env struct {
 // watchdogEnv overrides the watchdog as "<probe interval>,<threshold>"; the integration tests shorten it.
 const watchdogEnv = "INTERNXT_OFFSITE_WATCHDOG"
 
-// newEnv builds the env of a run or tick; the proxy is not started yet.
-func newEnv(c *config.Config, w io.Writer) (*env, error) {
-	p, err := newProxy(c)
-	if err != nil {
-		return nil, err
+// remoteTypeEnv overrides the [inxt] type CheckConf wants; the integration tests use an alias remote.
+const remoteTypeEnv = "INTERNXT_OFFSITE_REMOTE_TYPE"
+
+func newRemote(c *config.Config) *transport.Remote {
+	r := transport.NewRemote(c)
+	if t := os.Getenv(remoteTypeEnv); t != "" {
+		r.Type = t
 	}
+	return r
+}
+
+// preflight checks the login and the network once, before any set is prepared
+// (no Btrfs snapshot, no pre hook). No retry: rclone retries inside, and tick
+// retries the action later. Auth ends with 14, transport with 10, anything else 1.
+func preflight(ctx context.Context, r *transport.Remote) error {
+	return r.Ping(ctx)
+}
+
+// newEnv builds the env of a run or tick; nothing is probed yet.
+func newEnv(c *config.Config, w io.Writer) (*env, error) {
 	if err := ensureDirs(c.General.BaseDir); err != nil {
 		return nil, err
 	}
-	e := &env{c: c, proxy: p, w: w, report: &state.Report{}}
+	e := &env{c: c, remote: newRemote(c), w: w, report: &state.Report{}}
+	var err error
 	if v := os.Getenv(watchdogEnv); v != "" {
 		a, b, _ := strings.Cut(v, ",")
 		if e.probeEvery, err = time.ParseDuration(a); err == nil {
@@ -57,27 +71,4 @@ func newEnv(c *config.Config, w io.Writer) (*env, error) {
 		e.n = nil
 	}
 	return e, nil
-}
-
-// up starts the proxy once per env.
-func (e *env) up(ctx context.Context) error {
-	if e.proxyUp {
-		return nil
-	}
-	if err := startProxy(ctx, e.proxy); err != nil {
-		return err
-	}
-	e.proxyUp = true
-	return nil
-}
-
-// stopProxy stops the proxy at the end of a run or tick (ADR-002 §6) unless
-// keep. A proxy with AUTH_FAILED stays up: recreating it would log in again every tick.
-func (e *env) stopProxy(ctx context.Context, keep bool) {
-	if _, failed := e.proxy.AuthFailed(); keep || failed {
-		return
-	}
-	if err := e.proxy.Down(context.WithoutCancel(ctx)); err != nil {
-		fmt.Fprintf(e.w, "WARN  proxy down: %v\n", err)
-	}
 }

@@ -5,12 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,18 +22,27 @@ import (
 	"github.com/NGarate/internxt-offsite/internal/transport"
 )
 
+// rclone stderr lines captured from rclone 1.76.0 against a fake gateway
+const (
+	authErr      = `CRITICAL: Failed to create file system for "inxt:": failed to fetch user info (re-auth failed: re-login fallback failed: account requires 2FA - please run: rclone config reconnect inxt:): failed to fetch user info: refresh token: Unauthorized (status 401)`
+	transportErr = `CRITICAL: Failed to create file system for "inxt:": failed to fetch user info: failed to fetch user info: failed to execute refresh token request: Get "https://gateway.internxt.com/drive/users/cli/refresh": dial tcp 127.0.0.1:443: connect: connection refused`
+)
+
+// fakeRemote is a Remote on internal/transport/testdata/rclone, which prints out and stderr and exits rc.
+func fakeRemote(t *testing.T, out, stderr string, rc int) *transport.Remote {
+	t.Helper()
+	fake, err := filepath.Abs("../../internal/transport/testdata/rclone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := transport.NewRemote(&config.Config{General: config.General{BaseDir: t.TempDir()}})
+	r.Rclone = fake
+	r.Env = append(r.Env, "FAKE_RCLONE_LOG="+filepath.Join(t.TempDir(), "rclone.log"), "FAKE_RCLONE_OUT="+out,
+		"FAKE_RCLONE_ERR="+stderr, "FAKE_RCLONE_RC="+strconv.Itoa(rc))
+	return r
+}
+
 func TestWatch(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dir, "secrets"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "secrets", "webdav.pw"), []byte("pw\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	dav := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusMultiStatus) }))
-	defer dav.Close()
-	dead := httptest.NewServer(http.NotFoundHandler())
-	dead.Close()
 	boom := errors.New("restic failed")
 	// stands in for engine.Backup: runs until done or cancelled
 	restic := func(d time.Duration, err error) func(context.Context) error {
@@ -48,27 +57,148 @@ func TestWatch(t *testing.T) {
 	}
 	tests := []struct {
 		name     string
-		url      string
+		stderr   string
+		rc       int
 		fn       func(context.Context) error
 		wantCode int
+		wantMsg  string
 	}{
-		{"healthy proxy, success", dav.URL + "/", restic(200*time.Millisecond, nil), exitcode.OK},
-		{"healthy proxy, restic error kept", dav.URL + "/", restic(200*time.Millisecond, boom), exitcode.Fail},
-		{"dead proxy cancels restic", dead.URL + "/", restic(time.Minute, nil), exitcode.Transport},
-		{"dead proxy, restic done first", dead.URL + "/", restic(10*time.Millisecond, nil), exitcode.OK},
+		{"healthy remote, success", "", 0, restic(200*time.Millisecond, nil), exitcode.OK, ""},
+		{"healthy remote, restic error kept", "", 0, restic(200*time.Millisecond, boom), exitcode.Fail, ""},
+		{"dead remote cancels restic", transportErr, 1, restic(time.Minute, nil), exitcode.Transport, "remote unreachable for 50ms (rclone lsjson: exit status 1), stopped restic"},
+		{"unclassified failure counts", "directory not found", 3, restic(time.Minute, nil), exitcode.Transport, "remote unreachable"},
+		{"expired login cancels restic", authErr, 1, restic(time.Minute, nil), exitcode.Auth, "rclone config reconnect inxt:"},
+		{"dead remote, restic done first", transportErr, 1, restic(10*time.Millisecond, nil), exitcode.OK, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			e := &env{proxy: &transport.Proxy{BaseDir: dir, URL: tt.url}, probeEvery: 10 * time.Millisecond, downAfter: 50 * time.Millisecond}
+			e := &env{remote: fakeRemote(t, "[]", tt.stderr, tt.rc), probeEvery: 10 * time.Millisecond, downAfter: 50 * time.Millisecond}
 			start := time.Now()
 			err := e.watch(context.Background(), tt.fn)
 			if got := exitcode.Code(err); got != tt.wantCode {
 				t.Fatalf("code %d (%v), want %d", got, err, tt.wantCode)
 			}
+			if tt.wantMsg != "" && (!errors.Is(err, errRemoteDown) || !strings.Contains(firstLine(err), tt.wantMsg)) {
+				t.Errorf("error %q lacks %q", firstLine(err), tt.wantMsg)
+			}
 			if time.Since(start) > 5*time.Second {
 				t.Fatalf("took %s", time.Since(start))
 			}
 		})
+	}
+}
+
+// The seed's Sunday verify nests a watch in the run's; when the outer one trips, the inner returns the same code and hint.
+func TestWatchNested(t *testing.T) {
+	e := &env{remote: fakeRemote(t, "[]", authErr, 1), probeEvery: 10 * time.Millisecond, downAfter: 60 * time.Millisecond}
+	var innerErr error
+	err := e.watch(context.Background(), func(ctx context.Context) error {
+		inner := *e
+		inner.downAfter = time.Hour // the outer watchdog trips first
+		innerErr = inner.watch(ctx, func(ctx context.Context) error {
+			<-ctx.Done()
+			return fmt.Errorf("restic check: %w", engine.ErrInterrupted)
+		})
+		return innerErr
+	})
+	for _, x := range []error{innerErr, err} {
+		if exitcode.Code(x) != exitcode.Auth || !errors.Is(x, errRemoteDown) || !strings.Contains(firstLine(x), "rclone config reconnect inxt:") {
+			t.Errorf("code %d: %v", exitcode.Code(x), x)
+		}
+	}
+}
+
+// A good Ping ends the outage: failed Pings on both sides of it never add up to downAfter.
+func TestWatchReset(t *testing.T) {
+	r := fakeRemote(t, "", "", 0)
+	r.Rclone = filepath.Join(t.TempDir(), "rclone")
+	down := r.Rclone + ".down"
+	if err := os.WriteFile(r.Rclone, []byte("#!/bin/sh\n[ -e \"$0.down\" ] && exit 1\necho '[]'\n"), 0o755); err != nil { //nolint:gosec // test script
+		t.Fatal(err)
+	}
+	e := &env{remote: r, probeEvery: 10 * time.Millisecond, downAfter: 500 * time.Millisecond}
+	err := e.watch(context.Background(), func(ctx context.Context) error {
+		for i, d := range []time.Duration{100 * time.Millisecond, 600 * time.Millisecond, 100 * time.Millisecond} {
+			err := os.Remove(down)
+			if i%2 == 0 {
+				err = os.WriteFile(down, nil, 0o600)
+			}
+			if err != nil {
+				return err
+			}
+			select {
+			case <-time.After(d):
+			case <-ctx.Done():
+				return fmt.Errorf("restic backup: %w", engine.ErrInterrupted)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("two 100ms outages 600ms apart tripped a 500ms watchdog: %v", err)
+	}
+}
+
+// A login rejected mid-action reaches the exit code of both callers of watch as 14, with the fix in the output.
+func TestWatchdogAuthExit(t *testing.T) {
+	for name, act := range map[string]func(context.Context, *env) int{
+		"run": func(ctx context.Context, e *env) int { return runAction(ctx, e, e.c.Sets) },
+		"withRemote": withRemote(func(ctx context.Context, e *env) int {
+			_ = os.WriteFile(filepath.Join(e.c.General.BaseDir, "bin", "rclone.down"), nil, 0o600)
+			<-ctx.Done()
+			return exitcode.Fail
+		}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			base := t.TempDir()
+			c := config.Default()
+			c.General.BaseDir = base
+			c.Repos = map[string]config.Repo{"main": {Remote: "offsite/restic-main"}}
+			c.Sets = []config.Set{{Name: "data", Repo: "main", Paths: []string{base}}}
+			// rclone answers until bin/rclone.down exists; restic (the run's unlock) drops it and hangs
+			for f, sh := range map[string]string{
+				"rclone": "[ -e \"$0.down\" ] || { echo '[]'; exit 0; }\necho '" + authErr + "' >&2\nexit 1\n",
+				"restic": "touch \"${0%/*}/rclone.down\"\nexec sleep 60\n",
+			} {
+				if err := os.MkdirAll(filepath.Join(base, "bin"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(base, "bin", f), []byte("#!/bin/sh\n"+sh), 0o755); err != nil { //nolint:gosec // test script
+					t.Fatal(err)
+				}
+			}
+			var b strings.Builder
+			e := &env{c: c, remote: transport.NewRemote(c), w: &b, report: &state.Report{}, probeEvery: 10 * time.Millisecond, downAfter: 50 * time.Millisecond}
+			if code := act(context.Background(), e); code != exitcode.Auth || !strings.Contains(b.String(), "watchdog: remote unreachable for 50ms (rclone lsjson: Internxt login failed: run \"rclone config reconnect inxt:\"") {
+				t.Errorf("code %d, want 14 from the watchdog; output:\n%s", code, b.String())
+			}
+		})
+	}
+}
+
+// An expired login ends verify, forget, prune, drill and maintenance with 14 before the action starts.
+func TestWithRemotePreflight(t *testing.T) {
+	var b strings.Builder
+	e := &env{remote: fakeRemote(t, "", authErr, 1), w: &b, report: &state.Report{}}
+	code := withRemote(func(context.Context, *env) int { t.Error("the action ran"); return exitcode.OK })(context.Background(), e)
+	if code != exitcode.Auth || !strings.Contains(b.String(), "rclone config reconnect inxt:") {
+		t.Errorf("code %d, output:\n%s", code, b.String())
+	}
+}
+
+// An expired login ends the run with 14 before any set is prepared (no snapshot, no pre hook).
+func TestRunPreflight(t *testing.T) {
+	base := t.TempDir()
+	c := config.Default()
+	c.General.BaseDir = base
+	c.Repos = map[string]config.Repo{"main": {Remote: "offsite/restic-main"}}
+	c.Sets = []config.Set{{Name: "data", Repo: "main", Paths: []string{base}}}
+	var b strings.Builder
+	e := &env{c: c, remote: fakeRemote(t, "", authErr, 1), w: &b, report: &state.Report{}}
+	code := runAction(context.Background(), e, c.Sets)
+	if code != exitcode.Auth || strings.Contains(b.String(), "set data") ||
+		!strings.HasPrefix(b.String(), "FAIL  remote: rclone lsjson: Internxt login failed: run \"rclone config reconnect inxt:\"") || len(e.report.Sets) != 0 {
+		t.Errorf("code %d, sets %+v, output:\n%s", code, e.report.Sets, b.String())
 	}
 }
 
@@ -194,7 +324,7 @@ func TestTick(t *testing.T) {
 	}
 	for i, s := range steps {
 		ran, codes = nil, s.codes
-		err := tick(context.Background(), c, io.Discard, s.at, true)
+		err := tick(context.Background(), c, io.Discard, s.at)
 		if !slices.Equal(ran, s.want) || exitcode.Code(err) != s.wantErr {
 			t.Fatalf("step %d: ran %q, err %v; want %q, code %d", i, ran, err, s.want, s.wantErr)
 		}
@@ -263,22 +393,15 @@ func TestTickSundayVerify(t *testing.T) {
 		{"2026-11-02 04:30:05", []string{"run", "seeds"}}, // Monday: no verify slot in the window
 	} {
 		ran = nil
-		if err := tick(context.Background(), c, io.Discard, at(s.at), true); err != nil || !slices.Equal(ran, s.want) {
+		if err := tick(context.Background(), c, io.Discard, at(s.at)); err != nil || !slices.Equal(ran, s.want) {
 			t.Fatalf("%s: ran %q, %v; want %q", s.at, ran, err, s.want)
 		}
 	}
 }
 
 func TestQuotaGate(t *testing.T) {
-	docker, err := filepath.Abs("../../internal/transport/testdata/docker")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("FAKE_DOCKER_LOG", filepath.Join(t.TempDir(), "docker.log"))
 	sets := []config.Set{{Name: "crit", Repo: "crit"}, {Name: "photos", Repo: "main"}, {Name: "extra", Repo: "crit"}}
-	usage := func(used string) string {
-		return `{"success":true,"config":{"Used space":"` + used + `","Available space":"100.00 GB"}}`
-	}
+	usage := func(used string) string { return `{"total":100000000000,"used":` + used + `,"free":0}` }
 	tests := []struct {
 		name   string
 		out    string
@@ -286,15 +409,14 @@ func TestQuotaGate(t *testing.T) {
 		closed bool
 		want   []string
 	}{
-		{"under 85%", usage("85.00 GB"), exitcode.OK, false, []string{"crit", "photos", "extra"}},
-		{"over 85%: no tranches", usage("86.00 GB"), exitcode.Quota, true, []string{"crit", "photos", "extra"}},
-		{"over 95%: first repo only", usage("96.00 GB"), exitcode.Quota, true, []string{"crit", "extra"}},
-		{"probe failed: alert, run on", usage("-"), exitcode.Fail, false, []string{"crit", "photos", "extra"}},
+		{"under 85%", usage("85000000000"), exitcode.OK, false, []string{"crit", "photos", "extra"}},
+		{"over 85%: no tranches", usage("86000000000"), exitcode.Quota, true, []string{"crit", "photos", "extra"}},
+		{"over 95%: first repo only", usage("96000000000"), exitcode.Quota, true, []string{"crit", "extra"}},
+		{"probe failed: alert, run on", `{"total":100000000000}`, exitcode.Fail, false, []string{"crit", "photos", "extra"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("FAKE_DOCKER_OUT", tt.out)
-			x := &runState{env: &env{proxy: &transport.Proxy{Docker: docker}, w: io.Discard, report: &state.Report{}}}
+			x := &runState{env: &env{remote: fakeRemote(t, tt.out, "", 0), w: io.Discard, report: &state.Report{}}}
 			var got []string
 			for _, s := range x.quota(context.Background(), sets) {
 				got = append(got, s.Name)

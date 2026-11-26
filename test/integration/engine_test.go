@@ -9,12 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -23,49 +21,45 @@ import (
 	"github.com/NGarate/internxt-offsite/internal/exitcode"
 )
 
-// engStandIn is a local "rclone serve webdav" playing the Internxt proxy.
-type engStandIn struct {
-	cmd  *exec.Cmd
-	once sync.Once
-}
+// Fault texts as rclone 1.76.0 prints them (research-native-errors.json); the wrapper
+// testdata/rclone prints one when base/fault/<subcommand> holds it.
+const (
+	faultAuth      = "2026/11/26 17:19:01 CRITICAL: Failed to create file system for \"inxt:\": failed to fetch user info (re-auth failed: re-login fallback failed: account requires 2FA - please run: rclone config reconnect inxt:): failed to fetch user info: refresh token: Unauthorized (status 401)\n"
+	faultTransport = "2026/11/26 17:19:01 CRITICAL: Failed to create file system for \"inxt:\": failed to fetch user info: failed to fetch user info: failed to execute refresh token request: Get \"https://gateway.internxt.com/drive/users/cli/refresh\": dial tcp 127.0.0.1:443: connect: connection refused\n"
+)
 
-func engStartStandIn(t *testing.T, rclone, dir, addr, user, pass string) *engStandIn {
+// engRemote installs the fault wrapper as bin/rclone over the real rclone, writes
+// secrets/rclone.conf as an alias of a temp dir and returns that dir. The canned
+// about (1 GiB used of 10 TiB) keeps quota strings independent of the host disk.
+func engRemote(t *testing.T, base string) string {
 	t.Helper()
-	cmd := exec.Command(rclone, "serve", "webdav", dir, "--addr", addr)
-	// flags via env keep the password off argv
-	cmd.Env = append(os.Environ(), "RCLONE_USER="+user, "RCLONE_PASS="+pass)
-	cmd.Stderr = os.Stderr
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	s := &engStandIn{cmd: cmd}
-	t.Cleanup(s.kill)
-	for range 100 {
-		if c, err := net.Dial("tcp", addr); err == nil {
-			_ = c.Close()
-			return s
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	t.Fatal("stand-in did not start")
-	return nil
-}
-
-func (s *engStandIn) kill() {
-	s.once.Do(func() {
-		_ = s.cmd.Process.Kill()
-		_ = s.cmd.Wait()
-	})
-}
-
-func engFreeAddr(t *testing.T) string {
-	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
+	wrapper, err := os.ReadFile("testdata/rclone")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
-	return l.Addr().String()
+	runWrite(t, filepath.Join(base, "bin", "rclone"), string(wrapper), 0o755)
+	if err := os.Symlink(engTool(t, "rclone"), filepath.Join(base, "bin", "rclone.real")); err != nil {
+		t.Fatal(err)
+	}
+	runWrite(t, filepath.Join(base, "fault", "about"), "out\n"+`{"total":10995116277760,"used":1073741824,"free":10994042535936}`+"\n", 0o600)
+	remote := t.TempDir()
+	runWrite(t, filepath.Join(base, "secrets", "rclone.conf"), "[inxt]\ntype = alias\nremote = "+remote+"\n", 0o600)
+	return remote
+}
+
+// engFault makes the wrapper answer rclone <name> with text; "" removes the fault.
+// It may run on any goroutine that ends before the test does.
+func engFault(t *testing.T, base, name, text string) {
+	p := filepath.Join(base, "fault", name)
+	var err error
+	if text == "" {
+		err = os.Remove(p)
+	} else {
+		err = os.WriteFile(p, []byte(text), 0o600)
+	}
+	if err != nil {
+		t.Errorf("fault %s: %v", name, err)
+	}
 }
 
 func engTool(t *testing.T, name string) string {
@@ -78,7 +72,7 @@ func engTool(t *testing.T, name string) string {
 }
 
 // engSetup lays out base_dir like production and returns an Engine for repo "crit".
-func engSetup(t *testing.T, addr string) (*engine.Engine, string) {
+func engSetup(t *testing.T) (*engine.Engine, string) {
 	t.Helper()
 	base := t.TempDir()
 	for _, d := range []string{"bin", "secrets", "state", "cache", "tmp"} {
@@ -86,23 +80,11 @@ func engSetup(t *testing.T, addr string) (*engine.Engine, string) {
 			t.Fatal(err)
 		}
 	}
-	rclone := engTool(t, "rclone")
-	for _, b := range []string{"restic", "rclone"} {
-		if err := os.Symlink(engTool(t, b), filepath.Join(base, "bin", b)); err != nil {
-			t.Fatal(err)
-		}
+	if err := os.Symlink(engTool(t, "restic"), filepath.Join(base, "bin", "restic")); err != nil {
+		t.Fatal(err)
 	}
+	engRemote(t, base)
 	if err := os.WriteFile(filepath.Join(base, "secrets", "restic.pw"), []byte("ixo-test-restic\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	ob := exec.Command(rclone, "obscure", "-")
-	ob.Stdin = strings.NewReader("ixo-test-pass")
-	pass, err := ob.Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	conf := fmt.Sprintf("[inxt]\ntype = webdav\nurl = http://%s/\nvendor = other\nuser = ixo\npass = %s\n", addr, bytes.TrimSpace(pass))
-	if err := os.WriteFile(filepath.Join(base, "secrets", "rclone.conf"), []byte(conf), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	c := config.Default()
@@ -162,10 +144,7 @@ func engCompare(t *testing.T, src, dst string) {
 
 func TestEngine(t *testing.T) {
 	ctx := context.Background()
-	addr := engFreeAddr(t)
-	e, base := engSetup(t, addr)
-	remote := t.TempDir()
-	dav := engStartStandIn(t, e.Rclone, remote, addr, "ixo", "ixo-test-pass")
+	e, base := engSetup(t)
 
 	if _, err := e.Snapshots(ctx); exitcode.Code(err) != exitcode.Fail || !strings.Contains(err.Error(), "does not exist") {
 		t.Fatalf("snapshots before init: %v", err)
@@ -221,18 +200,18 @@ func TestEngine(t *testing.T) {
 		t.Fatalf("unlock: %v", err)
 	}
 
-	dav.kill()
+	engFault(t, base, "serve", faultTransport)
 	if _, err := e.Snapshots(ctx); exitcode.Code(err) != exitcode.Transport {
-		t.Fatalf("stand-in down: code %d (%v), want Transport", exitcode.Code(err), err)
+		t.Fatalf("remote down: code %d (%v), want Transport", exitcode.Code(err), err)
 	}
+	engFault(t, base, "serve", "")
 
-	if os.Getenv("IXO_SLOW") == "" {
-		t.Log("skipping mid-upload kill (restic retries ~20 min); set IXO_SLOW=1 and -timeout 40m")
-		return
-	}
-	dav = engStartStandIn(t, e.Rclone, remote, addr, "ixo", "ixo-test-pass")
-	go func() { time.Sleep(5 * time.Second); dav.kill() }()
+	// rclone dies mid-upload: restic sees its stdio close and stops at once
+	go func() {
+		time.Sleep(2 * time.Second)
+		_ = exec.Command("pkill", "-KILL", "-f", base+"/bin/rclone.real serve restic").Run()
+	}()
 	if _, err := slow.Backup(ctx, engine.BackupOpts{Host: "nas", Paths: []string{src}}, nil); exitcode.Code(err) != exitcode.Transport {
-		t.Fatalf("stand-in killed mid-upload: code %d (%v), want Transport", exitcode.Code(err), err)
+		t.Fatalf("rclone killed mid-upload: code %d (%v), want Transport", exitcode.Code(err), err)
 	}
 }

@@ -8,7 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -17,8 +17,6 @@ import (
 	"github.com/NGarate/internxt-offsite/internal/config"
 	"github.com/NGarate/internxt-offsite/internal/engine"
 )
-
-const runPass = "ixo-e2e-pass"
 
 // runCLI runs the built internxt-offsite binary against one base_dir.
 type runCLI struct {
@@ -94,9 +92,9 @@ type = "none"
 `)
 }
 
-// runSetup builds the binary and lays out base_dir like production, with a
-// fake docker on PATH and the proxy URL pointed at addr.
-func runSetup(t *testing.T, addr string) (*runCLI, string, string) {
+// runSetup builds the binary and lays out base_dir like production, with
+// inxt: an alias of the returned remote dir behind the fault wrapper (engRemote).
+func runSetup(t *testing.T) (*runCLI, string, string, string) {
 	t.Helper()
 	dir := t.TempDir()
 	base, src := filepath.Join(dir, "base"), filepath.Join(dir, "src")
@@ -104,33 +102,21 @@ func runSetup(t *testing.T, addr string) (*runCLI, string, string) {
 	if out, err := exec.Command("go", "build", "-o", bin, "github.com/NGarate/internxt-offsite/cmd/internxt-offsite").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
 	}
-	fake := filepath.Join(dir, "fakebin")
-	docker, err := filepath.Abs("../../internal/transport/testdata/docker")
+	// a copy, not a symlink: doctor and install refuse tool binaries that resolve outside base_dir
+	data, err := os.ReadFile(engTool(t, "restic"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(fake, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(docker, filepath.Join(fake, "docker")); err != nil {
-		t.Fatal(err)
-	}
-	// copies, not symlinks: doctor and install refuse tool binaries that resolve outside base_dir
-	for _, b := range []string{"restic", "rclone"} {
-		data, err := os.ReadFile(engTool(t, b))
-		if err != nil {
-			t.Fatal(err)
-		}
-		runWrite(t, filepath.Join(base, "bin", b), string(data), 0o755)
-	}
+	runWrite(t, filepath.Join(base, "bin", "restic"), string(data), 0o755)
+	remote := engRemote(t, base)
 	runWrite(t, filepath.Join(base, "secrets", "restic.pw"), "ixo-e2e-restic\n", 0o600)
-	runWrite(t, filepath.Join(base, "secrets", "webdav.pw"), runPass+"\n", 0o600)
+	// doctor's requiredSecrets still wants these two (M6 drops them)
+	runWrite(t, filepath.Join(base, "secrets", "webdav.pw"), "ixo-e2e-pass\n", 0o600)
 	runWrite(t, filepath.Join(base, "secrets", "internxt.env"), "INXT_USER=none\n", 0o600)
-	runWrite(t, filepath.Join(base, "proxy-home", "config.webdav.inxt"), `{"host":"0.0.0.0","customAuth":true,"deleteFilesPermanently":false}`, 0o600)
 	runWrite(t, filepath.Join(base, "etc", "hooks", "pre.sh"), `#!/bin/sh
 echo pre >>"$STATE_DIR/hooks.log"
 [ -e "$STATE_DIR/pre-fail" ] && { echo "pre: told to fail"; exit 1; }
-[ -e "$STATE_DIR/pre-kill" ] && kill "$(cat "$STATE_DIR/pre-kill")"
+[ -e "$STATE_DIR/pre-fault" ] && cp "$STATE_DIR/pre-fault" "$BASE_DIR/fault/serve"
 exit 0
 `, 0o700)
 	runWrite(t, filepath.Join(base, "etc", "hooks", "post.sh"), "#!/bin/sh\necho \"post $HOOK_RESULT\" >>\"$STATE_DIR/hooks.log\"\n", 0o700)
@@ -142,15 +128,10 @@ exit 0
 	engWriteTree(t, filepath.Join(src, "crit"), map[string]int{"db.dump": 2 << 20, "env/.env": 120})
 	engWriteTree(t, filepath.Join(src, "main"), map[string]int{"photos/a.jpg": 1 << 20, "photos/b.jpg": 300 << 10, "x": 0})
 	env := append(os.Environ(),
-		"PATH="+fake+":"+os.Getenv("PATH"),
-		"FAKE_DOCKER_LOG="+filepath.Join(dir, "docker.log"),
-		`FAKE_DOCKER_PS={"Service":"inxt-webdav","State":"running","Health":"healthy"}`,
-		// one canned answer serves both CLI probes of doctor: list and config
-		`FAKE_DOCKER_OUT={"success":true,"list":{"folders":[],"files":[]},"config":{"Used space":"1.00 GB","Available space":"10.00 TB"}}`,
-		"INTERNXT_OFFSITE_PROXY_URL=http://"+addr+"/",
+		"INTERNXT_OFFSITE_REMOTE_TYPE=alias",
 		"INTERNXT_OFFSITE_WATCHDOG=1s,10s",
 	)
-	return &runCLI{t: t, bin: bin, cfg: cfg, env: env}, base, src
+	return &runCLI{t: t, bin: bin, cfg: cfg, env: env}, base, src, remote
 }
 
 func runExpect(t *testing.T, step string, code int, out string, wantCode int, wantOut ...string) {
@@ -174,19 +155,13 @@ func runHooksLog(t *testing.T, base string) string {
 
 func TestRun(t *testing.T) {
 	ctx := context.Background()
-	addr := engFreeAddr(t)
-	x, base, src := runSetup(t, addr)
-	remote := t.TempDir()
-	dav := engStartStandIn(t, filepath.Join(base, "bin", "rclone"), remote, addr, "offsite", runPass)
+	x, base, src, _ := runSetup(t)
 	state := filepath.Join(base, "state")
 
 	code, out := x.run("doctor")
 	runExpect(t, "doctor before init", code, out, 1, "OK    restic: 0.19.1", "OK    rclone: 1.76.0",
-		"OK    proxy: running (healthy)", "OK    proxy config:", "OK    entitlement:", "OK    quota: 1.0 GiB used of 10240.0 GiB (0%)",
+		"OK    rclone conf: mode 0600, [inxt] type = alias", "OK    login: inxt: lists", "OK    quota: 1.0 GiB used of 10240.0 GiB (0%)",
 		"FAIL  repo crit: not initialised: run internxt-offsite init crit")
-	if fi, err := os.Stat(filepath.Join(base, "secrets", "rclone.conf")); err != nil || fi.Mode().Perm() != 0o600 {
-		t.Fatalf("rclone.conf: %v %v", fi, err)
-	}
 	for _, r := range []string{"crit", "main"} {
 		code, out = x.run("init", r)
 		runExpect(t, "init "+r, code, out, 0, "initialised")
@@ -259,47 +234,50 @@ func TestRun(t *testing.T) {
 		t.Fatalf("hooks.log after SIGTERM = %q", log)
 	}
 
-	// a marker left by a network outage while WebDAV answers again: the run goes on
-	marker := filepath.Join(state, "proxy", "AUTH_FAILED")
-	runWrite(t, marker, "AUTH_FAILED test marker\n", 0o600)
-	code, out = x.run("run", "crit")
-	runExpect(t, "run with a stale AUTH_FAILED", code, out, 0, "OK    set crit: snapshot")
-
-	// AUTH_FAILED with no WebDAV (the entrypoint idles after a failed login) returns 14
-	dav.kill()
-	code, out = x.run("run", "crit")
-	runExpect(t, "run with AUTH_FAILED", code, out, 14, "AUTH_FAILED test marker")
-	code, out = x.run("proxy", "status")
-	runExpect(t, "proxy status with AUTH_FAILED", code, out, 14, "inxt-webdav: running (healthy)")
-	code, out = x.run("doctor")
-	runExpect(t, "doctor with AUTH_FAILED", code, out, 14, "WARN  auth: AUTH_FAILED test marker", "FAIL  proxy: proxy: AUTH_FAILED test marker", "SKIP  repo crit")
-	_ = os.Remove(marker)
-	dav = engStartStandIn(t, filepath.Join(base, "bin", "rclone"), remote, addr, "offsite", runPass)
-
-	// proxy killed during the run: the set fails as transport (10) and the rest is skipped
-	runWrite(t, filepath.Join(state, "pre-kill"), strconv.Itoa(dav.cmd.Process.Pid), 0o600)
+	// a rejected login stops the run before any set is prepared: 14, no pre hook, and the fix in the output
+	engFault(t, base, "lsjson", faultAuth)
 	code, out = x.run("run")
-	runExpect(t, "run with proxy killed", code, out, 10, "OK    set crit: snapshot", "FAIL  set main: restic backup: transport failure", "SKIP  set empty: run aborted")
-	_ = os.Remove(filepath.Join(state, "pre-kill"))
-	dav.kill()
+	runExpect(t, "run with a rejected login", code, out, 14, "rclone config reconnect inxt:")
+	if log := runHooksLog(t, base); log != "" {
+		t.Fatalf("hooks.log after a rejected login = %q, want no hook run", log)
+	}
+	code, out = x.run("doctor")
+	runExpect(t, "doctor with a rejected login", code, out, 14, "FAIL  login: rclone lsjson: Internxt login failed", "SKIP  repo crit: login failed")
+	code, out = x.run("init", "crit") // init and the manual actions stop at the same preflight
+	runExpect(t, "init with a rejected login", code, out, 14, "rclone config reconnect inxt:")
+	code, out = x.run("verify")
+	runExpect(t, "verify with a rejected login", code, out, 14, "FAIL  remote: rclone lsjson: Internxt login failed")
+	engFault(t, base, "lsjson", "")
+	engFault(t, base, "cat", faultAuth)
+	code, out = x.run("run", "crit")
+	runExpect(t, "read-back with a rejected login", code, out, 14, "FAIL  repo crit read-back", "rclone config reconnect inxt:")
+	engFault(t, base, "cat", "")
 
-	// proxy killed mid-upload: restic and rclone alone retry 20-45 min; the watchdog stops them
-	dav = engStartStandIn(t, filepath.Join(base, "bin", "rclone"), remote, addr, "offsite", runPass)
+	// the remote goes down during the run: the set fails as transport (10) and the rest is skipped
+	runWrite(t, filepath.Join(state, "pre-fault"), faultTransport, 0o600)
+	code, out = x.run("run")
+	runExpect(t, "run with the remote down", code, out, 10, "OK    set crit: snapshot", "FAIL  set main: restic backup: transport failure", "SKIP  set empty: run aborted")
+	_ = os.Remove(filepath.Join(state, "pre-fault"))
+	engFault(t, base, "serve", "")
+
+	// the remote stops answering mid-upload: restic and rclone alone retry 20-45 min; the watchdog stops them.
+	// restic still uploads here, so a 3 s threshold trips well inside the 16 s upload.
 	runHooksLog(t, base) // so the wait below sees this run's pre hook
 	cmd = x.cmd(slowCfg, "run", "main")
-	var killOut strings.Builder
-	cmd.Stdout, cmd.Stderr = &killOut, &killOut
+	cmd.Env = append(slices.Clip(x.env), "INTERNXT_OFFSITE_WATCHDOG=1s,3s") // the last value wins
+	var downOut strings.Builder
+	cmd.Stdout, cmd.Stderr = &downOut, &downOut
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
 	runWaitFor(t, filepath.Join(state, "hooks.log"), "pre")
-	time.Sleep(3 * time.Second)
-	dav.kill()
+	engFault(t, base, "lsjson", faultTransport)
 	start = time.Now()
 	err = cmd.Wait()
-	t.Logf("proxy killed mid-upload: exit after %s\n%s", time.Since(start), killOut.String())
-	if !errors.As(err, &ee) || ee.ExitCode() != 10 || !strings.Contains(killOut.String(), "watchdog: proxy unreachable") {
-		t.Fatalf("proxy killed mid-upload: %v, want exit 10 from the watchdog", err)
+	engFault(t, base, "lsjson", "")
+	t.Logf("remote down mid-upload: exit after %s\n%s", time.Since(start), downOut.String())
+	if !errors.As(err, &ee) || ee.ExitCode() != 10 || !strings.Contains(downOut.String(), "watchdog: remote unreachable for 3s (rclone lsjson:") {
+		t.Fatalf("remote down mid-upload: %v, want exit 10 from the watchdog", err)
 	}
 }
 

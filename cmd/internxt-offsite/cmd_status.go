@@ -16,12 +16,11 @@ import (
 	"github.com/NGarate/internxt-offsite/internal/schedule"
 	"github.com/NGarate/internxt-offsite/internal/seed"
 	"github.com/NGarate/internxt-offsite/internal/state"
-	"github.com/NGarate/internxt-offsite/internal/transport"
 	"github.com/NGarate/internxt-offsite/internal/tripwire"
 	"github.com/NGarate/internxt-offsite/internal/verify"
 )
 
-// quotaTimeout bounds the one live probe; status must answer when the proxy is down.
+// quotaTimeout bounds the one live probe; status must answer when the remote is down.
 const quotaTimeout = 30 * time.Second
 
 func cmdStatus(c *config.Config, args []string) error {
@@ -36,7 +35,7 @@ func cmdStatus(c *config.Config, args []string) error {
 	return status(ctx, c, os.Stdout)
 }
 
-// status prints local state only, plus the quota from the running proxy.
+// status prints local state only, plus the live quota (rclone about).
 // It names sets and repos but never secrets or URLs.
 func status(ctx context.Context, c *config.Config, w io.Writer) error {
 	base := c.General.BaseDir
@@ -100,15 +99,11 @@ func status(ctx context.Context, c *config.Config, w io.Writer) error {
 	}
 	fmt.Fprintf(w, "  orphan budget: %.1f GiB estimated in cut tranches (freed by the first prune)\n", gibs(orphans))
 
-	// shortcut: quota from the running proxy or the newest report; add a cached probe if status must work offline with fresh numbers.
-	p, err := newProxy(c)
+	// shortcut: quota from a live rclone about or the newest report; add a cached probe if status must work offline with fresh numbers.
+	u, err := newRemote(c).Usage(ctx)
 	if err == nil {
-		var u transport.Usage
-		if u, err = p.ConfigUsage(ctx); err == nil {
-			fmt.Fprintf(w, "quota: %.1f of %.1f GiB used (%d%%)\n", gibs(u.Used), gibs(u.Limit), percent(u.Used, u.Limit))
-		}
-	}
-	if err != nil {
+		fmt.Fprintf(w, "quota: %.1f of %.1f GiB used (%d%%)\n", gibs(u.Used), gibs(u.Limit), percent(u.Used, u.Limit))
+	} else {
 		if q := reports.quota; q != nil {
 			fmt.Fprintf(w, "quota: %.1f of %.1f GiB used (%d%%) at %s; live probe failed\n", gibs(q.Quota.Used), gibs(q.Quota.Limit), percent(q.Quota.Used, q.Quota.Limit), when(q.End))
 		} else {

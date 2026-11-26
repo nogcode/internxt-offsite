@@ -16,6 +16,7 @@ import (
 	"github.com/NGarate/internxt-offsite/internal/retention"
 	"github.com/NGarate/internxt-offsite/internal/seed"
 	"github.com/NGarate/internxt-offsite/internal/sets"
+	"github.com/NGarate/internxt-offsite/internal/transport"
 	"github.com/NGarate/internxt-offsite/internal/tripwire"
 )
 
@@ -43,7 +44,7 @@ var terminal = func() (io.ReadWriteCloser, error) { return os.OpenFile("/dev/tty
 
 // confirmAt asks at tty, echoed, for the phrase "forget <set> <removed>"; anything else or EOF declines.
 func confirmAt(ctx context.Context, tty io.ReadWriteCloser) func(config.Set, int, int) bool {
-	// Ctrl-C at the prompt: the read fails and declines, so the run lock and the proxy are let go
+	// Ctrl-C at the prompt: the read fails and declines, so the run lock is let go
 	context.AfterFunc(ctx, func() { _ = tty.Close() })
 	r := bufio.NewReader(tty)
 	return func(s config.Set, removed, kept int) bool {
@@ -154,7 +155,7 @@ func retentionAction(ctx context.Context, e *env, forget bool, repack string, co
 // auditTripwire runs tripwire.Audit with the live probes of every repo, prints
 // its alerts and hits and records the block reasons in the report.
 func auditTripwire(ctx context.Context, e *env) (tripwire.Result, error) {
-	c, p := e.c, e.proxy
+	c := e.c
 	res, err := tripwire.Audit(ctx, tripwire.Deps{
 		Config:    c,
 		Host:      backupHost,
@@ -174,9 +175,10 @@ func auditTripwire(ctx context.Context, e *env) (tripwire.Result, error) {
 			ids, err := e.List(ctx, "packs")
 			return len(ids), err
 		},
-		Usage:       p.ConfigUsage,
-		Trash:       p.TrashList,
-		CheckConfig: p.CheckConfig,
+		Usage: e.remote.Usage,
+		// rclone deletes for good, so there is no trash and no proxy delete mode to check (M5 drops both)
+		Trash:       func(context.Context) (transport.Listing, error) { return transport.Listing{}, nil },
+		CheckConfig: func() error { return nil },
 	})
 	e.report.Tripwire = res.Reasons
 	for _, a := range res.Alerts {

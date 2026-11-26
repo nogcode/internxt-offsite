@@ -45,20 +45,12 @@ func escrowExport(ctx context.Context, c *config.Config, out string) error {
 	if len(c.Escrow.Recipients) == 0 {
 		return usageError("escrow export: escrow.recipients is empty (add them with config)")
 	}
-	// the remote config and keys/* are read through the proxy; the run lock keeps a tick from stopping it mid-fetch
+	// the repo config and keys/* are read with rclone under the run lock, like every other remote access
 	lock, err := schedule.Acquire(c.General.BaseDir)
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
-	e, err := newEnv(c, os.Stdout)
-	if err != nil {
-		return err
-	}
-	defer e.stopProxy(ctx, false)
-	if err := e.up(ctx); err != nil {
-		return err
-	}
 	path, sum, err := escrow.Export(ctx, c, out, escrow.TerminalPrompt)
 	if err != nil {
 		return err

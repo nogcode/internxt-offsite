@@ -13,7 +13,6 @@ import (
 	"github.com/NGarate/internxt-offsite/internal/config"
 	"github.com/NGarate/internxt-offsite/internal/engine"
 	"github.com/NGarate/internxt-offsite/internal/exitcode"
-	"github.com/NGarate/internxt-offsite/internal/transport"
 )
 
 func TestParseVersion(t *testing.T) {
@@ -145,69 +144,47 @@ func TestAborts(t *testing.T) {
 	}
 }
 
-func TestNewProxyURL(t *testing.T) {
-	c := config.Default()
-	c.General.BaseDir = "/base"
-	for u, ok := range map[string]bool{
-		"":                                 true,
-		"http://127.0.0.1:41234/":          true,
-		"http://example.com:80/":           false,
-		"http://127.0.0.1:3005":            false,
-		"http://127.0.0.1:80@example.com/": false,
-		"http://u:p@127.0.0.1:3005/":       false,
-		"http://127.0.0.1:3005/x/":         false,
-		"http://127.0.0.1:3005/?a=b":       false,
-		"http://127.0.0.1:3005/#f":         false,
-		"https://127.0.0.1:3005/":          false,
-		"http://127.0.0.1:0/":              false,
-		"http://127.0.0.1:99999/":          false,
-		"http://127.0.0.1:/":               false,
-		"http://127.0.0.1.example.com:1/":  false,
-	} {
-		t.Setenv(proxyURLEnv, u)
-		p, err := newProxy(c)
-		if (err == nil) != ok {
-			t.Errorf("%q: %v", u, err)
-		}
-		if err == nil && u != "" && p.URL != u {
-			t.Errorf("%q: URL = %q", u, p.URL)
-		}
-	}
-}
-
-func TestAccountChecks(t *testing.T) {
-	docker, err := filepath.Abs("../../internal/transport/testdata/docker")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("FAKE_DOCKER_LOG", filepath.Join(t.TempDir(), "docker.log"))
-	p := &transport.Proxy{Docker: docker}
+func TestRemoteChecks(t *testing.T) {
+	about := `{"total":1099511627776,"used":549755813888,"free":549755813888}`
 	tests := []struct {
-		name, out, rc string
-		worst         int
-		want          []string
+		name, conf, out, stderr string
+		rc                      int
+		login                   bool
+		worst                   int
+		want                    []string
 	}{
-		{"ok", `{"success":true,"config":{"Used space":"512.00 GB","Available space":"1.00 TB"},"list":{}}`, "0", exitcode.OK,
-			[]string{"OK    entitlement:", "OK    quota: 512.0 GiB used of 1024.0 GiB (50%)"}},
-		{"revoked", `{"success":false,"message":"Payment required"}`, "1", exitcode.Auth,
-			[]string{"FAIL  entitlement: internxt list failed: Payment required", "FAIL  quota:"}},
-		{"docker exec fails", "", "1", exitcode.Transport, []string{"FAIL  entitlement: internxt list:"}},
-		{"usage not fetched", `{"success":true,"config":{"Used space":"-","Available space":"1.00 TB"},"list":{}}`, "0", exitcode.Fail,
-			[]string{"OK    entitlement:", `FAIL  quota: internxt config: used space: unparsable size "-"`}},
-		{"zero limit", `{"success":true,"config":{"Used space":"0 B","Available space":"0 B"},"list":{}}`, "0", exitcode.Fail,
-			[]string{"FAIL  quota: internxt config: plan limit is 0 bytes"}},
+		{"ok", "[inxt]\ntype = internxt\n", about, "", 0, true, exitcode.OK,
+			[]string{"OK    rclone conf: mode 0600, [inxt] type = internxt\n", "OK    login: inxt: lists\n", "OK    quota: 512.0 GiB used of 1024.0 GiB (50%)\n"}},
+		{"expired login", "[inxt]\ntype = internxt\n", "", authErr, 1, false, exitcode.Auth,
+			[]string{`FAIL  login: rclone lsjson: Internxt login failed: run "rclone config reconnect inxt:"`}},
+		{"network down", "[inxt]\ntype = internxt\n", "", transportErr, 1, false, exitcode.Transport,
+			[]string{"FAIL  login: rclone lsjson: exit status 1\n"}},
+		{"zero limit", "[inxt]\ntype = internxt\n", `{"total":0,"used":0}`, "", 0, true, exitcode.Fail,
+			[]string{"FAIL  quota: rclone about: plan limit is 0 bytes"}},
+		{"not the native remote", "[inxt]\ntype = webdav\n", about, "", 0, true, exitcode.Fail,
+			[]string{"is not type = internxt", "OK    login:"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("FAKE_DOCKER_OUT", tt.out)
-			t.Setenv("FAKE_DOCKER_RC", tt.rc)
+			r := fakeRemote(t, tt.out, tt.stderr, tt.rc)
+			if err := os.MkdirAll(filepath.Dir(r.Conf), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(r.Conf, []byte(tt.conf), 0o600); err != nil {
+				t.Fatal(err)
+			}
 			var b bytes.Buffer
 			k := &checks{w: &b}
-			accountChecks(context.Background(), k, p)
+			if got := remoteChecks(context.Background(), k, r); got != tt.login {
+				t.Errorf("login ok = %v", got)
+			}
 			for _, w := range tt.want {
 				if !strings.Contains(b.String(), w) {
 					t.Errorf("output lacks %q:\n%s", w, b.String())
 				}
+			}
+			if !tt.login && strings.Contains(b.String(), "quota") {
+				t.Errorf("quota probed without a login:\n%s", b.String())
 			}
 			if k.worst != tt.worst {
 				t.Errorf("worst = %d, want %d", k.worst, tt.worst)
@@ -228,24 +205,5 @@ func TestWorse(t *testing.T) {
 		if got := worse(tt.a, tt.b); got != tt.want {
 			t.Errorf("worse(%d, %d) = %d, want %d", tt.a, tt.b, got, tt.want)
 		}
-	}
-}
-
-// A stale AUTH_FAILED marker while docker is down is a transport problem, not an auth one.
-func TestDoctorDockerDown(t *testing.T) {
-	t.Setenv("PATH", t.TempDir()) // no docker
-	c := config.Default()
-	c.General.BaseDir = t.TempDir()
-	if err := os.MkdirAll(filepath.Join(c.General.BaseDir, "state", "proxy"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(c.General.BaseDir, "state", "proxy", "AUTH_FAILED"), []byte("AUTH_FAILED old\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	var b bytes.Buffer
-	err := doctor(context.Background(), c, &b)
-	if exitcode.Code(err) != exitcode.Transport || !strings.Contains(b.String(), "FAIL  proxy: docker compose ps") ||
-		!strings.Contains(b.String(), "WARN  auth: AUTH_FAILED old") || strings.Contains(b.String(), "FAIL  auth") {
-		t.Errorf("doctor = %v:\n%s", err, b.String())
 	}
 }
