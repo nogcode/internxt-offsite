@@ -24,4 +24,4 @@ tools:
 	scripts/dev-tools.sh
 
 integration:
-	PATH="$(CURDIR)/.tools/bin:$(PATH)" go test -tags integration -timeout 30m ./test/integration/... ./internal/verify/
+	PATH="$(CURDIR)/.tools/bin:$(PATH)" go test -tags integration -timeout 30m ./test/integration/... ./internal/verify/ ./internal/transport/

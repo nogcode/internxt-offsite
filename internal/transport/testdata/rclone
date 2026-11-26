@@ -1,0 +1,8 @@
+#!/bin/sh
+# Fake rclone for tests: logs argv and env, prints canned output.
+echo "$*" >>"$FAKE_RCLONE_LOG"
+env | sort >>"$FAKE_RCLONE_LOG"
+printf '%s' "${FAKE_RCLONE_OUT:-}"
+printf '%s' "${FAKE_RCLONE_ERR:-}" >&2
+[ -n "${FAKE_RCLONE_SLEEP:-}" ] && exec sleep "$FAKE_RCLONE_SLEEP"
+exit "${FAKE_RCLONE_RC:-0}"
