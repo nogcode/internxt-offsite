@@ -427,6 +427,8 @@ func (x *runState) tripwire(ctx context.Context) {
 		x.note("WARN", "tripwire", fmt.Sprintf("forget and prune blocked: %s; investigate, then touch %s/state/tripwire.ack",
 			strings.Join(res.Reasons, "; "), x.c.General.BaseDir))
 		code = exitcode.Tripwire
+	case res.Incomplete != nil: // the WARN lines name the failed listing
+		code = exitcode.Fail
 	}
 	x.ping(ctx, notify.CheckTripwire, code)
 }

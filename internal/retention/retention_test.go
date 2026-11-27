@@ -53,7 +53,17 @@ func calls(t *testing.T, dir string) []string {
 
 func ok() bool { return false }
 
-var good = Guard{SeedComplete: true, Blocked: ok}
+func green(string) error { return nil }
+
+var good = Guard{SeedComplete: true, Blocked: ok, Verified: green}
+
+// red is a repo whose last read-data subset failed.
+var red = Guard{SeedComplete: true, Blocked: ok, Verified: func(repo string) error {
+	if repo != "crit" {
+		panic("verified asked for repo " + repo)
+	}
+	return errors.New("the last read-data subset 1/4 failed")
+}}
 
 const dryDefault = "forget --dry-run --json --group-by host,paths --tag crit --keep-daily 14 --keep-weekly 4 --keep-monthly 12 --keep-yearly 2 --keep-tag pre-upgrade"
 
@@ -79,10 +89,12 @@ func TestForget(t *testing.T) {
 		calls   []string
 		removed []string
 	}{
-		{name: "seed not complete", set: set, guard: Guard{Blocked: ok}, code: exitcode.Fail, errHas: "seed"},
-		{name: "no tripwire", set: set, guard: Guard{SeedComplete: true}, code: exitcode.Fail, errHas: "tripwire"},
-		{name: "tripwire blocked", set: set, guard: Guard{SeedComplete: true, Blocked: func() bool { return true }},
+		{name: "seed not complete", set: set, guard: Guard{Blocked: ok, Verified: green}, code: exitcode.Fail, errHas: "seed"},
+		{name: "no tripwire", set: set, guard: Guard{SeedComplete: true, Verified: green}, code: exitcode.Fail, errHas: "tripwire"},
+		{name: "no verification", set: set, guard: Guard{SeedComplete: true, Blocked: ok}, code: exitcode.Fail, errHas: "verification"},
+		{name: "tripwire blocked", set: set, guard: Guard{SeedComplete: true, Blocked: func() bool { return true }, Verified: green},
 			code: exitcode.Tripwire, errHas: "blocked"},
+		{name: "last subset failed", set: set, guard: red, code: exitcode.Fail, errHas: "repo crit refused: nothing is deleted until a structural check and a read-data subset have passed: the last read-data subset 1/4 failed"},
 		{name: "nothing matches", set: set, guard: good, calls: []string{"unlock", dryDefault}},
 		{name: "nothing to remove", set: set, guard: good, files: map[string]string{"forget.out": `[{"keep":[{"id":"k1"}],"remove":null}]`},
 			calls: []string{"unlock", dryDefault}},
@@ -109,6 +121,9 @@ func TestForget(t *testing.T) {
 			res, err := Forget(context.Background(), e, base, tt.set, config.Default().Retention.Default, tt.guard, tt.confirm)
 			if exitcode.Code(err) != tt.code || (err != nil && !strings.Contains(err.Error(), tt.errHas)) {
 				t.Fatalf("err = %v (code %d), want code %d containing %q", err, exitcode.Code(err), tt.code, tt.errHas)
+			}
+			if errors.Is(err, ErrUnverified) != (tt.name == "last subset failed") { // the monthly maintenance skips on it
+				t.Errorf("errors.Is(%v, ErrUnverified) wrong", err)
 			}
 			if got := calls(t, dir); !slices.Equal(got, tt.calls) {
 				t.Errorf("calls =\n%q\nwant\n%q", got, tt.calls)
@@ -178,8 +193,9 @@ func TestPrune(t *testing.T) {
 		code  int
 		calls []string
 	}{
-		{name: "seed not complete", guard: Guard{Blocked: ok}, code: exitcode.Fail},
-		{name: "tripwire blocked", guard: Guard{SeedComplete: true, Blocked: func() bool { return true }}, code: exitcode.Tripwire},
+		{name: "seed not complete", guard: Guard{Blocked: ok, Verified: green}, code: exitcode.Fail},
+		{name: "tripwire blocked", guard: Guard{SeedComplete: true, Blocked: func() bool { return true }, Verified: green}, code: exitcode.Tripwire},
+		{name: "not verified", guard: red, code: exitcode.Fail},
 		{name: "delete-only after unlock", guard: good, calls: []string{"unlock", "prune --max-repack-size 0"}},
 		{name: "prune fails", guard: good, files: map[string]string{"prune.exit": "1"}, code: exitcode.Fail,
 			calls: []string{"unlock", "prune --max-repack-size 0"}},

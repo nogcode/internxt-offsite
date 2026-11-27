@@ -395,9 +395,52 @@ func openAppend(path string) (*os.File, error) {
 // Check runs restic check --with-cache: metadata consistency, not content.
 // It goes through the append-only profile; its exclusive lock works there
 // because serve restic --append-only still lets restic delete its own lock.
+// The outcome goes to state/check-<repo>.json for Green.
 func (r *Repo) Check(ctx context.Context) error {
-	if _, err := r.Engine.Check(ctx, "--with-cache"); err != nil {
-		return fmt.Errorf("check %s: %w", r.Name, err)
+	_, err := r.Engine.Check(ctx, "--with-cache")
+	if err != nil {
+		err = fmt.Errorf("check %s: %w", r.Name, err)
 	}
-	return nil
+	if werr := state.Write(r.checkPath(), checked{Time: time.Now().UTC(), OK: err == nil}); werr != nil {
+		return errors.Join(err, werr)
+	}
+	return err
+}
+
+// checked is state/check-<repo>.json: the repo's last structural check.
+type checked struct {
+	Time time.Time `json:"time"`
+	OK   bool      `json:"ok"`
+}
+
+func (r *Repo) checkPath() string { return filepath.Join(r.StateDir, "check-"+r.Name+".json") }
+
+// Green returns nil when the repo's last structural check and its last
+// read-data subset (state/verify-subsets.tsv) both passed, else why not;
+// none recorded is not green.
+func (r *Repo) Green() error {
+	var c checked
+	if err := state.Read(r.checkPath(), &c); err != nil {
+		return err
+	}
+	switch {
+	case c.Time.IsZero():
+		return errors.New("no structural check recorded")
+	case !c.OK:
+		return fmt.Errorf("the last structural check failed (%s)", c.Time.Format(time.RFC3339))
+	}
+	es, err := readEntries(r.subsetsPath())
+	if err != nil {
+		return err
+	}
+	for _, e := range slices.Backward(es) {
+		if e.repo != r.Name {
+			continue
+		}
+		if !e.ok {
+			return fmt.Errorf("the last read-data subset %d/%d failed (%s)", e.n, e.t, e.at.Format(time.RFC3339))
+		}
+		return nil
+	}
+	return errors.New("no read-data subset recorded")
 }

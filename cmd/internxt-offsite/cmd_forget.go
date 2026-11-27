@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/NGarate/internxt-offsite/internal/config"
 	"github.com/NGarate/internxt-offsite/internal/engine"
@@ -16,8 +17,8 @@ import (
 	"github.com/NGarate/internxt-offsite/internal/retention"
 	"github.com/NGarate/internxt-offsite/internal/seed"
 	"github.com/NGarate/internxt-offsite/internal/sets"
-	"github.com/NGarate/internxt-offsite/internal/transport"
 	"github.com/NGarate/internxt-offsite/internal/tripwire"
+	"github.com/NGarate/internxt-offsite/internal/verify"
 )
 
 func cmdForget(c *config.Config, args []string) error {
@@ -79,18 +80,27 @@ func maintenanceAction(ctx context.Context, e *env) int {
 
 // retentionAction audits the tripwire, then forgets every set and/or prunes
 // every repo that has sets with --max-repack-size repack ("": no prune). A
-// block skips all deletes with exit 13. Before seed-complete nothing is
-// deleted: a failure when strict, else a skip. confirm is retention.Forget's.
+// block skips all deletes with exit 13, an incomplete audit with the exit
+// code of the failed listing.
+// Before seed-complete nothing is deleted: a failure when strict, else a
+// skip. A repo whose last structural check or read-data subset is not green
+// always fails: unlike the seed, that needs the operator. After a repacking prune the packs it wrote are read back; a
+// read-back that fails ends the action.
+// confirm is retention.Forget's.
 func retentionAction(ctx context.Context, e *env, forget bool, repack string, confirm func(config.Set, int, int) bool, strict bool) int {
 	k := &checks{w: e.w}
 	base := e.c.General.BaseDir
 	// the audit comes first: a forged snapshot's unverified packs must not hide it behind the seed check
 	res, err := auditTripwire(ctx, e)
-	if err == nil && res.Blocked {
+	switch {
+	case err != nil:
+	case res.Blocked:
 		err = &exitcode.Error{Code: exitcode.Tripwire, Err: fmt.Errorf(
 			"deletes blocked: %s; investigate, then touch %s/state/tripwire.ack", strings.Join(res.Reasons, "; "), base)}
+	case res.Incomplete != nil: // its class decides the exit code: tick retries a transport failure
+		err = &exitcode.Error{Code: exitcode.Code(res.Incomplete), Err: errors.New("audit incomplete: a snapshot or pack listing failed; nothing is deleted until every recorded snapshot and pack can be checked")}
 	}
-	if !k.report("tripwire", "no foreign snapshots, disappearances or repo files in the trash", err) {
+	if !k.report("tripwire", "recorded snapshots and packs still there, no foreign snapshots", err) {
 		e.report.Error = err.Error()
 		return k.worst
 	}
@@ -106,7 +116,14 @@ func retentionAction(ctx context.Context, e *env, forget bool, repack string, co
 		k.report("seed", "", errors.New("not complete: nothing is deleted until every set is seed-complete and every pack read back"))
 		return k.worst
 	}
-	g := retention.Guard{SeedComplete: true, Blocked: func() bool { b, _ := tripwire.Blocked(base); return b }}
+	g := retention.Guard{SeedComplete: true, Blocked: func() bool { b, _ := tripwire.Blocked(base); return b },
+		Verified: func(repo string) error {
+			r, err := verify.New(e.c, repo)
+			if err != nil {
+				return err
+			}
+			return r.Green()
+		}}
 	ordered, _ := sets.Resolve(e.c) // all sets: no names to reject
 	if forget {
 		for _, s := range ordered {
@@ -138,6 +155,10 @@ func retentionAction(ctx context.Context, e *env, forget bool, repack string, co
 			}
 			continue
 		}
+		// a rewrite that did not read back clean: no other repo is rewritten on the same remote
+		if repack != "0" && readBackRepack(ctx, e, k, repo) != nil {
+			return k.worst
+		}
 		// the unused-space review (plan §11 quarterly), cheap enough to print after every prune
 		pct, high, err := retention.Unused(ctx, eng)
 		switch {
@@ -150,6 +171,28 @@ func retentionAction(ctx context.Context, e *env, forget bool, repack string, co
 		}
 	}
 	return k.worst
+}
+
+// readBackRepack reads back what a repacking prune wrote: the packs it
+// replaced are deleted for good. Seed-complete means every older pack was read
+// back, so the unverified packs are the prune's, plus its new index files.
+func readBackRepack(ctx context.Context, e *env, k *checks, repo string) error {
+	r, err := verify.New(e.c, repo)
+	var rb *verify.ReadBackResult
+	if err == nil {
+		rb, err = r.ReadBack(ctx, false, time.Now())
+	}
+	if verify.Critical(err) {
+		k.note("CRIT", "repo "+repo, fmt.Sprintf("%d remote file(s) written by the repacking prune do not match their sha256 name: %s; "+
+			"the packs they replaced are already deleted for good: run \"restic repair packs\" on them, then a new run",
+			len(rb.Mismatches), strings.Join(rb.Mismatches, ", ")))
+	}
+	detail := ""
+	if rb != nil {
+		detail = fmt.Sprintf("%d packs and %d index/snapshot files match", rb.Packs, rb.Meta)
+	}
+	k.report("repo "+repo+" read-back after repack", detail, err)
+	return err
 }
 
 // auditTripwire runs tripwire.Audit with the live probes of every repo, prints
@@ -176,9 +219,6 @@ func auditTripwire(ctx context.Context, e *env) (tripwire.Result, error) {
 			return len(ids), err
 		},
 		Usage: e.remote.Usage,
-		// rclone deletes for good, so there is no trash and no proxy delete mode to check (M5 drops both)
-		Trash:       func(context.Context) (transport.Listing, error) { return transport.Listing{}, nil },
-		CheckConfig: func() error { return nil },
 	})
 	e.report.Tripwire = res.Reasons
 	for _, a := range res.Alerts {

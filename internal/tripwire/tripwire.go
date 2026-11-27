@@ -1,6 +1,10 @@
 // Package tripwire audits the repos at the start of every run and blocks
 // forget and prune (BLOCK_DELETES) until a human acknowledges it by touching
 // <base_dir>/state/tripwire.ack (ADR-002 §10). It never blocks backups.
+//
+// rclone deletes for good, so the audit looks for what is already gone: the
+// primary check is that every recorded snapshot and the pack count are still
+// there, plus foreign snapshots; a drop of the used space is the slow signal.
 package tripwire
 
 import (
@@ -12,7 +16,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,15 +31,9 @@ import (
 
 const (
 	futureSlack = time.Hour
-	trashWindow = 72 * time.Hour // the tool's own forget/prune trash; Internxt purges it after ~2 days
+	usedLag     = 72 * time.Hour // rclone about shows a delete only hours later: used may still drop this long after the tool's own forget or prune
 	dropPct     = 2              // packs and used bytes
 	usedDropMin = 50 << 30
-	lockMaxSize = 1 << 10 // a restic lock file is ~180 bytes; packs and indexes are usually far larger
-)
-
-var (
-	hex64RE = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	hex2RE  = regexp.MustCompile(`^[0-9a-f]{2}$`) // data/<xx>
 )
 
 // Deps are the audit's inputs. Every field but ExtraTags and Now is required.
@@ -46,19 +43,18 @@ type Deps struct {
 	ExtraTags []string         // tags allowed besides set names
 	Now       func() time.Time // nil: time.Now
 
-	Snapshots   func(ctx context.Context, repo string) ([]engine.Snapshot, error)
-	Packs       func(ctx context.Context, repo string) (int, error)  // restic list packs count, or the last structural check's
-	Usage       func(ctx context.Context) (transport.Usage, error)   // transport.Proxy.ConfigUsage; "-" is an error
-	Trash       func(ctx context.Context) (transport.Listing, error) // transport.Proxy.TrashList
-	CheckConfig func() error                                         // transport.Proxy.CheckConfig
+	Snapshots func(ctx context.Context, repo string) ([]engine.Snapshot, error)
+	Packs     func(ctx context.Context, repo string) (int, error) // restic list packs count, or the last structural check's
+	Usage     func(ctx context.Context) (transport.Usage, error)  // transport.Remote.Usage
 }
 
 // Result is one audit. Hits and Alerts name sets and paths: local reports only.
 type Result struct {
-	Hits    []string // reasons this audit found; each blocks deletes
-	Alerts  []string // probe failures: alert, do not block
-	Blocked bool     // deletes blocked, by this or an unacknowledged earlier audit
-	Reasons []string // every reason of the block
+	Hits       []string // reasons this audit found; each blocks deletes
+	Alerts     []string // probe failures: alert, do not block
+	Incomplete error    // the first snapshot or pack listing that failed: whether everything recorded is still there is unknown
+	Blocked    bool     // deletes blocked, by this or an unacknowledged earlier audit
+	Reasons    []string // every reason of the block
 }
 
 // block is state/tripwire.json.
@@ -66,7 +62,7 @@ type block struct {
 	BlockDeletes bool              `json:"block_deletes"`
 	Time         time.Time         `json:"time,omitzero"`     // of the newest reason; an ack must be newer
 	Reasons      map[string]string `json:"reasons,omitempty"` // by key
-	Acked        []string          `json:"acked,omitempty"`   // snapshot/trash keys a human accepted: not reported again
+	Acked        []string          `json:"acked,omitempty"`   // snapshot keys a human accepted: not reported again
 }
 
 // baseline is state/last.json: what the audit expects to find again.
@@ -86,10 +82,8 @@ func blockPath(base string) string { return filepath.Join(state.Dir(base), "trip
 func lastPath(base string) string  { return filepath.Join(state.Dir(base), "last.json") }
 func ackPath(base string) string   { return filepath.Join(state.Dir(base), "tripwire.ack") }
 
-// ackable keys name one object; drop keys are not, an ack resets their baselines instead.
-func ackable(key string) bool {
-	return strings.HasPrefix(key, "snapshot:") || strings.HasPrefix(key, "trash:")
-}
+// ackable keys name one foreign snapshot; drop keys are not, an ack resets their baselines instead.
+func ackable(key string) bool { return strings.HasPrefix(key, "snapshot:") }
 
 // Blocked reports whether deletes are blocked and why, first clearing a block
 // that tripwire.ack acknowledges. Unreadable state blocks.
@@ -172,6 +166,7 @@ type audit struct {
 	acked      []string
 	hits       map[string]string
 	alerts     []string
+	incomplete error
 	lastDelete time.Time // the tool's newest forget or prune in any repo
 }
 
@@ -179,7 +174,7 @@ type audit struct {
 // new baselines in state/last.json. A probe failure is an alert; an error
 // means local state could not be read or written, and deletes must not run.
 func Audit(ctx context.Context, d Deps) (Result, error) {
-	if d.Config == nil || d.Host == "" || d.Snapshots == nil || d.Packs == nil || d.Usage == nil || d.Trash == nil || d.CheckConfig == nil {
+	if d.Config == nil || d.Host == "" || d.Snapshots == nil || d.Packs == nil || d.Usage == nil {
 		return Result{}, errors.New("tripwire: config, host and every probe are required")
 	}
 	base := d.Config.General.BaseDir
@@ -200,14 +195,12 @@ func Audit(ctx context.Context, d Deps) (Result, error) {
 	}
 	a.next = baseline{Repos: map[string]repoBase{}, Used: a.last.Used, UsedTime: a.last.UsedTime}
 
-	a.proxy()
 	for _, repo := range slices.Sorted(maps.Keys(d.Config.Repos)) {
 		if err := a.repo(ctx, repo); err != nil {
 			return Result{}, err
 		}
 	}
 	a.usage(ctx) // after the repos: they set lastDelete
-	a.trash(ctx)
 
 	var res Result
 	if b.Reasons == nil {
@@ -226,7 +219,7 @@ func Audit(ctx context.Context, d Deps) (Result, error) {
 	if err := state.Write(blockPath(base), b); err != nil {
 		return Result{}, err
 	}
-	res.Alerts, res.Blocked, res.Reasons = a.alerts, b.BlockDeletes, sorted(b.Reasons)
+	res.Alerts, res.Incomplete, res.Blocked, res.Reasons = a.alerts, a.incomplete, b.BlockDeletes, sorted(b.Reasons)
 	return res, nil
 }
 
@@ -239,19 +232,6 @@ func (a *audit) hit(key, reason string) {
 
 func (a *audit) alert(format string, args ...any) {
 	a.alerts = append(a.alerts, fmt.Sprintf(format, args...))
-}
-
-func (a *audit) proxy() {
-	var why []string
-	if !a.Config.Proxy.TrashMode {
-		why = append(why, "proxy.trash_mode is off: deletes would be permanent")
-	}
-	if err := a.CheckConfig(); err != nil {
-		why = append(why, err.Error())
-	}
-	if len(why) > 0 {
-		a.hit("proxy", "proxy delete mode: "+strings.Join(why, "; "))
-	}
 }
 
 func (a *audit) repo(ctx context.Context, repo string) error {
@@ -267,8 +247,10 @@ func (a *audit) repo(ctx context.Context, repo string) error {
 	old := a.last.Repos[repo]
 	next := old
 
+	// a failed listing keeps the old baseline, so the next audit still compares against it
 	if snaps, err := a.Snapshots(ctx, repo); err != nil {
 		a.alert("repo %s: snapshot probe failed: %v", repo, err)
+		a.incomplete = cmp.Or(a.incomplete, err)
 	} else {
 		next.Snapshots = a.snapshots(repo, snaps, old.Snapshots, rec)
 	}
@@ -277,6 +259,7 @@ func (a *audit) repo(ctx context.Context, repo string) error {
 	switch {
 	case err != nil:
 		a.alert("repo %s: pack count probe failed: %v", repo, err)
+		a.incomplete = cmp.Or(a.incomplete, err)
 	case old.PacksTime.IsZero() || n >= old.Packs || rec.LastPrune.After(old.PacksTime):
 		next.Packs, next.PacksTime = n, a.now
 	case (old.Packs-n)*100 > old.Packs*dropPct:
@@ -383,13 +366,15 @@ func snapPathOK(set string, i int, src, p string) bool {
 	return (src == mnt || strings.HasPrefix(src, strings.TrimSuffix(mnt, "/")+"/")) && strings.HasSuffix(src, rel)
 }
 
+// usage is the slow signal: used drops hours after a delete, so a drop is only
+// a hit once usedLag has passed since the tool's own last forget or prune.
 func (a *audit) usage(ctx context.Context) {
 	u, err := a.Usage(ctx)
 	old := a.last
 	switch {
 	case err != nil:
 		a.alert("usage probe failed: %v", err)
-	case old.UsedTime.IsZero() || u.Used >= old.Used || a.now.Before(a.lastDelete.Add(trashWindow)):
+	case old.UsedTime.IsZero() || u.Used >= old.Used || a.now.Before(a.lastDelete.Add(usedLag)):
 		a.next.Used, a.next.UsedTime = u.Used, a.now
 	case old.Used-u.Used > max(old.Used*dropPct/100, usedDropMin):
 		a.hit("used", fmt.Sprintf("used space dropped from %.1f to %.1f GiB outside a prune", gib(old.Used), gib(u.Used)))
@@ -397,45 +382,6 @@ func (a *audit) usage(ctx context.Context) {
 }
 
 func gib(n int64) float64 { return float64(n) / (1 << 30) }
-
-// trash flags repo-looking trash items outside the window after the tool's own deletes.
-//
-// shortcut: transport.Item carries no parent folder, so items are judged by name:
-// repo folder names, hex object names larger than a lock, and known snapshot IDs.
-// A small pack, index or key file in the trash passes as a lock; upgrade when
-// transport.Listing carries folderUuid (then ignore only items of the repos' locks/).
-func (a *audit) trash(ctx context.Context) {
-	l, err := a.Trash(ctx)
-	if err != nil {
-		a.alert("trash probe failed: %v", err)
-		return
-	}
-	if a.now.Before(a.lastDelete.Add(trashWindow)) {
-		return
-	}
-	folders := []string{"data", "index", "snapshots", "keys"}
-	for _, r := range a.Config.Repos {
-		folders = append(folders, strings.Split(r.Remote, "/")...)
-	}
-	known := map[string]bool{}
-	for _, r := range a.last.Repos {
-		for _, ids := range r.Snapshots {
-			for _, id := range ids {
-				known[id] = true
-			}
-		}
-	}
-	for _, f := range l.Folders {
-		if slices.Contains(folders, f.PlainName) || hex2RE.MatchString(f.PlainName) {
-			a.hit("trash:"+f.UUID, fmt.Sprintf("trash: repo-looking folder %q (%s)", f.PlainName, f.UUID))
-		}
-	}
-	for _, f := range l.Files {
-		if f.Type == "" && (f.PlainName == "config" || known[f.PlainName] || hex64RE.MatchString(f.PlainName) && f.Size > lockMaxSize) {
-			a.hit("trash:"+f.UUID, fmt.Sprintf("trash: repo-looking file %s, %d bytes (%s)", short(f.PlainName), f.Size, f.UUID))
-		}
-	}
-}
 
 func short(id string) string { return id[:min(8, len(id))] }
 

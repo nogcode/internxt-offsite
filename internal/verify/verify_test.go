@@ -323,3 +323,42 @@ esac
 		})
 	}
 }
+
+// TestGreen: deletes wait until the last structural check and the last
+// read-data subset of the repo passed (retention.Guard.Verified).
+func TestGreen(t *testing.T) {
+	ctx := context.Background()
+	r := fakeRepo(t, "0")
+	exit := func(code string) { r.Engine.Env[len(r.Engine.Env)-1] = "FAKE_EXIT=" + code }
+	other := func() { // another repo's failed subset is not this repo's
+		f, err := openAppend(r.subsetsPath())
+		if err == nil {
+			_, err = f.WriteString("crit\t1/4\t2026-10-25T06:00:00Z\tfail\n")
+			err = errors.Join(err, f.Close())
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	steps := []struct {
+		name string
+		do   func()
+		want string // substring of Green's error; "" for green
+	}{
+		{"nothing recorded", func() {}, "no structural check recorded"},
+		{"check passed", func() { _ = r.Check(ctx) }, "no read-data subset recorded"},
+		{"subset passed", func() { _, _ = r.Rotate(ctx, day0) }, ""},
+		{"check failed", func() { exit("1"); _ = r.Check(ctx) }, "the last structural check failed"},
+		{"check passed again", func() { exit("0"); _ = r.Check(ctx) }, ""},
+		{"subset failed", func() { exit("1"); _, _ = r.Rotate(ctx, day0.Add(week)) }, "the last read-data subset " + strconv.Itoa(Subset(day0, 4)%4+1) + "/4 failed"},
+		{"subset passed again", func() { exit("0"); _, _ = r.Rotate(ctx, day0.Add(2*week)) }, ""},
+		{"other repo failed", other, ""},
+	}
+	for _, s := range steps {
+		s.do()
+		err := r.Green()
+		if (err == nil) != (s.want == "") || err != nil && !strings.Contains(err.Error(), s.want) {
+			t.Fatalf("%s: Green = %v, want %q", s.name, err, s.want)
+		}
+	}
+}

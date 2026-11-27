@@ -28,6 +28,10 @@ const KeepTag = "pre-upgrade"
 // one bounded "prune --max-repack-size 20G" by hand.
 const HighUnusedPct = 15
 
+// ErrUnverified refuses a repo's forget and prune until its last structural
+// check and its last read-data subset passed: rclone deletes for good.
+var ErrUnverified = errors.New("nothing is deleted until a structural check and a read-data subset have passed")
+
 // Guard is checked before every forget or prune.
 type Guard struct {
 	// SeedComplete false refuses: seed snapshots are the next tranche's parents,
@@ -35,17 +39,22 @@ type Guard struct {
 	SeedComplete bool
 	// Blocked is the tripwire (BLOCK_DELETES), true also when its state is unreadable; nil refuses.
 	Blocked func() bool
+	// Verified returns why repo's last structural check or read-data subset is not green, nil when both are; nil refuses.
+	Verified func(repo string) error
 }
 
-func (g Guard) check() error {
+func (g Guard) check(repo string) error {
 	if !g.SeedComplete {
 		return errors.New("retention: refused during the seed: no forget or prune until every set is seed-complete")
 	}
-	if g.Blocked == nil {
-		return errors.New("retention: refused: no tripwire check given")
+	if g.Blocked == nil || g.Verified == nil {
+		return errors.New("retention: refused: no tripwire or verification check given")
 	}
 	if g.Blocked() {
 		return &exitcode.Error{Code: exitcode.Tripwire, Err: errors.New("retention: deletes blocked by the tripwire; investigate, then acknowledge it")}
+	}
+	if err := g.Verified(repo); err != nil {
+		return fmt.Errorf("retention: repo %s refused: %w: %w", repo, ErrUnverified, err)
 	}
 	return nil
 }
@@ -53,7 +62,7 @@ func (g Guard) check() error {
 // Record is <base_dir>/state/retention-<repo>.json. The tripwire reads it to
 // tell the tool's own deletes from foreign ones.
 type Record struct {
-	LastPrune time.Time         `json:"last_prune,omitzero"` // start of the last prune: the trash window opens here
+	LastPrune time.Time         `json:"last_prune,omitzero"` // start of the last prune: the used space may lag it by hours (rclone about)
 	Forgot    map[string]Forgot `json:"forgot,omitempty"`    // by set: the last forget
 }
 
@@ -94,7 +103,7 @@ type ForgetResult struct {
 // forgotten, so the MaxRemovePct check covers what is deleted. Over it the
 // forget runs only if confirm (nil: refuse) returns true.
 func Forget(ctx context.Context, e *engine.Engine, baseDir string, s config.Set, def config.Keep, g Guard, confirm func(s config.Set, removed, kept int) bool) (*ForgetResult, error) {
-	if err := g.check(); err != nil {
+	if err := g.check(s.Repo); err != nil {
 		return nil, err
 	}
 	if err := e.Unlock(ctx); err != nil {
@@ -196,7 +205,7 @@ func plan(set string, out []byte) (*ForgetResult, error) {
 // maxRepack: "0" deletes only fully unused packs and never downloads or
 // re-uploads; a bound (by hand, after a high Unused) repacks up to it.
 func Prune(ctx context.Context, e *engine.Engine, baseDir, repo, maxRepack string, g Guard) error {
-	if err := g.check(); err != nil {
+	if err := g.check(repo); err != nil {
 		return err
 	}
 	if err := e.Unlock(ctx); err != nil {

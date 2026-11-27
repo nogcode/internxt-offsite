@@ -31,8 +31,8 @@ type fake struct {
 	packs    int
 	used     int64
 	usageErr error
-	trash    transport.Listing
-	cfgErr   error
+	snapErr  error // of repo main's snapshot listing
+	packErr  error // of repo main's pack listing
 	now      time.Time
 }
 
@@ -65,19 +65,17 @@ func (f *fake) audit(t *testing.T) Result {
 			if repo != "main" {
 				return nil, nil
 			}
-			return f.snaps, nil
+			return f.snaps, f.snapErr
 		},
 		Packs: func(_ context.Context, repo string) (int, error) {
 			if repo != "main" {
 				return 10, nil
 			}
-			return f.packs, nil
+			return f.packs, f.packErr
 		},
 		Usage: func(context.Context) (transport.Usage, error) {
 			return transport.Usage{Used: f.used, Limit: 10 << 40}, f.usageErr
 		},
-		Trash:       func(context.Context) (transport.Listing, error) { return f.trash, nil },
-		CheckConfig: func() error { return f.cfgErr },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -251,57 +249,33 @@ func TestUsage(t *testing.T) {
 	}
 }
 
-func TestTrash(t *testing.T) {
-	file := func(name string, size int64) transport.Item {
-		return transport.Item{UUID: "u-" + name, PlainName: name, Size: size}
-	}
+// A failed listing is never "all present": the audit is incomplete and keeps
+// the baseline, so what disappeared meanwhile is still found afterwards.
+func TestListingFails(t *testing.T) {
+	down := errors.New("restic: connection refused")
 	tests := []struct {
-		name     string
-		l        transport.Listing
-		pruneAgo time.Duration // 0: never pruned
-		block    bool
+		name             string
+		snapErr, packErr error
+		alerts           int // the listing that works reports its own drop
 	}{
-		{"lock files", transport.Listing{Files: []transport.Item{file(id1, 179), file(id2, 180)}}, 0, false},
-		{"locks folder", transport.Listing{Folders: []transport.Item{{UUID: "u", PlainName: "locks", Type: "folder"}}}, 0, false},
-		{"user files", transport.Listing{Files: []transport.Item{{UUID: "u", PlainName: "photo", Type: "jpg", Size: 5 << 20}, {UUID: "v", PlainName: id1, Type: "bin", Size: 5 << 20}}}, 0, false},
-		{"pack", transport.Listing{Files: []transport.Item{file(id1, 64<<20)}}, 0, true},
-		{"known snapshot file", transport.Listing{Files: []transport.Item{file(id3, 400)}}, 0, true},
-		{"repo config", transport.Listing{Files: []transport.Item{file("config", 155)}}, 0, true},
-		{"data folder", transport.Listing{Folders: []transport.Item{{UUID: "u", PlainName: "data"}}}, 0, true},
-		{"pack folder", transport.Listing{Folders: []transport.Item{{UUID: "u", PlainName: "3f"}}}, 0, true},
-		{"repo folder", transport.Listing{Folders: []transport.Item{{UUID: "u", PlainName: "restic-crit"}}}, 0, true},
-		{"pack 2 days after a prune", transport.Listing{Files: []transport.Item{file(id1, 64<<20)}}, 48 * time.Hour, false},
-		{"pack 4 days after a prune", transport.Listing{Files: []transport.Item{file(id1, 64<<20)}}, 96 * time.Hour, true},
+		{"snapshots", down, nil, 1},
+		{"packs", nil, down, 1},
+		{"both", down, down, 2},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFake(t)
-			f.snaps = []engine.Snapshot{f.snap(id3)}
-			f.audit(t) // id3 becomes a known snapshot
-			f.snaps = []engine.Snapshot{f.snap(id3)}
-			if tt.pruneAgo > 0 {
-				f.prunedAt(t, f.now.Add(time.Minute))
-				f.now = f.now.Add(tt.pruneAgo)
+			f.snaps = []engine.Snapshot{f.snap(id1), f.snap(id2)}
+			f.audit(t)
+			f.snaps, f.packs, f.snapErr, f.packErr = nil, 0, tt.snapErr, tt.packErr
+			if res := f.audit(t); !errors.Is(res.Incomplete, down) || len(res.Alerts) != tt.alerts || len(res.Reasons) != 2-tt.alerts {
+				t.Fatalf("listing failed: %+v, want incomplete, %d alerts, %d drops", res, tt.alerts, 2-tt.alerts)
 			}
-			f.trash = tt.l
-			res := f.audit(t)
-			if res.Blocked != tt.block {
-				t.Fatalf("blocked = %v, want %v; reasons %q", res.Blocked, tt.block, res.Reasons)
+			f.snapErr, f.packErr = nil, nil
+			if res := f.audit(t); res.Incomplete != nil || !res.Blocked || len(res.Reasons) != 2 {
+				t.Fatalf("listing back, snapshots and packs gone: %+v, want both drops", res)
 			}
 		})
-	}
-}
-
-func TestProxyDeleteMode(t *testing.T) {
-	f := newFake(t)
-	f.c.Proxy.TrashMode = false
-	if res := f.audit(t); !res.Blocked || !strings.Contains(res.Reasons[0], "trash_mode is off") {
-		t.Fatalf("trash_mode off: %+v", res)
-	}
-	f = newFake(t)
-	f.cfgErr = errors.New("proxy config: deleteFilesPermanently is not false although trash_mode is on")
-	if res := f.audit(t); !res.Blocked || !strings.Contains(res.Reasons[0], "deleteFilesPermanently") {
-		t.Fatalf("permanent deletes: %+v", res)
 	}
 }
 
@@ -323,12 +297,10 @@ func TestAck(t *testing.T) {
 	f.snaps = []engine.Snapshot{f.snap(id1), forged}
 	f.audit(t)
 	f.snaps = []engine.Snapshot{forged} // id1 deleted: a second reason
-	f.trash = transport.Listing{Files: []transport.Item{{UUID: "u", PlainName: id1, Size: 64 << 20}}}
-	if res := f.audit(t); !res.Blocked || len(res.Reasons) != 3 {
-		t.Fatalf("not blocked by 3 reasons: %q", res.Reasons)
+	if res := f.audit(t); !res.Blocked || len(res.Reasons) != 2 {
+		t.Fatalf("not blocked by 2 reasons: %q", res.Reasons)
 	}
 
-	f.trash = transport.Listing{}
 	if res := f.audit(t); !res.Blocked || len(res.Hits) != 0 {
 		t.Fatalf("block must persist without new hits: %+v", res)
 	}
@@ -344,30 +316,12 @@ func TestAck(t *testing.T) {
 		t.Errorf("ack file not removed: %v", err)
 	}
 
-	f.trash = transport.Listing{Files: []transport.Item{{UUID: "u", PlainName: id1, Size: 64 << 20}}}
-	if res := f.audit(t); res.Blocked {
+	if res := f.audit(t); res.Blocked { // the forged snapshot is still there, acknowledged
 		t.Fatalf("acknowledged reasons blocked again: %q", res.Reasons)
 	}
 	f.snaps = append(f.snaps, engine.Snapshot{ID: id3, Time: f.now, Hostname: "evil", Tags: []string{"photos"}, Paths: []string{f.src}})
 	if res := f.audit(t); !res.Blocked || len(res.Reasons) != 1 || !strings.Contains(res.Reasons[0], "33333333") {
 		t.Fatalf("a new foreign snapshot must block: %q", res.Reasons)
-	}
-}
-
-func TestAckLeavesProxyCheck(t *testing.T) {
-	f := newFake(t)
-	f.cfgErr = errors.New("proxy config: deleteFilesPermanently is not false")
-	f.audit(t)
-	ack, at := ackPath(f.c.General.BaseDir), f.now.Add(time.Hour)
-	if err := os.WriteFile(ack, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chtimes(ack, at, at); err != nil {
-		t.Fatal(err)
-	}
-	f.now = at.Add(time.Hour)
-	if res := f.audit(t); !res.Blocked {
-		t.Fatal("an ack must not silence a proxy still deleting permanently")
 	}
 }
 
