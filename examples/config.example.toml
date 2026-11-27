@@ -7,10 +7,6 @@ base_dir = "/srv/internxt-offsite"  # absolute; the tool never backs this up
 drift_roots = ["/srv"]
 drift_ignore = ["/srv/<re-obtainable-media>"]
 
-[proxy]
-image = "internxt/webdav:v1.6.10@sha256:<digest>"  # pin the digest
-trash_mode = true
-
 [repos.crit]
 remote = "offsite/restic-crit"  # folder inside the Internxt drive
 

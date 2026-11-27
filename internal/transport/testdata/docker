@@ -1,9 +1,0 @@
-#!/bin/sh
-# Fake docker for tests: logs argv and the compose variables, prints canned output.
-echo "$*" >>"$FAKE_DOCKER_LOG"
-env | grep -E '^(BASE_DIR|INXT_WEBDAV_IMAGE|PROXY_TRASH_MODE|WEBDAV_USERNAME)=' | sort >>"$FAKE_DOCKER_LOG"
-case $* in
-  *" ps "*) printf '%s\n' "${FAKE_DOCKER_PS:-}" ;;
-  exec*) printf '%s\n' "${FAKE_DOCKER_OUT:-}" ;;
-esac
-exit "${FAKE_DOCKER_RC:-0}"

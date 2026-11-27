@@ -64,7 +64,7 @@ func Run(in io.Reader, out io.Writer, path string, launch func(rclone, conf stri
 	fmt.Fprintln(out, `Blank input keeps the value in [brackets]; "-" clears an optional value.`)
 	for {
 		w.summary()
-		switch w.menu("e) Edit general, proxy, seed and default retention", "r) Repos", "s) Sets",
+		switch w.menu("e) Edit general, seed and default retention", "r) Repos", "s) Sets",
 			"c) Schedule", "b) Bandwidth", "n) Notifier", "y) Escrow recipients", "l) Internxt login",
 			"w) Write and quit", "q) Quit without saving") {
 		case "e":
@@ -128,8 +128,6 @@ func (w *wiz) general() {
 	w.list("drift ignore path", &c.General.DriftIgnore, func(i int) error {
 		return w.problems(fmt.Sprintf("general.drift_ignore[%d]", i))
 	})
-	w.str("proxy.image", "proxy image (pin a digest)", &c.Proxy.Image)
-	c.Proxy.TrashMode = w.yes("proxy trash mode", c.Proxy.TrashMode)
 	w.dur("seed.tranche_target", "seed tranche target", &c.Seed.TrancheTarget)
 	w.keep("retention.default", &c.Retention.Default)
 }

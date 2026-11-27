@@ -45,6 +45,15 @@ func fakeRemote(t *testing.T, out, stderr string, rc int) (*Remote, string) {
 	return r, log
 }
 
+func readLog(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
 func TestRemoteUsage(t *testing.T) {
 	r, log := fakeRemote(t, `{"total":1000,"used":400,"free":600,"trashed":0}`, "", 0)
 	u, err := r.Usage(context.Background())

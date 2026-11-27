@@ -26,10 +26,6 @@ import (
 	"github.com/NGarate/internxt-offsite/internal/hooks"
 )
 
-// proxyImage is the pinned proxy (ADR-002 §2); only the starter config gets it.
-// removed with [proxy] in M1
-const proxyImage = "internxt/webdav:v1.6.10@sha256:a455c36064400d33da6ffd895a334cb94e0837cc885676c0d26f5c7894a13339"
-
 // toolSums are the sha256 of the release archives of wantVersions; scripts/dev-tools.sh
 // holds the only other copy and TestPinsMatchDevTools keeps them equal.
 var toolSums = map[string]map[string]string{
@@ -281,7 +277,6 @@ func readCapped(r io.Reader) ([]byte, error) {
 func starterConfig(base string) *config.Config {
 	c := config.Default()
 	c.General.BaseDir = base
-	c.Proxy.Image = proxyImage // removed with [proxy] in M1
 	c.Repos = map[string]config.Repo{"crit": {Remote: "offsite/restic-crit"}, "main": {Remote: "offsite/restic-main"}}
 	c.Notify = config.Notify{Type: "healthchecks", URLFile: "secrets/hc.url", Payload: "exit-code"}
 	return c

@@ -90,10 +90,6 @@ func (c *Config) validate(file string, lines map[string]int) error {
 		v.add("general.drift_roots", "list at least one root whose top-level entries every set must cover (e.g. /srv)")
 	}
 
-	if !strings.Contains(c.Proxy.Image, "@sha256:") {
-		v.add("proxy.image", "must be pinned by digest (name@sha256:...), got %q", c.Proxy.Image)
-	}
-
 	names := slices.Sorted(maps.Keys(c.Repos))
 	for i, name := range names {
 		k := "repos." + name

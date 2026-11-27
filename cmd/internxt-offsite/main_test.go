@@ -12,8 +12,6 @@ import (
 const minimal = `[general]
 base_dir = "/srv/internxt-offsite"
 drift_roots = ["/srv"]
-[proxy]
-image = "internxt/webdav:v1.6.10@sha256:<digest>"
 [repos.main]
 remote = "offsite/restic-main"
 [[set]]

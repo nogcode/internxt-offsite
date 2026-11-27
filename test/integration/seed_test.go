@@ -31,8 +31,6 @@ func seedConfig(base, src string) string {
 	return strings.NewReplacer("BASE", base, "SRC", src).Replace(`[general]
 base_dir = "BASE"
 drift_roots = ["SRC/seed"]
-[proxy]
-image = "internxt/webdav:v1.6.10@sha256:0000"
 [repos.main]
 remote = "offsite/restic-main"
 [bandwidth]

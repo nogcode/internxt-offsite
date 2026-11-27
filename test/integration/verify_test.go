@@ -29,8 +29,6 @@ func vfySetup(t *testing.T) vfy {
 	runWrite(t, x.cfg, strings.NewReplacer("BASE", base, "SRC", src).Replace(`[general]
 base_dir = "BASE"
 drift_roots = ["SRC"]
-[proxy]
-image = "internxt/webdav:v1.6.10@sha256:0000"
 [repos.crit]
 remote = "offsite/restic-crit"
 [bandwidth]

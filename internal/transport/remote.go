@@ -1,3 +1,5 @@
+// Package transport runs the pinned rclone against the native internxt remote
+// "inxt:" (usage, login probe, conf check) and classifies its auth and transport errors.
 package transport
 
 import (
@@ -96,6 +98,12 @@ func (r *Remote) rclone(ctx context.Context, args ...string) ([]byte, error) {
 		return nil, &exitcode.Error{Code: exitcode.Transport, Err: err}
 	}
 	return nil, err
+}
+
+// Usage is the account usage in bytes, from "rclone about --json inxt:".
+type Usage struct {
+	Used  int64
+	Limit int64
 }
 
 // Usage reads "rclone about --json inxt:": Used is "used", Limit is "total" (bytes).

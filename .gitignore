@@ -3,7 +3,6 @@
 !*.env.example
 **/secrets/
 **/inxt-config/
-**/proxy-home/
 *.pass
 *.key
 *.age

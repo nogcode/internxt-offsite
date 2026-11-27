@@ -151,7 +151,7 @@ func TestInstall(t *testing.T) {
 		}
 	}
 	c, err := config.Load(filepath.Join(base, "etc", "config.toml"))
-	if c == nil || c.General.BaseDir != base || c.Proxy.Image != proxyImage || len(c.Repos) != 2 {
+	if c == nil || c.General.BaseDir != base || len(c.Repos) != 2 {
 		t.Fatalf("starter config: %+v %v", c, err)
 	}
 	for _, w := range []string{"config.toml: starter written", "config, option l", "doctor", "every 15 minutes:\n   PATH=" + hooks.MinimalPath + " " +

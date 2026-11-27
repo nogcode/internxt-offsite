@@ -9,7 +9,6 @@ func base() *Config {
 	c := Default()
 	c.General.BaseDir = "/srv/internxt-offsite"
 	c.General.DriftRoots = []string{"/srv"}
-	c.Proxy.Image = "internxt/webdav:v1.6.10@sha256:<digest>"
 	c.Repos = map[string]Repo{"crit": {Remote: "offsite/restic-crit"}, "main": {Remote: "offsite/restic-main"}}
 	c.Sets = []Set{
 		{Name: "photos", Repo: "main", Paths: []string{"/srv/photos"}, HookTimeout: DefaultHookTimeout},
@@ -46,8 +45,6 @@ func TestValidate(t *testing.T) {
 		{"no drift root", func(c *Config) { c.General.DriftRoots = nil }, "general.drift_roots: list at least one root"},
 		{"relative drift root", func(c *Config) { c.General.DriftRoots = []string{"/srv", "srv"} }, "general.drift_roots[1]: must be an absolute"},
 		{"unclean drift ignore", func(c *Config) { c.General.DriftIgnore = []string{"/srv/"} }, "general.drift_ignore[0]: must be an absolute"},
-		{"no image", func(c *Config) { c.Proxy.Image = "" }, "proxy.image: must be pinned"},
-		{"unpinned image", func(c *Config) { c.Proxy.Image = "internxt/webdav:v1.6.10" }, "proxy.image: must be pinned"},
 		{"relative base", func(c *Config) { c.General.BaseDir = "base" }, "general.base_dir"},
 		{"empty base", func(c *Config) { c.General.BaseDir = "" }, "general.base_dir"},
 		{"no paths", func(c *Config) { c.Sets[0].Paths = nil }, "set[0].paths: at least one"},
@@ -113,7 +110,7 @@ func TestValidate(t *testing.T) {
 		{"age secret key", func(c *Config) { c.Escrow.Recipients = []string{"AGE-SECRET-KEY-1LEAKED"} }, "escrow.recipients[0]: looks like an inline secret"},
 		{"bad recipient", func(c *Config) { c.Escrow.Recipients = []string{"bogus"} }, "escrow.recipients[0]: not an age recipient"},
 		{"recipients ok", func(c *Config) { c.Escrow.Recipients = []string{"age1qexample", "age1yubikey1qexample"} }, ""},
-		{"url with password", func(c *Config) { c.Proxy.Image = "https://u:p@registry/x" }, "proxy.image: looks like an inline secret"},
+		{"url with password", func(c *Config) { c.Sets[0].PreHook = "https://u:p@registry/x" }, "set[0].pre_hook: looks like an inline secret"},
 		{"secret in repo", func(c *Config) { c.Repos["crit"] = Repo{Remote: "hc-ping.com"} }, "repos.crit.remote: looks like"},
 	}
 	for _, tt := range tests {

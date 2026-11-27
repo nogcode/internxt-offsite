@@ -16,7 +16,6 @@ import (
 
 type Config struct {
 	General   General         `toml:"general"`
-	Proxy     Proxy           `toml:"proxy"`
 	Repos     map[string]Repo `toml:"repos"`
 	Schedule  Schedule        `toml:"schedule"`
 	Bandwidth Bandwidth       `toml:"bandwidth"`
@@ -34,11 +33,6 @@ type General struct {
 	// covered by a set path, a never path or DriftIgnore; others are alerted as drift.
 	DriftRoots  []string `toml:"drift_roots,omitempty"`
 	DriftIgnore []string `toml:"drift_ignore,omitempty"`
-}
-
-type Proxy struct {
-	Image     string `toml:"image"`
-	TrashMode bool   `toml:"trash_mode"`
 }
 
 type Repo struct {
@@ -129,7 +123,6 @@ const DefaultHookTimeout = Duration(30 * time.Minute)
 // Default returns a config holding every default; Load decodes over it.
 func Default() *Config {
 	return &Config{
-		Proxy:     Proxy{TrashMode: true},
 		Schedule:  Schedule{Run: "30 4 * * *", Verify: "0 6 * * 0", Maintenance: "0 7 * * 0"},
 		Bandwidth: Bandwidth{Timetable: "00:00,25M", Connections: 4},
 		Seed:      Seed{TrancheTarget: Duration(20 * time.Hour)},
@@ -165,15 +158,23 @@ var secretKey = regexp.MustCompile(`(?i)pass|secret|token|api_?key|otp|mnemonic`
 func decodeError(path string, err error) error {
 	var se *toml.StrictMissingError
 	if errors.As(err, &se) {
-		errs := make([]error, len(se.Errors))
-		for i, e := range se.Errors {
+		var errs []error
+		proxy := false
+		for _, e := range se.Errors {
 			row, col := e.Position()
 			k := strings.Join(e.Key(), ".")
 			msg := "unknown key " + k
-			if secretKey.MatchString(e.Key()[len(e.Key())-1]) {
+			switch {
+			case strings.EqualFold(e.Key()[0], "proxy"): // a config from before the native backend; one line for the whole table
+				if proxy {
+					continue
+				}
+				proxy = true
+				msg = `[proxy] is gone (the docker proxy was replaced by rclone's native internxt backend): delete the [proxy] table, then log in with "internxt-offsite config", option "l"`
+			case secretKey.MatchString(e.Key()[len(e.Key())-1]):
 				msg = k + ": inline secret not allowed; store it in a file under secrets/"
 			}
-			errs[i] = fmt.Errorf("%s:%d:%d: %s", path, row, col, redact(msg))
+			errs = append(errs, fmt.Errorf("%s:%d:%d: %s", path, row, col, redact(msg)))
 		}
 		return errors.Join(errs...)
 	}
