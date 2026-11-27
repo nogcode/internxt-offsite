@@ -2,6 +2,7 @@
 
 Copia off-site del NAS en Internxt: restic → `rclone serve restic --stdio --append-only` →
 backend nativo `internxt` de rclone. Decisión y pruebas: ADR-003 "Transporte nativo" (vault).
+Pruebas de punta a punta antes de producción: `docs/pruebas-manuales.md`.
 
 ## Convenciones
 
@@ -83,10 +84,11 @@ Necesita `install` antes. Usa el `base_dir` que muestra el asistente, aunque aú
 | El conf no es 0600 o su `[inxt]` no es `internxt` | nada: `...; login not started (for a new login, move the file away and choose l again)` | — |
 
 - `2FA code` en blanco si la cuenta no tiene 2FA. Un email o contraseña en blanco cancela sin ejecutar nada.
+- Una contraseña con espacios al principio o al final, o que no es UTF-8, no inicia el login (`login not started: ...`): rclone no la recibiría igual.
 - Las respuestas van a rclone por su entrada estándar: la contraseña no aparece en la lista de procesos ni en pantalla. rclone tiene 2 minutos.
-- Luego `logging in...` y una línea: `login OK` (conf comprobado y remote listado) o `login failed: <motivo>`.
+- Luego `logging in...` y una línea: `login OK` (conf comprobado y remote listado), `login failed: <motivo>` si falla rclone, o el error de la comprobación (p. ej. `rclone lsjson: ...`).
 - Si falla el primer login, el asistente borra el conf a medias: elige `l` otra vez y se pide todo de nuevo.
-- Si falla un reconnect por email o contraseña, la línea dice qué conf borrar antes de elegir `l` otra vez.
+- Si falla un reconnect (salvo por falta del código 2FA), la línea añade qué conf borrar si cambiaron el email o la contraseña.
 - Un `config.toml` antiguo con la tabla `[proxy]` no carga: borra la tabla a mano y haz el login con `config`, opción `l`.
 
 ### 2.4 Hooks (opcionales)
@@ -373,7 +375,7 @@ Type "forget X N" to continue:
 - Escribe exactamente `forget X N`. Otra respuesta omite el set (`... not confirmed; set skipped`) y el comando sale con 1.
 - Sin terminal, `forget --force` sale con 2 sin tocar nada.
 - Mientras espera, retiene el lock (el `tick` se salta esa pasada con `SKIP`, exit 0): no lo dejes esperando.
-- `tick` nunca confirma: sin el `forget --force` previo, el primer `monthly` se pone en rojo una vez.
+- `tick` nunca confirma: sin el `forget --force`, el `monthly` se pone en rojo cada mes hasta que lo hagas.
 
 ### 10.3 Prune con reempaquetado
 

@@ -16,17 +16,18 @@ scheduling, a deletion tripwire and dead-man alerts.
 | `cmd/internxt-offsite/` | Command entry point, one file per subcommand |
 | `internal/` | Packages: config, wizard, engine (restic), transport (rclone remote), sets, snapshot, seed, verify, tripwire, retention, notify, escrow, state, schedule, hooks, exitcode |
 | `examples/` | Example config, checked by a test |
-| `docs/` | User guide and DR runbook (Spanish) |
+| `docs/` | User guide, DR runbook and manual tests (Spanish) |
 | `test/integration/` | Integration tests against a local rclone remote |
 | `scripts/dev-tools.sh` | Installs the pinned restic 0.19.1 and rclone 1.76.0 into `.tools/bin` |
-| `phase0/archive` | Measurement kit of the WebDAV design, unmaintained |
-| `tools/` | Read-only helpers: NAS inventory and Internxt account probe |
+| `phase0/archive` | Measurement kit of the WebDAV design and the Internxt account probe, unmaintained |
+| `tools/` | Read-only helper: NAS inventory (`nas-inventory.sh`) |
 
 ## Build and test
 
 ```sh
 make build         # bin/internxt-offsite (and the linux/arm64 build)
 make test          # unit tests, with -race
+make test-umask    # the same under umask 002 and 077
 make tools         # pinned restic and rclone into .tools/bin
 make integration   # about 4 min, never cached; needs make tools
 make live          # optional: IXO_LIVE=1 against the real account, see below
@@ -38,12 +39,13 @@ make live          # optional: IXO_LIVE=1 against the real account, see below
 rclone upgrade, never in CI.
 
 `.github/workflows/ci.yml` runs on every push and pull request: `make test`,
-`make vuln`, `make lint`, `make integration` (after `make tools`) and gitleaks.
+`make test-umask`, `make vuln`, `make lint`, `make integration` (after `make tools`) and gitleaks.
 
 ## Docs
 
 - [docs/guia-usuario.md](docs/guia-usuario.md): install, Internxt login, first run, alerts, exit codes, retention, escrow.
 - [docs/runbook-dr.md](docs/runbook-dr.md): restore on another machine with the escrow kit.
+- [docs/pruebas-manuales.md](docs/pruebas-manuales.md): end-to-end tests by hand before production (laptop, then NAS).
 - Design records (outside this repository): ADR-002 "Internxt-only Off-site Backup" and
   ADR-003 "Transporte nativo", which replaces ADR-002's transport.
 
