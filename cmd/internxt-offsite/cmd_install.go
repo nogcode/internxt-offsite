@@ -22,12 +22,12 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/NGarate/internxt-offsite/deploy"
 	"github.com/NGarate/internxt-offsite/internal/config"
 	"github.com/NGarate/internxt-offsite/internal/hooks"
 )
 
 // proxyImage is the pinned proxy (ADR-002 §2); only the starter config gets it.
+// removed with [proxy] in M1
 const proxyImage = "internxt/webdav:v1.6.10@sha256:a455c36064400d33da6ffd895a334cb94e0837cc885676c0d26f5c7894a13339"
 
 // toolSums are the sha256 of the release archives of wantVersions; scripts/dev-tools.sh
@@ -58,8 +58,8 @@ var installDirs = []struct {
 	name string
 	mode fs.FileMode
 }{
-	{".", 0o755}, {"bin", 0o755}, {"etc", 0o755}, {"etc/hooks", 0o755}, {"proxy", 0o755}, {"logs", 0o755}, {"escrow", 0o755},
-	{"secrets", 0o700}, {"proxy-home", 0o700}, {"state", 0o700},
+	{".", 0o755}, {"bin", 0o755}, {"etc", 0o755}, {"etc/hooks", 0o755}, {"logs", 0o755}, {"escrow", 0o755},
+	{"secrets", 0o700}, {"state", 0o700},
 	{"cache", 0o700}, {"tmp", 0o700}, {"restore", 0o700},
 }
 
@@ -82,8 +82,8 @@ func cmdInstall(args []string) error {
 	return install(ctx, *base, *arch, os.Stdout)
 }
 
-// install lays out base and places the binaries, the proxy files and a starter
-// config. It is idempotent: existing config.toml and secrets are never touched.
+// install lays out base and places the binaries and a starter config.
+// It is idempotent: existing config.toml and secrets are never touched.
 func install(ctx context.Context, base, arch string, w io.Writer) error {
 	if os.Geteuid() != 0 {
 		fmt.Fprintln(w, "WARN  install: not running as root; production needs root-owned files")
@@ -128,13 +128,6 @@ func install(ctx context.Context, base, arch string, w io.Writer) error {
 		if err := place(w, base, name, files[name], 0o755); err != nil {
 			return err
 		}
-	}
-	// tool-owned: always the embedded version (internal/transport runs this compose file)
-	if err := place(w, base, "etc/compose.yaml", deploy.Compose, 0o644); err != nil {
-		return err
-	}
-	if err := place(w, base, "proxy/entrypoint.sh", deploy.Entrypoint, 0o644); err != nil {
-		return err
 	}
 
 	cfg := filepath.Join(base, "etc", "config.toml")
@@ -288,13 +281,13 @@ func readCapped(r io.Reader) ([]byte, error) {
 func starterConfig(base string) *config.Config {
 	c := config.Default()
 	c.General.BaseDir = base
-	c.Proxy.Image = proxyImage
+	c.Proxy.Image = proxyImage // removed with [proxy] in M1
 	c.Repos = map[string]config.Repo{"crit": {Remote: "offsite/restic-crit"}, "main": {Remote: "offsite/restic-main"}}
 	c.Notify = config.Notify{Type: "healthchecks", URLFile: "secrets/hc.url", Payload: "exit-code"}
 	return c
 }
 
-// nextSteps pins the scheduler's PATH (docker, btrfs) and keeps the tick output, which status only summarises.
+// nextSteps pins the scheduler's PATH (btrfs, and docker for hooks) and keeps the tick output, which status only summarises.
 // shortcut: logs/tick.log is not rotated (a tick with nothing due prints nothing); add rotation if it ever grows large.
 func nextSteps(w io.Writer, base string) {
 	bin, cfg := filepath.Join(base, "bin", "internxt-offsite"), filepath.Join(base, "etc", "config.toml")
@@ -303,15 +296,13 @@ Next steps (as root):
 1. Edit the config: %[1]s -c %[2]s config
 2. Create the secrets with "umask 077" (files 0600, root):
    %[3]s/restic.pw     restic repo password, one line
-   %[3]s/internxt.env  KEY='value' lines: INXT_USER (lower case), INXT_PASSWORD,
-                       INXT_OTPTOKEN (base32 TOTP secret, may be empty), OFFSITE_FOLDER_UUID (optional)
-   %[3]s/webdav.pw     WebDAV basic-auth password, one line, no ':'
    %[3]s/hc.url        "<check> <https ping URL>" lines, at least "daily"; checks: daily verify monthly tripwire seed
                        (only with notify.type = "healthchecks")
-3. Check: %[1]s -c %[2]s doctor
+3. Log in to Internxt: %[1]s -c %[2]s config, option l
+4. Check: %[1]s -c %[2]s doctor
    then run "init crit" and "init main" if doctor reports a repo as not initialised.
-4. NAS Task Scheduler: user-defined script, user root, every 15 minutes:
+5. NAS Task Scheduler: user-defined script, user root, every 15 minutes:
    PATH=%[4]s %[1]s -c %[2]s tick >> %[5]s 2>&1
-   (the same PATH as doctor: check "PATH=%[4]s command -v docker btrfs")
+   (the same PATH as doctor: check "PATH=%[4]s command -v btrfs", and docker if your hooks use it)
 `, bin, cfg, filepath.Join(base, "secrets"), hooks.MinimalPath, filepath.Join(base, "logs", "tick.log"))
 }

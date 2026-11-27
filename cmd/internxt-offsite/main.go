@@ -16,8 +16,8 @@ const usage = `usage: internxt-offsite [-c config.toml] <command> [args]
 
 commands:
   install --base-dir <dir> [--arch amd64|arm64]
-                         lay out base_dir, fetch pinned restic/rclone, write proxy files
-  config                 create or edit the config (wizard)
+                         lay out base_dir, fetch pinned restic/rclone, write a starter config
+  config                 create or edit the config, log in to Internxt (wizard)
   doctor                 preflight checks; reports repos that are not initialised
   init <repo>            create a repo (once; run never creates one)
   tick                   run whatever is due per schedule

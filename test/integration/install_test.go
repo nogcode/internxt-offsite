@@ -3,12 +3,8 @@
 package integration
 
 import (
-	"bytes"
-	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/NGarate/internxt-offsite/deploy"
 )
 
 // TestInstallDoctor is M8 Done locally: install, then config, secrets, init, doctor exits 0.
@@ -18,12 +14,7 @@ func TestInstallDoctor(t *testing.T) {
 
 	code, out := x.run("install", "--base-dir", base)
 	runExpect(t, "install", code, out, 0, "OK    bin/restic: 0.19.1 already installed", "OK    bin/rclone: 1.76.0 already installed",
-		"OK    bin/internxt-offsite: installed", "OK    etc/compose.yaml: installed", "OK    etc/config.toml: exists, kept")
-	for name, want := range map[string][]byte{"etc/compose.yaml": deploy.Compose, "proxy/entrypoint.sh": deploy.Entrypoint} {
-		if b, err := os.ReadFile(filepath.Join(base, name)); err != nil || !bytes.Equal(b, want) {
-			t.Fatalf("%s: %v", name, err)
-		}
-	}
+		"OK    bin/internxt-offsite: installed", "OK    etc/config.toml: exists, kept")
 	// the installed binary is the one the scheduler runs
 	x.bin = filepath.Join(base, "bin", "internxt-offsite")
 	for _, r := range []string{"crit", "main"} {
@@ -33,5 +24,5 @@ func TestInstallDoctor(t *testing.T) {
 	code, out = x.run("doctor")
 	runExpect(t, "doctor", code, out, 0, "OK    secrets:", "OK    rclone conf: mode 0600, [inxt] type = alias", "OK    login: inxt: lists", "OK    repo crit: 0 snapshots", "OK    repo main: 0 snapshots")
 	code, out = x.run("install", "--base-dir", base)
-	runExpect(t, "install again", code, out, 0, "OK    bin/internxt-offsite: unchanged", "OK    etc/compose.yaml: unchanged")
+	runExpect(t, "install again", code, out, 0, "OK    bin/internxt-offsite: unchanged")
 }

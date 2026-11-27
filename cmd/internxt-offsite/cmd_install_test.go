@@ -20,7 +20,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/NGarate/internxt-offsite/deploy"
 	"github.com/NGarate/internxt-offsite/internal/config"
 	"github.com/NGarate/internxt-offsite/internal/exitcode"
 	"github.com/NGarate/internxt-offsite/internal/hooks"
@@ -134,8 +133,6 @@ func TestInstall(t *testing.T) {
 		"bin/restic":           {0o755, nil},
 		"bin/rclone":           {0o755, []byte(fakeRclone)},
 		"bin/internxt-offsite": {0o755, nil},
-		"etc/compose.yaml":     {0o644, deploy.Compose},
-		"proxy/entrypoint.sh":  {0o644, deploy.Entrypoint},
 		"etc/config.toml":      {0o600, nil},
 	} {
 		p := filepath.Join(base, name)
@@ -157,7 +154,7 @@ func TestInstall(t *testing.T) {
 	if c == nil || c.General.BaseDir != base || c.Proxy.Image != proxyImage || len(c.Repos) != 2 {
 		t.Fatalf("starter config: %+v %v", c, err)
 	}
-	for _, w := range []string{"config.toml: starter written", "doctor", "every 15 minutes:\n   PATH=" + hooks.MinimalPath + " " +
+	for _, w := range []string{"config.toml: starter written", "config, option l", "doctor", "every 15 minutes:\n   PATH=" + hooks.MinimalPath + " " +
 		filepath.Join(base, "bin", "internxt-offsite") + " -c " + filepath.Join(base, "etc", "config.toml") + " tick >> " + filepath.Join(base, "logs", "tick.log") + " 2>&1\n"} {
 		if !strings.Contains(out.String(), w) {
 			t.Errorf("output lacks %q:\n%s", w, out.String())
@@ -184,17 +181,6 @@ func TestInstall(t *testing.T) {
 	}
 	if hits.Load() != 2 || strings.Contains(out.String(), ": installed\n") || !strings.Contains(out.String(), "config.toml: exists, kept") {
 		t.Errorf("second run: %d downloads\n%s", hits.Load(), out.String())
-	}
-
-	// a tool-owned file edited by hand is put back
-	if err := os.WriteFile(filepath.Join(base, "etc", "compose.yaml"), []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := install(ctx, base, runtime.GOARCH, io.Discard); err != nil {
-		t.Fatal(err)
-	}
-	if b, _ := os.ReadFile(filepath.Join(base, "etc", "compose.yaml")); !bytes.Equal(b, deploy.Compose) {
-		t.Error("compose.yaml not restored")
 	}
 
 	// a foreign arch always downloads and never copies this binary

@@ -2,14 +2,17 @@ package wizard
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/NGarate/internxt-offsite/internal/config"
 	"github.com/NGarate/internxt-offsite/internal/exitcode"
+	"github.com/NGarate/internxt-offsite/internal/transport"
 )
 
 const minimal = `[general]
@@ -146,7 +149,7 @@ func TestRun(t *testing.T) {
 				}
 			}
 			var out strings.Builder
-			err := Run(strings.NewReader(tt.input), &out, path)
+			err := Run(strings.NewReader(tt.input), &out, path, nil)
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("Run() = %v, want %v\n%s", err, tt.wantErr, out.String())
 			}
@@ -176,8 +179,168 @@ func TestRunBadFile(t *testing.T) {
 	if err := os.WriteFile(path, []byte("[general\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	err := Run(strings.NewReader(""), &strings.Builder{}, path)
+	err := Run(strings.NewReader(""), &strings.Builder{}, path, nil)
 	if exitcode.Code(err) != exitcode.Usage {
 		t.Errorf("Run() = %v, want a usage error", err)
+	}
+}
+
+const internxtConf = "[inxt]\ntype = internxt\n"
+
+func TestLogin(t *testing.T) {
+	const (
+		lsOK   = "#!/bin/sh\n[ \"$1\" = lsjson ] && exit 0\nexit 9\n"
+		lsAuth = "#!/bin/sh\necho 'lsjson: unauthorized (status 401)' >&2\nexit 1\n"
+		create = "config create inxt internxt --all --no-output"
+	)
+	tests := []struct {
+		name     string
+		noRclone bool
+		conf     string // "" means no file
+		confMode os.FileMode
+		rclone   string // base/bin/rclone, which Ping runs
+		child    error
+		wantArgs string // "" means the child must not run
+		wantOut  string
+	}{
+		{name: "create when no conf", rclone: lsOK, wantArgs: create, wantOut: "  login OK"},
+		{name: "reconnect keeps a working conf", conf: internxtConf, confMode: 0o600, rclone: lsOK, wantArgs: "config reconnect inxt:", wantOut: "  login OK"},
+		{name: "not installed", noRclone: true, wantOut: "bin/rclone is missing: run install first"},
+		{name: "bad conf is left alone", conf: internxtConf, confMode: 0o644, rclone: lsOK, wantOut: "is -rw-r--r--; login not started"},
+		{name: "child fails", rclone: lsOK, child: errors.New("exit status 2"), wantArgs: create, wantOut: "  rclone config create: exit status 2"},
+		{name: "failed reconnect names the way out", conf: internxtConf, confMode: 0o600, rclone: lsOK, child: errors.New("exit status 1"), wantArgs: "config reconnect inxt:", wantOut: "secrets/rclone.conf and choose l again"},
+		{name: "exit 0 but no login", rclone: lsAuth, wantArgs: create, wantOut: `/bin/rclone config reconnect inxt:" with RCLONE_CONFIG=`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			base := t.TempDir()
+			conf := filepath.Join(base, "secrets", "rclone.conf")
+			if err := os.MkdirAll(filepath.Join(base, "secrets"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if !tt.noRclone {
+				if err := os.MkdirAll(filepath.Join(base, "bin"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(base, "bin", "rclone"), []byte(tt.rclone), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tt.conf != "" {
+				if err := os.WriteFile(conf, []byte(tt.conf), tt.confMode); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(conf, tt.confMode); err != nil {
+					t.Fatal(err)
+				}
+			}
+			path := filepath.Join(base, "etc", "config.toml")
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(strings.Replace(minimal, "/srv/internxt-offsite", base, 1)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var gotArgs string
+			launch := func(rclone, c string, args ...string) error {
+				if rclone != filepath.Join(base, "bin", "rclone") || c != conf {
+					t.Errorf("launch(%q, %q)", rclone, c)
+				}
+				gotArgs = strings.Join(args, " ")
+				if tt.child == nil {
+					return os.WriteFile(conf, []byte(internxtConf), 0o600)
+				}
+				return tt.child
+			}
+			var out strings.Builder
+			// "q" after "l": the wizard stays in the menu whatever the login did
+			if err := Run(strings.NewReader(lines("l", "q")), &out, path, launch); err != nil {
+				t.Fatalf("Run() = %v\n%s", err, out.String())
+			}
+			if gotArgs != tt.wantArgs {
+				t.Errorf("child args = %q, want %q", gotArgs, tt.wantArgs)
+			}
+			if !strings.Contains(out.String(), tt.wantOut) {
+				t.Errorf("output lacks %q:\n%s", tt.wantOut, out.String())
+			}
+		})
+	}
+}
+
+// TestLoginRetry: a failed first create leaves a partial [inxt] (rclone saves each
+// answer at once); the wizard removes it so the retry is a create again.
+func TestLoginRetry(t *testing.T) {
+	base := t.TempDir()
+	conf := filepath.Join(base, "secrets", "rclone.conf")
+	for _, d := range []string{"secrets", "bin", "etc"} {
+		if err := os.MkdirAll(filepath.Join(base, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(base, "bin", "rclone"), []byte("#!/bin/sh\nexit 9\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(base, "etc", "config.toml")
+	if err := os.WriteFile(path, []byte(strings.Replace(minimal, "/srv/internxt-offsite", base, 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var calls []string
+	launch := func(_, c string, args ...string) error {
+		if _, err := os.Stat(c); err == nil {
+			t.Errorf("call %d: conf left from the failed attempt", len(calls))
+		}
+		calls = append(calls, strings.Join(args, " "))
+		if err := os.WriteFile(c, []byte("[inxt]\ntype = internxt\nemail = typo@example.com\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return errors.New("exit status 1")
+	}
+	var out strings.Builder
+	if err := Run(strings.NewReader(lines("l", "l", "q")), &out, path, launch); err != nil {
+		t.Fatalf("Run() = %v\n%s", err, out.String())
+	}
+	const create = "config create inxt internxt --all --no-output"
+	if !slices.Equal(calls, []string{create, create}) {
+		t.Errorf("calls = %q, want two creates", calls)
+	}
+	if _, err := os.Stat(conf); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("partial conf not removed: %v", err)
+	}
+}
+
+// TestTerminal runs the real launcher on a fake rclone that records what it got.
+func TestTerminal(t *testing.T) {
+	dir := t.TempDir()
+	rclone, conf := filepath.Join(dir, "rclone"), filepath.Join(dir, "secrets", "rclone.conf")
+	if err := os.Mkdir(filepath.Dir(conf), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	fake := "#!/bin/sh\necho \"$*\" > \"${0%/*}/argv\"\nenv > \"${0%/*}/env\"\nprintf '" + strings.ReplaceAll(internxtConf, "\n", "\\n") + "' > \"$RCLONE_CONFIG\"\n"
+	if err := os.WriteFile(rclone, []byte(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("IXO_CALLER_LEAK", "x")
+	if err := Terminal(rclone, conf, "config", "create", "inxt", "internxt", "--all", "--no-output"); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "argv")); string(b) != "config create inxt internxt --all --no-output\n" {
+		t.Errorf("argv = %q", b)
+	}
+	env, _ := os.ReadFile(filepath.Join(dir, "env"))
+	for _, l := range strings.Split(strings.TrimSpace(string(env)), "\n") {
+		k, v, _ := strings.Cut(l, "=")
+		switch k {
+		case "PATH", "HOME", "TERM", "PWD", "SHLVL", "_": // the last three come from sh itself
+		case "RCLONE_CONFIG":
+			if v != conf {
+				t.Errorf("RCLONE_CONFIG = %q", v)
+			}
+		default:
+			t.Errorf("caller variable leaked: %s", l)
+		}
+	}
+	// umask 077 makes the new conf 0600 although the test runs under 022
+	if err := (&transport.Remote{Conf: conf, Type: "internxt"}).CheckConf(); err != nil {
+		t.Error(err)
 	}
 }
