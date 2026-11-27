@@ -3,6 +3,7 @@ package wizard
 
 import (
 	"bufio"
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -14,10 +15,12 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
+	"time"
+	"unicode/utf8"
 
 	"github.com/NGarate/internxt-offsite/internal/config"
 	"github.com/NGarate/internxt-offsite/internal/exitcode"
@@ -32,15 +35,16 @@ type abort struct{ err error }
 
 type wiz struct {
 	in     *bufio.Scanner
+	tty    int // fd of in when it is a terminal, else -1
 	out    io.Writer
 	c      *config.Config
-	launch func(rclone, conf string, args ...string) error
+	launch func(rclone, conf, stdin string, args ...string) error
 }
 
 // Run edits the config at path (or a default one if it does not exist) by
 // prompting on in and out, and writes it only when the user chooses to.
-// launch runs rclone for the Internxt login; cmd passes Terminal.
-func Run(in io.Reader, out io.Writer, path string, launch func(rclone, conf string, args ...string) error) (err error) {
+// launch runs rclone for the Internxt login; cmd passes Rclone.
+func Run(in io.Reader, out io.Writer, path string, launch func(rclone, conf, stdin string, args ...string) error) (err error) {
 	c, err := config.Load(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -51,7 +55,10 @@ func Run(in io.Reader, out io.Writer, path string, launch func(rclone, conf stri
 	case err != nil:
 		fmt.Fprintf(out, "The current config has problems:\n%v\n", err)
 	}
-	w := &wiz{in: bufio.NewScanner(in), out: out, c: c, launch: launch}
+	w := &wiz{in: bufio.NewScanner(in), tty: -1, out: out, c: c, launch: launch}
+	if f, ok := in.(*os.File); ok && term.IsTerminal(int(f.Fd())) { //nolint:gosec // fd fits int
+		w.tty = int(f.Fd()) //nolint:gosec // fd fits int
+	}
 	defer func() {
 		if r := recover(); r != nil {
 			a, ok := r.(abort)
@@ -132,8 +139,9 @@ func (w *wiz) general() {
 	w.keep("retention.default", &c.Retention.Default)
 }
 
-// login runs rclone's own login on the terminal, then checks the result:
-// exit 0 is no proof (with 2FA and no --all rclone exits 0 without a token).
+// login answers rclone's own login dialogue on its stdin, so the operator sees
+// only the wizard's questions, then checks the result: exit 0 is no proof
+// (with 2FA and no --all rclone exits 0 without a token).
 func (w *wiz) login() {
 	if err := w.problems("general.base_dir"); err != nil {
 		fmt.Fprintf(w.out, "  %v\n", err)
@@ -148,24 +156,52 @@ func (w *wiz) login() {
 	}
 	// reconnect keeps a working [inxt]; create would wipe it on the first answer
 	args := []string{"config", "reconnect", "inxt:"}
+	var answers []string
 	err := r.CheckConf()
 	fresh := errors.Is(err, fs.ErrNotExist)
 	switch {
 	case fresh:
-		// --all asks email, password and 2FA; --no-output keeps the token off the screen
+		// --all asks email and password; --no-output keeps the token off stdout
 		args = []string{"config", "create", "inxt", "internxt", "--all", "--no-output"}
 	case err != nil:
 		fmt.Fprintf(w.out, "  %s; login not started (for a new login, move the file away and choose l again)\n", firstLine(err))
 		return
 	}
-	fmt.Fprintf(w.out, "  running %s %s\n", r.Rclone, strings.Join(args, " "))
-	if err := w.launch(r.Rclone, r.Conf, args...); err != nil {
-		fmt.Fprintf(w.out, "  rclone %s %s: %v\n", args[0], args[1], err)
+	var pass string
+	if fresh {
+		email := w.line("email", "")
+		if email != "" {
+			pass = w.password()
+		}
+		if email == "" || pass == "" {
+			fmt.Fprintln(w.out, "  login cancelled")
+			return
+		}
+		if strings.TrimSpace(pass) != pass {
+			fmt.Fprintln(w.out, "  login not started: rclone drops spaces at the ends of a password it reads from its input")
+			return
+		}
+		if !utf8.ValidString(pass) {
+			// rclone asks again for such a password, which shifts every later answer
+			fmt.Fprintln(w.out, "  login not started: the password is not valid UTF-8")
+			return
+		}
+		// --all order: email; "y" = type my own password; password; confirmation; "n" = no advanced config
+		answers = []string{email, "y", pass, pass, "n"}
+	}
+	// read by rclone only when Internxt says the account has 2FA
+	code := w.line("2FA code (blank if the account has none)", "")
+	fmt.Fprintln(w.out, "  logging in...")
+	if err := w.launch(r.Rclone, r.Conf, strings.Join(append(answers, code), "\n")+"\n", args...); err != nil {
+		why := loginError(err.Error(), pass, code)
 		if fresh {
 			// rclone saves each answer at once: a half-made [inxt] would turn every retry into a reconnect
 			_ = os.Remove(r.Conf)
+			fmt.Fprintf(w.out, "  login failed: %s\n", why)
+		} else if why == need2FA {
+			fmt.Fprintf(w.out, "  login failed: %s\n", why)
 		} else {
-			fmt.Fprintf(w.out, "  if the email or password is wrong or has changed, remove %s and choose l again\n", r.Conf)
+			fmt.Fprintf(w.out, "  login failed: %s; if the email or password changed, remove %s and choose l again\n", why, r.Conf)
 		}
 		return
 	}
@@ -180,29 +216,104 @@ func (w *wiz) login() {
 	fmt.Fprintln(w.out, "  login OK")
 }
 
+// password reads one line without echo when the input is a terminal. The
+// Scanner holds no read-ahead there: a terminal read returns one line at most.
+func (w *wiz) password() string {
+	if w.tty < 0 {
+		w.line("password", "")
+		return w.in.Text() // untrimmed, so login can refuse spaces at the ends
+	}
+	fmt.Fprint(w.out, "password> ")
+	// Ctrl-C would kill the wizard before ReadPassword turns echo back on
+	if st, err := term.GetState(w.tty); err == nil {
+		sig := make(chan os.Signal, 1)
+		signal.Notify(sig, os.Interrupt)
+		defer func() { signal.Stop(sig); close(sig) }()
+		go func() {
+			if _, ok := <-sig; ok {
+				_ = term.Restore(w.tty, st)
+				fmt.Fprintln(w.out)
+				os.Exit(130)
+			}
+		}()
+	}
+	b, err := term.ReadPassword(w.tty)
+	fmt.Fprintln(w.out)
+	if err != nil {
+		panic(abort{fmt.Errorf("read input: %w", err)})
+	}
+	return string(b)
+}
+
+var authRE = regexp.MustCompile(transport.AuthPattern)
+
+const need2FA = "the account has 2FA: choose l again and type the code"
+
+// loginError words rclone's last log message on one line; it never repeats what was typed.
+func loginError(msg, pass, code string) string {
+	if pass != "" && strings.Contains(msg, pass) || code != "" && strings.Contains(msg, code) {
+		return "rclone's message is not shown because it contains what you typed"
+	}
+	// a body that is not JSON (a proxy's HTML page) comes whole, in several lines, before "(status N)"
+	msg = strings.TrimPrefix(strings.Join(strings.Fields(msg), " "), "login failed: ")
+	if len(msg) > 240 {
+		msg = msg[:180] + " ... " + msg[len(msg)-40:]
+	}
+	switch {
+	case strings.Contains(msg, "Failed to read line"): // rclone asked more than was answered
+		if code == "" {
+			return need2FA
+		}
+		return "rclone asked an unexpected question (" + msg + ")"
+	case transport.TransportRE.MatchString(msg):
+		return "cannot reach Internxt (" + msg + ")"
+	case authRE.MatchString(msg):
+		return "Internxt refused the email, password or 2FA code (" + msg + ")"
+	}
+	return msg
+}
+
 func firstLine(err error) string {
 	l, _, _ := strings.Cut(err.Error(), "\n")
 	return l
 }
 
-// Terminal runs rclone on the process's own terminal: rclone prints its prompts
-// only to a terminal and reads the password there without echo.
-func Terminal(rclone, conf string, args ...string) error {
-	cmd := exec.Command(rclone, args...) //nolint:gosec // the installed rclone, args fixed by login
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "TERM=" + os.Getenv("TERM"), "RCLONE_CONFIG=" + conf}
-	// Ctrl-C at an rclone prompt ends rclone, not the wizard with its unsaved edits
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, os.Interrupt)
-	defer signal.Stop(sig)
-	old := syscall.Umask(0o077)
-	defer syscall.Umask(old)
-	// rclone killed at its hidden password prompt leaves echo off
-	fd := int(os.Stdin.Fd()) //nolint:gosec // fd fits int
-	if st, err := term.GetState(fd); err == nil {
-		defer func() { _ = term.Restore(fd, st) }()
+// rcloneTimeout bounds a login: a stuck network must not hang the wizard.
+var rcloneTimeout = 2 * time.Minute
+
+// Rclone runs rclone with stdin as its answers: with stdout not a terminal rclone
+// reads plain lines, and stdin closing turns an unexpected question into a failure.
+// Its output is discarded; the error carries its last log message.
+func Rclone(rclone, conf, stdin string, args ...string) error {
+	// Ctrl-C ends rclone, not the wizard with its unsaved edits and a half-made conf
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	ctx, cancel := context.WithTimeout(ctx, rcloneTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, rclone, args...) //nolint:gosec // the installed rclone, args fixed by login
+	cmd.Stdin = strings.NewReader(stdin)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	cmd.WaitDelay = time.Second
+	// rclone creates a new conf 0600 itself
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "RCLONE_CONFIG=" + conf}
+	err := cmd.Run()
+	switch {
+	case errors.Is(ctx.Err(), context.Canceled):
+		return errors.New("interrupted")
+	case ctx.Err() != nil:
+		return fmt.Errorf("rclone did not finish within %v", rcloneTimeout)
+	case err == nil:
+		return nil
 	}
-	return cmd.Run()
+	out := stderr.String()
+	// "<date> <time> NOTICE: Fatal error: <err>" or "<date> <time> CRITICAL: <err>"; <err> can span lines
+	for _, m := range []string{"Fatal error: ", "CRITICAL: ", "ERROR : "} {
+		if i := strings.LastIndex(out, m); i >= 0 {
+			return errors.New(out[i+len(m):])
+		}
+	}
+	return fmt.Errorf("rclone: %w", err)
 }
 
 func (w *wiz) keep(key string, k *config.Keep) {

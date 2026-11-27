@@ -75,17 +75,18 @@ $BASE/bin/internxt-offsite config      # opción l) Internxt login
 ```
 
 Necesita `install` antes. Usa el `base_dir` que muestra el asistente, aunque aún no esté guardado.
-Ejecútalo en un terminal: con la entrada redirigida, rclone no recibe sus respuestas.
 
-| Situación | Ejecuta | rclone pregunta |
+| Situación | El asistente pregunta | Ejecuta (sin mostrar nada de rclone) |
 |---|---|---|
-| No hay `secrets/rclone.conf` | `rclone config create inxt internxt --all --no-output` | email; contraseña (`y` y dos veces); `Edit advanced config?` → `n`; código 2FA |
-| Ya hay un `[inxt]` válido | `rclone config reconnect inxt:` | solo el código 2FA |
+| No hay `secrets/rclone.conf` | `email`, `password` (sin eco en un terminal), `2FA code` | `rclone config create inxt internxt --all --no-output` |
+| Ya hay un `[inxt]` válido | solo `2FA code` | `rclone config reconnect inxt:` |
 | El conf no es 0600 o su `[inxt]` no es `internxt` | nada: `...; login not started (for a new login, move the file away and choose l again)` | — |
 
-- Después comprueba el conf y lista el remote: `login OK` significa que funcionó.
+- `2FA code` en blanco si la cuenta no tiene 2FA. Un email o contraseña en blanco cancela sin ejecutar nada.
+- Las respuestas van a rclone por su entrada estándar: la contraseña no aparece en la lista de procesos ni en pantalla. rclone tiene 2 minutos.
+- Luego `logging in...` y una línea: `login OK` (conf comprobado y remote listado) o `login failed: <motivo>`.
 - Si falla el primer login, el asistente borra el conf a medias: elige `l` otra vez y se pide todo de nuevo.
-- Si falla un reconnect: `if the email or password is wrong or has changed, remove <conf> and choose l again`.
+- Si falla un reconnect por email o contraseña, la línea dice qué conf borrar antes de elegir `l` otra vez.
 - Un `config.toml` antiguo con la tabla `[proxy]` no carga: borra la tabla a mano y haz el login con `config`, opción `l`.
 
 ### 2.4 Hooks (opcionales)
