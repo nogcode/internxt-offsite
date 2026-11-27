@@ -53,7 +53,7 @@ func TestStatus(t *testing.T) {
 		"set main       tranche 1/4 landed",
 		"set new        not planned",
 		"orphan budget: 1.0 GiB",
-		"quota: 2.0 of 10.0 GiB used (20%)", "live probe failed", // fallback to the newest report with quota
+		"quota: 2.0 of 10.0 GiB used (20%)", "live probe failed: rclone about: ", // fallback to the newest report with quota, and why
 		"repo crit      coverage age 0 of 52 weeks",
 		"unverified packs: 4", "(1 mismatches)",
 		"tripwire: deletes BLOCKED", "snapshot 1234 not made by this tool",

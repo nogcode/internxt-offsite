@@ -32,7 +32,7 @@ import (
 )
 
 // ErrMismatch means a remote file's sha256 is not its name: corruption or
-// truncation behind the proxy. It is critical; the file is never deleted here.
+// truncation on the remote. It is critical; the file is never deleted here.
 var ErrMismatch = errors.New("read-back: sha256 differs from the file name")
 
 // ErrLag means packs stayed unverified longer than verify.seed_lag_weeks.
@@ -95,18 +95,17 @@ func (r *Repo) rclone(ctx context.Context, stdout io.Writer, args ...string) err
 	if len(msg) > 4<<10 {
 		msg = msg[len(msg)-4<<10:]
 	}
-	err = fmt.Errorf("rclone %s: %w\n%s", args[0], err, msg)
 	var ee *exec.ExitError
 	if ctx.Err() == nil && errors.As(err, &ee) && (ee.ExitCode() == 3 || ee.ExitCode() == 4) {
-		return &exitcode.Error{Code: exitcode.Fail, Err: err}
+		return &exitcode.Error{Code: exitcode.Fail, Err: fmt.Errorf("rclone %s: %w\n%s", args[0], err, msg)}
 	}
-	if authRE.MatchString(msg) {
-		return &exitcode.Error{Code: exitcode.Auth, Err: err}
+	if m := authRE.FindString(msg); m != "" {
+		return &exitcode.Error{Code: exitcode.Auth, Err: fmt.Errorf("rclone %s: %s: %w\n%s", args[0], transport.AuthHint(m, e.Rclone, e.Env), err, msg)}
 	}
-	return &exitcode.Error{Code: exitcode.Transport, Err: err}
+	return &exitcode.Error{Code: exitcode.Transport, Err: fmt.Errorf("rclone %s: %w\n%s", args[0], err, msg)}
 }
 
-// Pack is one file under data/ as the proxy lists it.
+// Pack is one file under data/ as rclone lists it.
 type Pack struct {
 	ID   string
 	Size int64     // declared size (the client's Content-Length)
@@ -115,7 +114,7 @@ type Pack struct {
 
 // Packs lists data/, oldest first. It reads the same listing as "restic list
 // packs", plus the sizes and times the seed budget and lag need.
-// shortcut: Time is the proxy's modification time, assumed to be the upload time; track first-seen locally if the proxy ever reports source mtimes.
+// shortcut: Time is the remote's modification time, assumed to be the upload time; track first-seen locally if the backend ever reports source mtimes.
 func (r *Repo) Packs(ctx context.Context) ([]Pack, error) {
 	var out bytes.Buffer
 	if err := r.rclone(ctx, &out, "lsjson", "-R", "--files-only", "--no-mimetype", r.Remote+"/data"); err != nil {
@@ -325,8 +324,8 @@ func avgUpload(packs []Pack, now time.Time) int64 {
 }
 
 // matches streams the remote file at path through sha256 and compares it with id.
-// A body that ends before its declared length is read once more: a proxy that
-// died mid-read also ends it early. Ending early again at the same byte is a
+// A body that ends before its declared length is read once more: a connection
+// that dropped mid-read also ends it early. Ending early again at the same byte is a
 // truncated file (a mismatch); anything else is the transport's failure.
 func (r *Repo) matches(ctx context.Context, path, id string) (bool, error) {
 	short := int64(-1) // bytes before the first early end

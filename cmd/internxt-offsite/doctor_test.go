@@ -52,7 +52,7 @@ func TestBinVersion(t *testing.T) {
 }
 
 func TestCheckSecrets(t *testing.T) {
-	req := []string{"restic.pw", "webdav.pw"}
+	req := []string{"restic.pw", "extra.key"}
 	tests := []struct {
 		name     string
 		dirMode  os.FileMode
@@ -61,11 +61,11 @@ func TestCheckSecrets(t *testing.T) {
 		wantErr  string
 		wantWarn bool
 	}{
-		{"ok as non-root warns", 0o700, map[string]os.FileMode{"restic.pw": 0o600, "webdav.pw": 0o400}, 1000, "", true},
-		{"root enforces owner", 0o700, map[string]os.FileMode{"restic.pw": 0o600, "webdav.pw": 0o600}, 0, "want root", false},
-		{"loose dir", 0o750, map[string]os.FileMode{"restic.pw": 0o600, "webdav.pw": 0o600}, 1000, "mode 0700", false},
-		{"loose file", 0o700, map[string]os.FileMode{"restic.pw": 0o644, "webdav.pw": 0o600}, 1000, "restic.pw must be a regular file with mode 0600", true},
-		{"missing", 0o700, map[string]os.FileMode{"restic.pw": 0o600}, 1000, "missing webdav.pw", true},
+		{"ok as non-root warns", 0o700, map[string]os.FileMode{"restic.pw": 0o600, "extra.key": 0o400}, 1000, "", true},
+		{"root enforces owner", 0o700, map[string]os.FileMode{"restic.pw": 0o600, "extra.key": 0o600}, 0, "want root", false},
+		{"loose dir", 0o750, map[string]os.FileMode{"restic.pw": 0o600, "extra.key": 0o600}, 1000, "mode 0700", false},
+		{"loose file", 0o700, map[string]os.FileMode{"restic.pw": 0o644, "extra.key": 0o600}, 1000, "restic.pw must be a regular file with mode 0600", true},
+		{"missing", 0o700, map[string]os.FileMode{"restic.pw": 0o600}, 1000, "missing extra.key", true},
 	}
 	for _, tt := range tests {
 		if tt.euid == 0 && os.Geteuid() == 0 {
@@ -102,7 +102,7 @@ func TestCheckSecrets(t *testing.T) {
 
 func TestRequiredSecrets(t *testing.T) {
 	c := &config.Config{Notify: config.Notify{Type: "healthchecks", URLFile: "secrets/hc.url"}}
-	if got := strings.Join(requiredSecrets(c), ","); got != "internxt.env,restic.pw,webdav.pw,hc.url" {
+	if got := strings.Join(requiredSecrets(c), ","); got != "restic.pw,hc.url" {
 		t.Errorf("requiredSecrets = %s", got)
 	}
 }
@@ -156,13 +156,13 @@ func TestRemoteChecks(t *testing.T) {
 		{"ok", "[inxt]\ntype = internxt\n", about, "", 0, true, exitcode.OK,
 			[]string{"OK    rclone conf: mode 0600, [inxt] type = internxt\n", "OK    login: inxt: lists\n", "OK    quota: 512.0 GiB used of 1024.0 GiB (50%)\n"}},
 		{"expired login", "[inxt]\ntype = internxt\n", "", authErr, 1, false, exitcode.Auth,
-			[]string{`FAIL  login: rclone lsjson: Internxt login failed: run "rclone config reconnect inxt:"`}},
+			[]string{`FAIL  login: rclone lsjson: Internxt login failed: run "`, ` config reconnect inxt:" with RCLONE_CONFIG=`}},
 		{"network down", "[inxt]\ntype = internxt\n", "", transportErr, 1, false, exitcode.Transport,
 			[]string{"FAIL  login: rclone lsjson: exit status 1\n"}},
 		{"zero limit", "[inxt]\ntype = internxt\n", `{"total":0,"used":0}`, "", 0, true, exitcode.Fail,
 			[]string{"FAIL  quota: rclone about: plan limit is 0 bytes"}},
-		{"not the native remote", "[inxt]\ntype = webdav\n", about, "", 0, true, exitcode.Fail,
-			[]string{"is not type = internxt", "OK    login:"}},
+		{"not the native remote", "[inxt]\ntype = webdav\n", about, "", 0, false, exitcode.Fail,
+			[]string{"FAIL  rclone conf: [inxt] in ", "is not type = internxt\nSKIP  login: rclone conf failed\nSKIP  quota: rclone conf failed\n"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -183,7 +183,7 @@ func TestRemoteChecks(t *testing.T) {
 					t.Errorf("output lacks %q:\n%s", w, b.String())
 				}
 			}
-			if !tt.login && strings.Contains(b.String(), "quota") {
+			if !tt.login && (strings.Contains(b.String(), "OK    quota") || strings.Contains(b.String(), "FAIL  quota")) {
 				t.Errorf("quota probed without a login:\n%s", b.String())
 			}
 			if k.worst != tt.worst {
@@ -205,5 +205,49 @@ func TestWorse(t *testing.T) {
 		if got := worse(tt.a, tt.b); got != tt.want {
 			t.Errorf("worse(%d, %d) = %d, want %d", tt.a, tt.b, got, tt.want)
 		}
+	}
+}
+
+func TestNotifyChecks(t *testing.T) {
+	for _, tt := range []struct {
+		name, file string
+		mode       os.FileMode
+		want       string
+	}{
+		{"two checks, read-only", "daily https://h/d\nseed https://h/s\n", 0o400,
+			"OK    notify: healthchecks url_file valid\nWARN  notify: no verify ping URL in url_file: that check is never pinged\n" +
+				"WARN  notify: no monthly ping URL in url_file: that check is never pinged\nWARN  notify: no tripwire ping URL in url_file: that check is never pinged\n"},
+		{"not https", "daily http://h/d\n", 0o600, "FAIL  notify: notify url_file: line 1: daily ping URL must be https, without query or fragment\n"},
+		{"loose mode", "daily https://h/d\n", 0o644, "FAIL  notify: notify url_file "},
+	} {
+		base := t.TempDir()
+		if err := os.WriteFile(filepath.Join(base, "hc.url"), []byte(tt.file), tt.mode); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(filepath.Join(base, "hc.url"), tt.mode); err != nil { // bypass umask
+			t.Fatal(err)
+		}
+		c := &config.Config{General: config.General{BaseDir: base}, Notify: config.Notify{Type: "healthchecks", URLFile: "hc.url"}}
+		var b bytes.Buffer
+		k := &checks{w: &b}
+		notifyChecks(k, c)
+		if !strings.HasPrefix(b.String(), tt.want) || (k.worst != 0) != strings.HasPrefix(tt.want, "FAIL") {
+			t.Errorf("%s: worst %d, output:\n%s", tt.name, k.worst, b.String())
+		}
+	}
+	var b bytes.Buffer
+	notifyChecks(&checks{w: &b}, &config.Config{Notify: config.Notify{Type: "none"}})
+	if b.Len() != 0 {
+		t.Errorf("type none: %q", b.String())
+	}
+}
+
+// doctor on an empty base runs no binary; the notify line proves notifyChecks is wired in (OBS-01).
+func TestDoctorReportsNotify(t *testing.T) {
+	c := &config.Config{General: config.General{BaseDir: t.TempDir()}, Notify: config.Notify{Type: "healthchecks", URLFile: "secrets/hc.url"}}
+	var b bytes.Buffer
+	_ = doctor(context.Background(), c, &b)
+	if !strings.Contains(b.String(), "\nFAIL  notify: notify url_file: open ") {
+		t.Errorf("no notify line:\n%s", b.String())
 	}
 }

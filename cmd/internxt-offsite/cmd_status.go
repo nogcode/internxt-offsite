@@ -105,9 +105,9 @@ func status(ctx context.Context, c *config.Config, w io.Writer) error {
 		fmt.Fprintf(w, "quota: %.1f of %.1f GiB used (%d%%)\n", gibs(u.Used), gibs(u.Limit), percent(u.Used, u.Limit))
 	} else {
 		if q := reports.quota; q != nil {
-			fmt.Fprintf(w, "quota: %.1f of %.1f GiB used (%d%%) at %s; live probe failed\n", gibs(q.Quota.Used), gibs(q.Quota.Limit), percent(q.Quota.Used, q.Quota.Limit), when(q.End))
+			fmt.Fprintf(w, "quota: %.1f of %.1f GiB used (%d%%) at %s; live probe failed: %s\n", gibs(q.Quota.Used), gibs(q.Quota.Limit), percent(q.Quota.Used, q.Quota.Limit), when(q.End), firstLine(err))
 		} else {
-			fmt.Fprintln(w, "quota: unknown; live probe failed and no report has it")
+			fmt.Fprintf(w, "quota: unknown; no report has it and the live probe failed: %s\n", firstLine(err))
 		}
 	}
 

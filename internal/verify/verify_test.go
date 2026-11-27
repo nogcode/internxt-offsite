@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -292,8 +293,8 @@ func TestMatches(t *testing.T) {
 	}{
 		{"intact", "ok", true, exitcode.OK},
 		{"truncated: short twice at the same byte", "eof5 eof5", false, exitcode.OK},
-		{"proxy died mid-read, then answered", "eof5 ok", true, exitcode.OK},
-		{"proxy died mid-read and stayed down", "eof5 down", false, exitcode.Transport},
+		{"connection dropped mid-read, then answered", "eof5 ok", true, exitcode.OK},
+		{"connection dropped mid-read and stayed down", "eof5 down", false, exitcode.Transport},
 		{"short at different bytes", "eof5 eof7", false, exitcode.Transport},
 	}
 	for _, tt := range tests {
@@ -321,6 +322,27 @@ esac
 				t.Errorf("matches = %v, %v (code %d); want %v, code %d", ok, err, exitcode.Code(err), tt.ok, tt.code)
 			}
 		})
+	}
+}
+
+// A rejected login names the reconnect command in full; a 402 says a reconnect does not help.
+func TestRcloneAuth(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "rclone"), []byte("#!/bin/sh\necho \"$ERR\" >&2\nexit 1\n"), 0o700); err != nil { //nolint:gosec // test script
+		t.Fatal(err)
+	}
+	r := fakeRepo(t, "0")
+	r.Engine.Rclone = filepath.Join(dir, "rclone")
+	conf := filepath.Join(r.BaseDir, "secrets", "rclone.conf")
+	for stderr, want := range map[string]string{
+		`CRITICAL: x: account requires 2FA - please run: rclone config reconnect inxt:): refresh token: Unauthorized (status 401)`: `rclone cat: Internxt login failed: run "` + r.Engine.Rclone + ` config reconnect inxt:" with RCLONE_CONFIG=` + conf + ": exit status 1\n",
+		`CRITICAL: x: refresh token: Payment Required (status 402)`:                                                                "rclone cat: Internxt refused rclone access (status 402): the plan or account has no rclone access, and a reconnect does not help: exit status 1\n",
+	} {
+		r.Engine.Env = append(r.Engine.Env, "ERR="+stderr) // the last ERR wins
+		err := r.rclone(context.Background(), io.Discard, "cat", "inxt:x")
+		if exitcode.Code(err) != exitcode.Auth || !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("%s: %v (code %d)", stderr, err, exitcode.Code(err))
+		}
 	}
 }
 

@@ -184,6 +184,7 @@ func TestSnapshotsAndList(t *testing.T) {
 }
 
 func TestExitError(t *testing.T) {
+	e := &Engine{Rclone: "/b/bin/rclone", Env: []string{"RCLONE_CONFIG=/b/secrets/rclone.conf"}}
 	tests := []struct {
 		code        int
 		interrupted bool
@@ -237,7 +238,7 @@ Fatal: unable to open config file: unexpected HTTP response (500): 500 Internal 
 		{99, false, "", exitcode.Fail},
 	}
 	for _, tt := range tests {
-		err := exitError("op", tt.code, tt.interrupted, tt.stderr)
+		err := e.exitError("op", tt.code, tt.interrupted, tt.stderr)
 		if tt.want == -1 {
 			if !errors.Is(err, ErrInterrupted) {
 				t.Errorf("%d/%v: %v, want ErrInterrupted", tt.code, tt.interrupted, err)
@@ -248,22 +249,31 @@ Fatal: unable to open config file: unexpected HTTP response (500): 500 Internal 
 			t.Errorf("%d/%v/%q: code %d (%v), want %d", tt.code, tt.interrupted, tt.stderr, got, err, tt.want)
 		}
 	}
-	if err := exitError("op", 10, false, ""); !errors.Is(err, ErrNoRepo) {
+	if err := e.exitError("op", 10, false, ""); !errors.Is(err, ErrNoRepo) {
 		t.Errorf("10: %v, want ErrNoRepo", err)
 	}
-	if err := exitError("op", 1, false, "Fatal: repository contains errors"); !errors.Is(err, ErrFatal) {
+	if err := e.exitError("op", 1, false, "Fatal: repository contains errors"); !errors.Is(err, ErrFatal) {
 		t.Errorf("1: %v, want ErrFatal", err)
 	}
-	if err := exitError("op", 1, false, "connection refused"); errors.Is(err, ErrFatal) {
+	if err := e.exitError("op", 1, false, "connection refused"); errors.Is(err, ErrFatal) {
 		t.Errorf("1 transport: %v, want no ErrFatal", err)
 	}
-	if err := exitError("op", 1, false, "rclone: 2026/11/26 17:19:01 CRITICAL: x: refresh token: y (status 402)"); !strings.Contains(err.Error(), `rclone config reconnect inxt:`) {
-		t.Errorf("1 auth: %v", err)
+	if err := e.exitError("op", 1, false, "rclone: 2026/11/26 17:19:01 CRITICAL: x: please run: rclone config reconnect inxt:): y (status 401)"); !strings.HasPrefix(err.Error(),
+		`restic op: Internxt login failed: run "/b/bin/rclone config reconnect inxt:" with RCLONE_CONFIG=/b/secrets/rclone.conf`+"\n") {
+		t.Errorf("1 auth 401: %v", err)
 	}
-	if err := exitError("op", 1, false, "connection refused"); strings.Contains(err.Error(), "proxy") {
+	if err := e.exitError("op", 1, false, "rclone: 2026/11/26 17:19:01 CRITICAL: x: refresh token: y (status 402)"); !strings.HasPrefix(err.Error(),
+		"restic op: Internxt refused rclone access (status 402): the plan or account has no rclone access, and a reconnect does not help\n") {
+		t.Errorf("1 auth 402: %v", err)
+	}
+	if err := e.exitError("op", 1, false, "rclone: CRITICAL: x: a (status 401): b (status 402)"); !strings.HasPrefix(err.Error(),
+		`restic op: Internxt login failed: run "/b/bin/rclone config reconnect inxt:"`) {
+		t.Errorf("1 auth first match: %v", err)
+	}
+	if err := e.exitError("op", 1, false, "connection refused"); strings.Contains(err.Error(), "proxy") {
 		t.Errorf("1 transport: %v", err)
 	}
-	if err := exitError("op", 12, false, ""); !strings.Contains(err.Error(), "wrong restic password") {
+	if err := e.exitError("op", 12, false, ""); !strings.Contains(err.Error(), "wrong restic password") {
 		t.Errorf("12: %v", err)
 	}
 }

@@ -208,7 +208,7 @@ func TestNewHealthchecksFileMode(t *testing.T) {
 	for _, tt := range []struct {
 		mode os.FileMode
 		ok   bool
-	}{{0o600, true}, {0o640, false}, {0o644, false}, {0o400, false}} {
+	}{{0o600, true}, {0o400, true}, {0o640, false}, {0o644, false}, {0o604, false}} {
 		p := filepath.Join(t.TempDir(), "hc.url")
 		if err := os.WriteFile(p, []byte("daily https://h/d\n"), tt.mode); err != nil {
 			t.Fatal(err)
@@ -222,5 +222,12 @@ func TestNewHealthchecksFileMode(t *testing.T) {
 	}
 	if _, err := NewHealthchecks(filepath.Join(t.TempDir(), "missing")); err == nil {
 		t.Error("missing file: want error")
+	}
+}
+
+func TestMissing(t *testing.T) {
+	h := &Healthchecks{urls: map[string]string{CheckDaily: "https://h/d", CheckSeed: "https://h/s"}}
+	if got := strings.Join(h.Missing(), ","); got != "verify,monthly,tripwire" {
+		t.Errorf("Missing = %s", got)
 	}
 }

@@ -169,7 +169,7 @@ func TestWatchdogAuthExit(t *testing.T) {
 			}
 			var b strings.Builder
 			e := &env{c: c, remote: transport.NewRemote(c), w: &b, report: &state.Report{}, probeEvery: 10 * time.Millisecond, downAfter: 50 * time.Millisecond}
-			if code := act(context.Background(), e); code != exitcode.Auth || !strings.Contains(b.String(), "watchdog: remote unreachable for 50ms (rclone lsjson: Internxt login failed: run \"rclone config reconnect inxt:\"") {
+			if code := act(context.Background(), e); code != exitcode.Auth || !strings.Contains(b.String(), "watchdog: remote unreachable for 50ms (rclone lsjson: Internxt login failed: run \""+filepath.Join(base, "bin", "rclone")+" config reconnect inxt:\" with RCLONE_CONFIG="+filepath.Join(base, "secrets", "rclone.conf")+": ") {
 				t.Errorf("code %d, want 14 from the watchdog; output:\n%s", code, b.String())
 			}
 		})
@@ -197,7 +197,7 @@ func TestRunPreflight(t *testing.T) {
 	e := &env{c: c, remote: fakeRemote(t, "", authErr, 1), w: &b, report: &state.Report{}}
 	code := runAction(context.Background(), e, c.Sets)
 	if code != exitcode.Auth || strings.Contains(b.String(), "set data") ||
-		!strings.HasPrefix(b.String(), "FAIL  remote: rclone lsjson: Internxt login failed: run \"rclone config reconnect inxt:\"") || len(e.report.Sets) != 0 {
+		!strings.HasPrefix(b.String(), "FAIL  remote: rclone lsjson: Internxt login failed: run \""+e.remote.Rclone+" config reconnect inxt:\" with RCLONE_CONFIG="+e.remote.Conf+": ") || len(e.report.Sets) != 0 {
 		t.Errorf("code %d, sets %+v, output:\n%s", code, e.report.Sets, b.String())
 	}
 }

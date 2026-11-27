@@ -20,6 +20,7 @@ import (
 	"github.com/NGarate/internxt-offsite/internal/engine"
 	"github.com/NGarate/internxt-offsite/internal/exitcode"
 	"github.com/NGarate/internxt-offsite/internal/hooks"
+	"github.com/NGarate/internxt-offsite/internal/notify"
 	"github.com/NGarate/internxt-offsite/internal/snapshot"
 	"github.com/NGarate/internxt-offsite/internal/transport"
 )
@@ -71,6 +72,7 @@ func doctor(ctx context.Context, c *config.Config, w io.Writer) error {
 		k.note("WARN", "secrets", warn)
 	}
 	k.report("base_dir", "tool files and their dirs writable by root only", checkTree(base))
+	notifyChecks(k, c)
 
 	loginOK := remoteChecks(ctx, k, newRemote(c))
 	for _, name := range slices.Sorted(maps.Keys(c.Repos)) {
@@ -104,8 +106,8 @@ func doctor(ctx context.Context, c *config.Config, w io.Writer) error {
 	return codeErr("doctor", k.worst)
 }
 
-// rootFiles are what tick runs as root or hands to docker; set hooks are checked when they run.
-var rootFiles = []string{"bin/internxt-offsite", "bin/restic", "bin/rclone", "etc/config.toml", "etc/compose.yaml", "proxy/entrypoint.sh"}
+// rootFiles are what tick runs or reads as root; set hooks are checked when they run.
+var rootFiles = []string{"bin/internxt-offsite", "bin/restic", "bin/rclone", "etc/config.toml"}
 
 // checkTree wants each present root file, and every dir up to base, owned by
 // root (or euid) and not writable by group or others: a writable one is root code execution.
@@ -125,13 +127,32 @@ func checkTree(base string) error {
 // remoteChecks reports the rclone conf, the login (a listing of inxt:) and,
 // once logged in, the quota. It returns whether the login works.
 func remoteChecks(ctx context.Context, k *checks, r *transport.Remote) bool {
-	k.report("rclone conf", "mode 0600, [inxt] type = "+r.Type, r.CheckConf())
+	if !k.report("rclone conf", "mode 0600, [inxt] type = "+r.Type, r.CheckConf()) {
+		k.note("SKIP", "login", "rclone conf failed")
+		k.note("SKIP", "quota", "rclone conf failed")
+		return false
+	}
 	if !k.report("login", "inxt: lists", r.Ping(ctx)) {
 		return false
 	}
 	u, err := r.Usage(ctx)
 	k.report("quota", fmt.Sprintf("%.1f GiB used of %.1f GiB (%d%%)", float64(u.Used)/(1<<30), float64(u.Limit)/(1<<30), percent(u.Used, u.Limit)), err)
 	return true
+}
+
+// notifyChecks parses the healthchecks url_file as run does, so a bad one fails
+// here instead of silencing every ping from the first run.
+func notifyChecks(k *checks, c *config.Config) {
+	if c.Notify.Type != "healthchecks" {
+		return
+	}
+	n, err := notify.New(c.Notify, c.General.BaseDir)
+	if !k.report("notify", "healthchecks url_file valid", err) {
+		return
+	}
+	for _, check := range n.(*notify.Healthchecks).Missing() {
+		k.note("WARN", "notify", "no "+check+" ping URL in url_file: that check is never pinged")
+	}
 }
 
 func percent(used, limit int64) int64 {
@@ -174,7 +195,7 @@ func parseVersion(out string) string {
 }
 
 func requiredSecrets(c *config.Config) []string {
-	req := []string{"internxt.env", "restic.pw", "webdav.pw"}
+	req := []string{"restic.pw"}
 	if c.Notify.Type == "healthchecks" {
 		req = append(req, strings.TrimPrefix(filepath.Clean(c.Notify.URLFile), "secrets/"))
 	}

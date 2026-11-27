@@ -108,7 +108,7 @@ func (e *Engine) run(ctx context.Context, mutating bool, stdout io.Writer, sub .
 	if cmd.ProcessState == nil {
 		return fmt.Errorf("restic %s: %w", sub[0], err)
 	}
-	return exitError(sub[0], cmd.ProcessState.ExitCode(), ctx.Err() != nil, string(stderr.b))
+	return e.exitError(sub[0], cmd.ProcessState.ExitCode(), ctx.Err() != nil, string(stderr.b))
 }
 
 func (e *Engine) output(ctx context.Context, mutating bool, sub ...string) ([]byte, error) {
@@ -123,7 +123,7 @@ func (e *Engine) output(ctx context.Context, mutating bool, sub ...string) ([]by
 var authRE = regexp.MustCompile(`(?m)^rclone: .*(?:` + transport.AuthPattern + `)`)
 
 // exitError maps a restic exit code (ADR-002 exit table) to an error carrying the process exit code.
-func exitError(op string, code int, interrupted bool, stderr string) error {
+func (e *Engine) exitError(op string, code int, interrupted bool, stderr string) error {
 	coded := func(c int, msg string) error {
 		return &exitcode.Error{Code: c, Err: fmt.Errorf("restic %s: %s\n%s", op, msg, stderr)}
 	}
@@ -152,7 +152,7 @@ func exitError(op string, code int, interrupted bool, stderr string) error {
 	case code == 12:
 		return coded(exitcode.Fail, "wrong restic password: check secrets/restic.pw")
 	case code == 1 && authRE.MatchString(msgs.String()):
-		return coded(exitcode.Auth, `Internxt login failed: run "rclone config reconnect inxt:" with RCLONE_CONFIG=secrets/rclone.conf (status 402: the plan lacks rclone access)`)
+		return coded(exitcode.Auth, transport.AuthHint(authRE.FindString(msgs.String()), e.Rclone, e.Env))
 	case code == 1 && transport.TransportRE.MatchString(msgs.String()):
 		return coded(exitcode.Transport, "transport failure (network, rate limit or 5xx after retries)")
 	case code == 1:

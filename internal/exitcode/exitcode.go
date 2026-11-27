@@ -12,7 +12,7 @@ const (
 	Locked    = 11 // another run or stale exclusive lock
 	Quota     = 12 // quota gate refused
 	Tripwire  = 13 // deletes blocked
-	Auth      = 14 // auth or entitlement failure (401/402: rclone config reconnect inxt:)
+	Auth      = 14 // login rejected (401: rclone config reconnect inxt:) or no rclone access in the plan (402)
 )
 
 // Error carries the exit code an error should end the process with.

@@ -110,9 +110,6 @@ func runSetup(t *testing.T) (*runCLI, string, string, string) {
 	runWrite(t, filepath.Join(base, "bin", "restic"), string(data), 0o755)
 	remote := engRemote(t, base)
 	runWrite(t, filepath.Join(base, "secrets", "restic.pw"), "ixo-e2e-restic\n", 0o600)
-	// doctor's requiredSecrets still wants these two (M6 drops them)
-	runWrite(t, filepath.Join(base, "secrets", "webdav.pw"), "ixo-e2e-pass\n", 0o600)
-	runWrite(t, filepath.Join(base, "secrets", "internxt.env"), "INXT_USER=none\n", 0o600)
 	runWrite(t, filepath.Join(base, "etc", "hooks", "pre.sh"), `#!/bin/sh
 echo pre >>"$STATE_DIR/hooks.log"
 [ -e "$STATE_DIR/pre-fail" ] && { echo "pre: told to fail"; exit 1; }

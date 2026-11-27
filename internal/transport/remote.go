@@ -27,6 +27,22 @@ var (
 	authRE      = regexp.MustCompile(AuthPattern)
 )
 
+// AuthHint is the one message for a failure whose stderr matched AuthPattern;
+// the first AuthPattern match in matched decides. It names rclone and env's RCLONE_CONFIG in full:
+// rclone is not on PATH on the NAS.
+func AuthHint(matched, rclone string, env []string) string {
+	if authRE.FindString(matched) == "status 402" {
+		return "Internxt refused rclone access (status 402): the plan or account has no rclone access, and a reconnect does not help"
+	}
+	var conf string
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, "RCLONE_CONFIG="); ok {
+			conf = v // the last one wins, as in exec
+		}
+	}
+	return fmt.Sprintf(`Internxt login failed: run "%s config reconnect inxt:" with RCLONE_CONFIG=%s`, rclone, conf)
+}
+
 // Remote runs the pinned rclone against the native internxt remote "inxt:".
 // NewRemote fills every field; tests may override them.
 type Remote struct {
@@ -72,10 +88,8 @@ func (r *Remote) rclone(ctx context.Context, args ...string) ([]byte, error) {
 	if len(msg) > 4<<10 {
 		msg = msg[len(msg)-4<<10:]
 	}
-	if authRE.MatchString(msg) {
-		return nil, &exitcode.Error{Code: exitcode.Auth, Err: fmt.Errorf(
-			`rclone %s: Internxt login failed: run "rclone config reconnect inxt:" with RCLONE_CONFIG=%s (status 402: the plan lacks rclone access): %w`+"\n%s",
-			args[0], r.Conf, err, msg)}
+	if m := authRE.FindString(msg); m != "" {
+		return nil, &exitcode.Error{Code: exitcode.Auth, Err: fmt.Errorf("rclone %s: %s: %w\n%s", args[0], AuthHint(m, r.Rclone, r.Env), err, msg)}
 	}
 	err = fmt.Errorf("rclone %s: %w\n%s", args[0], err, msg)
 	if errors.Is(err, context.DeadlineExceeded) || TransportRE.MatchString(msg) {
@@ -117,14 +131,14 @@ func (r *Remote) Ping(ctx context.Context) error {
 func (r *Remote) CheckConf() error {
 	fi, err := os.Lstat(r.Conf)
 	if err != nil {
-		return fmt.Errorf("rclone conf: %w", err)
+		return err
 	}
 	if !fi.Mode().IsRegular() || fi.Mode().Perm() != 0o600 {
-		return fmt.Errorf("rclone conf: %s must be a regular file with mode 0600 (rclone rewrites its token in it), is %s", r.Conf, fi.Mode())
+		return fmt.Errorf("%s must be a regular file with mode 0600 (rclone rewrites its token in it), is %s", r.Conf, fi.Mode())
 	}
 	b, err := os.ReadFile(r.Conf)
 	if err != nil {
-		return fmt.Errorf("rclone conf: %w", err)
+		return err
 	}
 	var section string
 	for l := range strings.Lines(string(b)) {
@@ -136,11 +150,11 @@ func (r *Remote) CheckConf() error {
 		case section == "inxt":
 			if k, v, ok := strings.Cut(l, "="); ok && strings.TrimSpace(k) == "type" {
 				if strings.TrimSpace(v) != r.Type {
-					return fmt.Errorf("rclone conf: [inxt] in %s is not type = %s", r.Conf, r.Type)
+					return fmt.Errorf("[inxt] in %s is not type = %s", r.Conf, r.Type)
 				}
 				return nil
 			}
 		}
 	}
-	return fmt.Errorf("rclone conf: %s has no [inxt] remote with a type", r.Conf)
+	return fmt.Errorf("%s has no [inxt] remote with a type", r.Conf)
 }

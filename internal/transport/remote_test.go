@@ -79,10 +79,10 @@ func TestRemotePing(t *testing.T) {
 		t.Errorf("argv: %s", got)
 	}
 
-	for _, tt := range []struct{ name, stderr string }{
-		{"401", `2026/11/26 17:19:01 CRITICAL: Failed to create file system for "inxt:": failed to fetch user info (re-auth failed: re-login fallback failed: re-login check failed: login: Unauthorized (status 401)): failed to fetch user info: refresh token: Unauthorized (status 401)`},
-		{"2FA", `2026/11/26 17:19:01 CRITICAL: Failed to create file system for "inxt:": failed to fetch user info (re-auth failed: re-login fallback failed: account requires 2FA - please run: rclone config reconnect inxt:): failed to fetch user info: refresh token: Unauthorized (status 401)`},
-		{"402", `2026/11/26 17:19:01 CRITICAL: Failed to create file system for "inxt:": failed to fetch user info: failed to fetch user info: refresh token: Payment Required (status 402)`},
+	for _, tt := range []struct{ name, stderr, hint string }{
+		{"401", `2026/11/26 17:19:01 CRITICAL: Failed to create file system for "inxt:": failed to fetch user info (re-auth failed: re-login fallback failed: re-login check failed: login: Unauthorized (status 401)): failed to fetch user info: refresh token: Unauthorized (status 401)`, "reconnect"},
+		{"2FA", `2026/11/26 17:19:01 CRITICAL: Failed to create file system for "inxt:": failed to fetch user info (re-auth failed: re-login fallback failed: account requires 2FA - please run: rclone config reconnect inxt:): failed to fetch user info: refresh token: Unauthorized (status 401)`, "reconnect"},
+		{"402", `2026/11/26 17:19:01 CRITICAL: Failed to create file system for "inxt:": failed to fetch user info: failed to fetch user info: refresh token: Payment Required (status 402)`, "plan"},
 	} {
 		r, _ := fakeRemote(t, secretMarker, tt.stderr, 1)
 		err := r.Ping(context.Background())
@@ -91,7 +91,13 @@ func TestRemotePing(t *testing.T) {
 			continue
 		}
 		msg := err.Error()
-		if !strings.Contains(msg, `"rclone config reconnect inxt:" with RCLONE_CONFIG=`+r.Conf) || !strings.Contains(msg, tt.stderr) || strings.Contains(msg, secretMarker) {
+		reconnect := `rclone lsjson: Internxt login failed: run "` + r.Rclone + ` config reconnect inxt:" with RCLONE_CONFIG=` + r.Conf + ": "
+		plan := "rclone lsjson: Internxt refused rclone access (status 402): the plan or account has no rclone access, and a reconnect does not help: "
+		want, other := reconnect, plan
+		if tt.hint == "plan" {
+			want, other = plan, reconnect
+		}
+		if !strings.HasPrefix(msg, want) || strings.Contains(msg, other) || !strings.Contains(msg, tt.stderr) || strings.Contains(msg, secretMarker) {
 			t.Errorf("%s: message %q", tt.name, msg)
 		}
 	}

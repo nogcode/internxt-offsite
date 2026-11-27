@@ -29,7 +29,7 @@ const (
 	pingBackoff = time.Second
 )
 
-// NewHealthchecks reads the ping URLs from the file at path, which must be mode 0600.
+// NewHealthchecks reads the ping URLs from the file at path, which must be no looser than 0600.
 func NewHealthchecks(path string) (*Healthchecks, error) {
 	data, err := readURLFile(path)
 	if err != nil {
@@ -40,6 +40,17 @@ func NewHealthchecks(path string) (*Healthchecks, error) {
 		return nil, fmt.Errorf("notify url_file: %w", err)
 	}
 	return &Healthchecks{urls: urls, client: &http.Client{}, timeout: pingTimeout, retries: pingRetries, backoff: pingBackoff}, nil
+}
+
+// Missing returns the checks the file has no ping URL for: they are never pinged.
+func (h *Healthchecks) Missing() []string {
+	var m []string
+	for _, c := range checks {
+		if _, ok := h.urls[c]; !ok {
+			m = append(m, c)
+		}
+	}
+	return m
 }
 
 // Start pings <url>/start?rid=<runID>, with an empty body.
@@ -115,7 +126,7 @@ func (h *Healthchecks) pingURL(check string) (string, error) {
 	return "", fmt.Errorf("no %s ping URL in url_file; not pinged", check)
 }
 
-// readURLFile reads path, which must be a regular file with mode 0600.
+// readURLFile reads path, which must be a regular file no looser than 0600 (doctor checks secrets the same way).
 func readURLFile(path string) ([]byte, error) {
 	f, err := os.Open(path) //nolint:gosec // path is built from base_dir and url_file, which config keeps under secrets/
 	if err != nil {
@@ -126,7 +137,7 @@ func readURLFile(path string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("notify url_file: %w", err)
 	}
-	if !fi.Mode().IsRegular() || fi.Mode().Perm() != 0o600 {
+	if !fi.Mode().IsRegular() || fi.Mode().Perm()&^0o600 != 0 {
 		return nil, fmt.Errorf("notify url_file %s: must be a regular file with mode 0600, is %v", path, fi.Mode())
 	}
 	data, err := io.ReadAll(f)
