@@ -2,11 +2,11 @@ package escrow
 
 import (
 	"archive/tar"
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -23,11 +23,12 @@ import (
 )
 
 const (
-	keyA          = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	resticMarker  = "RESTIC-PW-MARKER-7f3a"
-	mnemonicWords = "MNEMONIC-MARKER-abandon ability able"
-	codesMarker   = "RECOVERY-MARKER-1234 5678"
+	keyA         = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	resticMarker = "RESTIC-PW-MARKER-7f3a"
 )
+
+// confMarkers are planted in the fixture rclone.conf; none may reach the kit.
+var confMarkers = []string{"EMAIL-MARKER@example.invalid", "PASS-MARKER-obscured", "MNEMONIC-MARKER-abandon", "TOKEN-MARKER-eyJhbGci"}
 
 // fakeRclone answers lsf/cat read-only and fails on anything else, so a write or delete fails the test.
 const fakeRclone = `#!/bin/sh
@@ -56,33 +57,15 @@ func fixture(t *testing.T, recipients ...string) *config.Config {
 	t.Helper()
 	b := filepath.Join(t.TempDir(), "base")
 	writeFile(t, filepath.Join(b, "secrets/restic.pw"), resticMarker+"\n", 0o600)
-	writeFile(t, filepath.Join(b, "secrets/internxt.env"), "INXT_USER=a@example.invalid\n", 0o600)
-	writeFile(t, filepath.Join(b, "etc/compose.yaml"), "name: internxt-offsite\n", 0o600)
-	writeFile(t, filepath.Join(b, "proxy/entrypoint.sh"), "#!/bin/sh\n", 0o600)
-	writeFile(t, filepath.Join(b, "secrets/rclone.conf"), "[inxt]\ntype = webdav\nuser = offsite\npass = OBSCURED\n", 0o600)
+	writeFile(t, filepath.Join(b, "secrets/rclone.conf"), fmt.Sprintf("[inxt]\ntype = internxt\nemail = %s\npass = %s\nmnemonic = %s\ntoken = {\"access_token\":\"%s\"}\n",
+		confMarkers[0], confMarkers[1], confMarkers[2], confMarkers[3]), 0o600)
 	writeFile(t, filepath.Join(b, "bin/rclone"), fakeRclone, 0o700)
 	writeFile(t, filepath.Join(b, "bin/restic"), "#!/bin/sh\necho restic 0.19.1 compiled with go\n", 0o700)
 	c := config.Default()
 	c.General.BaseDir = b
-	c.Proxy.Image = "internxt/webdav:v1.6.10@sha256:<digest>"
 	c.Repos = map[string]config.Repo{"main": {Remote: "offsite/restic-main"}}
 	c.Escrow.Recipients = recipients
 	return c
-}
-
-// readerPrompt answers prompts with successive lines of r.
-func readerPrompt(r io.Reader) Prompt {
-	sc := bufio.NewScanner(r)
-	return func(string) (string, error) {
-		if !sc.Scan() {
-			return "", io.ErrUnexpectedEOF
-		}
-		return sc.Text(), nil
-	}
-}
-
-func answers() Prompt {
-	return readerPrompt(strings.NewReader(strings.Join([]string{codesMarker, codesMarker, mnemonicWords, mnemonicWords}, "\n")))
 }
 
 func newID(t *testing.T) *age.X25519Identity {
@@ -96,7 +79,7 @@ func newID(t *testing.T) *age.X25519Identity {
 
 func export(t *testing.T, c *config.Config) string {
 	t.Helper()
-	path, sum, err := Export(context.Background(), c, "", answers())
+	path, sum, err := Export(context.Background(), c, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,10 +123,7 @@ func TestExportEachIdentityOpens(t *testing.T) {
 	}
 
 	wantNames := []string{
-		"RUNBOOK.txt", "deploy/compose.yaml", "deploy/entrypoint.sh", "rclone.conf",
-		"repos/main/config", "repos/main/keys/" + keyA,
-		"secrets/internxt.env", "secrets/mnemonic.txt", "secrets/recovery-codes.txt", "secrets/restic.pw",
-		"versions.txt",
+		"RUNBOOK.txt", "repos/main/config", "repos/main/keys/" + keyA, "secrets/restic.pw", "versions.txt",
 	}
 	for _, id := range []age.Identity{a, b} {
 		ms, err := openKit(t, path, id)
@@ -174,10 +154,64 @@ func TestExportEachIdentityOpens(t *testing.T) {
 		}
 	}
 
-	// typed secrets exist nowhere on disk; no file secret reaches the output dir in plaintext
-	root := filepath.Dir(c.General.BaseDir)
-	scan(t, root, mnemonicWords, codesMarker)
-	scan(t, filepath.Dir(path), resticMarker, "INXT_USER", "OBSCURED", "name: internxt-offsite")
+	// no secret reaches the output dir in plaintext
+	scan(t, filepath.Dir(path), append([]string{resticMarker}, confMarkers...)...)
+
+	// the decrypted kit carries restic.pw and nothing of rclone.conf
+	plain := decrypt(t, path, a)
+	if !bytes.Contains(plain, []byte(resticMarker)) {
+		t.Error("kit lacks restic.pw")
+	}
+	for _, m := range append(confMarkers, "type = internxt") {
+		if bytes.Contains(plain, []byte(m)) {
+			t.Errorf("kit contains rclone.conf content %q", m)
+		}
+	}
+}
+
+// decrypt returns the concatenated plaintext of every kit member.
+func decrypt(t *testing.T, path string, id age.Identity) []byte {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	r, err := age.Decrypt(f, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var all bytes.Buffer
+	tr := tar.NewReader(r)
+	for {
+		if _, err := tr.Next(); errors.Is(err, io.EOF) {
+			return all.Bytes()
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.Copy(&all, tr); err != nil { //nolint:gosec // test kit
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestRunbook(t *testing.T) {
+	low := strings.ToLower(runbook)
+	for _, w := range []string{"docker", "proxy", "webdav", "internxt.env", "auth_failed", "mnemonic.txt", "recovery-codes.txt", "whoami"} {
+		if strings.Contains(low, w) {
+			t.Errorf("RUNBOOK.txt mentions %q", w)
+		}
+	}
+	for _, line := range strings.Split(runbook, "\n") {
+		if strings.Count(line, `"`)%2 != 0 { // restic -o reads only the first line of a wrapped value
+			t.Errorf("RUNBOOK.txt wraps a quoted string: %q", line)
+		}
+	}
+	for _, w := range []string{"--exclude-xattr 'security.*'", "--append-only", "rclone config", "snapshots --host nas", "PATH"} {
+		if !strings.Contains(runbook, w) {
+			t.Errorf("RUNBOOK.txt lacks %q", w)
+		}
+	}
 }
 
 func scan(t *testing.T, root string, markers ...string) {
@@ -282,7 +316,7 @@ func TestManifest(t *testing.T) {
 	}
 }
 
-func TestExportFailsBeforePrompting(t *testing.T) {
+func TestExportFailsEarly(t *testing.T) {
 	id := newID(t)
 	tests := []struct {
 		name    string
@@ -292,7 +326,7 @@ func TestExportFailsBeforePrompting(t *testing.T) {
 		{"no recipients", func(c *config.Config) { c.Escrow.Recipients = nil }, "escrow.recipients is empty"},
 		{"bad recipient", func(c *config.Config) { c.Escrow.Recipients = []string{"bogus"} }, "escrow.recipients[0]"},
 		{"missing secret", func(c *config.Config) { os.Remove(filepath.Join(c.General.BaseDir, "secrets/restic.pw")) }, "restic.pw"},
-		{"missing rclone.conf", func(c *config.Config) { os.Remove(filepath.Join(c.General.BaseDir, "secrets/rclone.conf")) }, "rclone.conf"},
+		{"missing rclone.conf", func(c *config.Config) { os.Remove(filepath.Join(c.General.BaseDir, "secrets/rclone.conf")) }, "secrets/rclone.conf: no such file"},
 		{"remote unreachable", func(c *config.Config) {
 			writeFile(t, filepath.Join(c.General.BaseDir, "bin/rclone"), "#!/bin/sh\n[ \"$1\" = version ] && exit 0\necho refused >&2; exit 1\n", 0o700)
 		}, "list keys"},
@@ -301,51 +335,14 @@ func TestExportFailsBeforePrompting(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := fixture(t, id.Recipient().String())
 			tt.mutate(c)
-			asked := false
-			_, _, err := Export(context.Background(), c, "", func(string) (string, error) { asked = true; return "x", nil })
+			_, _, err := Export(context.Background(), c, "")
 			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 				t.Fatalf("err %v, want %q", err, tt.wantErr)
 			}
-			if asked {
-				t.Error("prompted before a failure point")
+			if _, err := os.Stat(filepath.Join(c.General.BaseDir, "state/escrow")); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("state/escrow exists after an early failure: %v", err)
 			}
 		})
-	}
-}
-
-func TestAskTwice(t *testing.T) {
-	tests := []struct {
-		name, input, want, wantErr string
-	}{
-		{"match", "w1 w2\n w1 w2 \n", "w1 w2", ""},
-		{"empty", "\n\n", "", "empty"},
-		{"differ", "w1\nw2\n", "", "entries differ"},
-		{"eof", "w1\n", "", "unexpected EOF"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := askTwice(readerPrompt(strings.NewReader(tt.input)), "label")
-			if tt.wantErr == "" && (err != nil || got != tt.want) {
-				t.Fatalf("got %q, %v; want %q", got, err, tt.want)
-			}
-			if tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)) {
-				t.Fatalf("err %v, want %q", err, tt.wantErr)
-			}
-		})
-	}
-}
-
-func TestWithoutPass(t *testing.T) {
-	tests := []struct{ in, want string }{
-		{"[inxt]\nuser = offsite\npass = X\nurl = u\n", "[inxt]\nuser = offsite\nurl = u\n"},
-		{"pass=X", ""},
-		{"  pass = X\n", ""},
-		{"[a]\npassword_command = keep\n", "[a]\npassword_command = keep\n"},
-	}
-	for _, tt := range tests {
-		if got := string(withoutPass([]byte(tt.in))); got != tt.want {
-			t.Errorf("withoutPass(%q) = %q, want %q", tt.in, got, tt.want)
-		}
 	}
 }
 

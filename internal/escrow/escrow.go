@@ -23,7 +23,6 @@ import (
 
 	"filippo.io/age"
 	"filippo.io/age/plugin"
-	"golang.org/x/term"
 
 	"github.com/NGarate/internxt-offsite/internal/config"
 	"github.com/NGarate/internxt-offsite/internal/state"
@@ -31,9 +30,6 @@ import (
 
 // Manifest is the last kit member: "<sha256>  <name>" lines (sha256sum format) for every other member.
 const Manifest = "MANIFEST.sha256"
-
-// Prompt reads one line the operator types; it must not echo.
-type Prompt func(label string) (string, error)
 
 // Member is one file inside a kit.
 type Member struct {
@@ -54,33 +50,25 @@ func DefaultPath(baseDir string, now time.Time) string {
 
 // Export builds the kit for c, encrypts it to every escrow.recipients and
 // writes it to out (DefaultPath when empty) with mode 0600. It saves each
-// repo's remote config and keys/* to state/escrow/<repo>/ for the drill, and
-// prompts for the secrets that exist nowhere on the NAS last, after every
-// other failure point. It returns the written path and its sha256.
-func Export(ctx context.Context, c *config.Config, out string, prompt Prompt) (path, sum string, err error) {
+// repo's remote config and keys/* to state/escrow/<repo>/ for the drill.
+// The only secret in the kit is restic.pw: rclone.conf (full account access)
+// stays out, and a new machine logs in afresh. It returns the written path
+// and its sha256.
+func Export(ctx context.Context, c *config.Config, out string) (path, sum string, err error) {
 	recips, err := recipients(c.Escrow.Recipients)
 	if err != nil {
 		return "", "", err
 	}
 	b := c.General.BaseDir
-	var members []file
-	for _, f := range []struct{ name, src string }{
-		{"secrets/restic.pw", "secrets/restic.pw"},
-		{"secrets/internxt.env", "secrets/internxt.env"},
-		{"deploy/compose.yaml", "etc/compose.yaml"},
-		{"deploy/entrypoint.sh", "proxy/entrypoint.sh"},
-	} {
-		data, err := os.ReadFile(filepath.Join(b, f.src)) //nolint:gosec // fixed names under base_dir
-		if err != nil {
-			return "", "", fmt.Errorf("escrow: %w", err)
-		}
-		members = append(members, file{f.name, data})
-	}
-	conf, err := os.ReadFile(filepath.Join(b, "secrets", "rclone.conf")) //nolint:gosec // fixed name under base_dir
+	pw, err := os.ReadFile(filepath.Join(b, "secrets", "restic.pw")) //nolint:gosec // fixed name under base_dir
 	if err != nil {
 		return "", "", fmt.Errorf("escrow: %w", err)
 	}
-	members = append(members, file{"rclone.conf", withoutPass(conf)})
+	members := []file{{"secrets/restic.pw", pw}}
+	// rclone reads the repo keys through it; stat only, its content never enters the kit
+	if _, err := os.Stat(filepath.Join(b, "secrets", "rclone.conf")); err != nil {
+		return "", "", fmt.Errorf("escrow: %w", err)
+	}
 
 	versions, err := versionsText(ctx, c)
 	if err != nil {
@@ -94,17 +82,6 @@ func Export(ctx context.Context, c *config.Config, out string, prompt Prompt) (p
 			return "", "", err
 		}
 		members = append(members, files...)
-	}
-
-	for _, p := range []struct{ name, label string }{
-		{"secrets/recovery-codes.txt", "Internxt 2FA recovery codes (one line)"},
-		{"secrets/mnemonic.txt", "Internxt account mnemonic (web app export, never whoami)"},
-	} {
-		v, err := askTwice(prompt, p.label)
-		if err != nil {
-			return "", "", err
-		}
-		members = append(members, file{p.name, []byte(v + "\n")})
 	}
 
 	kit, err := archive(members)
@@ -124,7 +101,7 @@ type file struct {
 }
 
 // recipients parses native age recipients and plugin ones (age1yubikey1...),
-// and checks each plugin binary is on PATH before anyone types a secret.
+// and checks each plugin binary is on PATH before anything is fetched.
 func recipients(ss []string) ([]age.Recipient, error) {
 	if len(ss) == 0 {
 		return nil, errors.New("escrow: escrow.recipients is empty")
@@ -147,49 +124,9 @@ func recipients(ss []string) ([]age.Recipient, error) {
 	return rs, nil
 }
 
-var passLine = regexp.MustCompile(`(?m)^\s*pass\s*=.*\n?`)
-
-func withoutPass(conf []byte) []byte { return passLine.ReplaceAll(conf, nil) }
-
-// askTwice guards against typos the operator cannot see.
-func askTwice(prompt Prompt, label string) (string, error) {
-	a, err := prompt(label)
-	if err != nil {
-		return "", fmt.Errorf("escrow: %s: %w", label, err)
-	}
-	a = strings.TrimSpace(a)
-	if a == "" {
-		return "", fmt.Errorf("escrow: %s: empty", label)
-	}
-	b, err := prompt(label + " (again)")
-	if err != nil {
-		return "", fmt.Errorf("escrow: %s: %w", label, err)
-	}
-	if strings.TrimSpace(b) != a {
-		return "", fmt.Errorf("escrow: %s: entries differ", label)
-	}
-	return a, nil
-}
-
-// TerminalPrompt reads a line from /dev/tty without echo.
-func TerminalPrompt(label string) (string, error) {
-	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
-	if err != nil {
-		return "", fmt.Errorf("open terminal: %w", err)
-	}
-	defer tty.Close()
-	fmt.Fprintf(tty, "%s: ", label)
-	b, err := term.ReadPassword(int(tty.Fd())) //nolint:gosec // fd fits int
-	fmt.Fprintln(tty)
-	if err != nil {
-		return "", fmt.Errorf("read terminal: %w", err)
-	}
-	return string(b), nil
-}
-
 func versionsText(ctx context.Context, c *config.Config) ([]byte, error) {
 	var buf bytes.Buffer
-	fmt.Fprintf(&buf, "created = %s\nproxy image = %s\n", time.Now().UTC().Format(time.RFC3339), c.Proxy.Image)
+	fmt.Fprintf(&buf, "created = %s\n", time.Now().UTC().Format(time.RFC3339))
 	for _, name := range []string{"restic", "rclone"} {
 		bin := filepath.Join(c.General.BaseDir, "bin", name)
 		data, err := os.ReadFile(bin) //nolint:gosec // fixed names under base_dir
@@ -443,45 +380,39 @@ func LatestKit(baseDir string) (string, error) {
 }
 
 const runbook = `internxt-offsite disaster recovery (lost NAS). Long version: docs/runbook-dr.md
-in the repo. Everything named here is in this kit; versions.txt has the pins and
-"repo <name> = rclone:inxt:<remote>" lines. Never run "internxt whoami".
+in the repo. This kit holds secrets/restic.pw, each repo's config and keys/*,
+and versions.txt (pins and "repo <name> = rclone:inxt:<remote>" lines). The
+Internxt email, password and 2FA or recovery codes are NOT in it: the owner
+keeps them apart.
 
-0. NAS possibly stolen: root there controls the Internxt account. Change the
-   Internxt password and 2FA in the web app first; put them in internxt.env.
+0. NAS possibly stolen: its secrets/rclone.conf gives full access to the
+   Internxt account. Change the Internxt password and 2FA in the web app first.
 1. Open: age-plugin-yubikey --identity > id.txt; age -d -i id.txt kit.tar.age |
-   tar -x -C <tmpfs dir>; sha256sum -c MANIFEST.sha256.
-2. Layout (umask 077): <base_dir>/{bin,etc,proxy,secrets,proxy-home,state/proxy,
-   cache,tmp}. secrets/restic.pw and secrets/internxt.env from this kit, a new
-   random secrets/webdav.pw (no ':'; it only guards the local proxy).
-   deploy/compose.yaml -> etc/compose.yaml, deploy/entrypoint.sh -> proxy/entrypoint.sh.
-3. Proxy, ONLY with this entrypoint (the stock one runs whoami every 30 s):
-   BASE_DIR=<base_dir> INXT_WEBDAV_IMAGE=<proxy image in versions.txt>
-   WEBDAV_USERNAME=offsite PROXY_TRASH_MODE=1 \
-   docker compose -p internxt-offsite -f <base_dir>/etc/compose.yaml up -d
-   Wait for "WebDAV server started" in docker logs inxt-webdav.
-   state/proxy/AUTH_FAILED: fix internxt.env (TOTP secret; if 2FA is lost use
-   secrets/recovery-codes.txt in the web app), then compose down and up -d.
-   401/402 = CLI access revoked: step 8.
-4. Client: static restic 0.19.1 and rclone 1.76.0 in bin/ (sha256 in
-   versions.txt, same arch). rclone.conf from this kit -> secrets/rclone.conf,
-   then append "pass = " + output of: rclone obscure - < secrets/webdav.pw.
-   Env: RCLONE_CONFIG=secrets/rclone.conf, RESTIC_PASSWORD_FILE=secrets/restic.pw,
-   PATH with bin/. Every restic call: -o rclone.connections=4 -o "rclone.args=
-   serve restic --stdio --append-only --tpslimit 3 --tpslimit-burst 3".
-   Restore only: no backup, forget or prune from this machine.
-5. crit first: restic -r rclone:inxt:<crit remote> snapshots --host nas --latest 1
-   (Tags = set name), then restore latest --host nas --tag <set> --target <dir>
-   --verify. Rerun the same command to resume. Tag seed-partial = set never
-   finished its seed.
-6. Remaining sets in priority order (set names = snapshot tags), as in step 5;
-   sets with a pre_hook (usually an app with its own database): then follow
-   that app's own restore steps.
-7. Bulk alternative: rclone copy inxt:<remote> <disk>/<repo> (resumable), then
-   restic -r <disk>/<repo> check --read-data and restore at disk speed.
-   Damaged repo config or key: repos/<repo>/config and keys/* here are the
-   originals (restic-encrypted); put them into that local copy.
-8. CLI revoked: download /<remote> with the Internxt web or desktop app, then
-   restic -r <download> check --read-data and restore locally.
-9. Secrets: secrets/restic.pw (losing it loses the data), secrets/mnemonic.txt
-   (account mnemonic), secrets/recovery-codes.txt (2FA).
+   tar -x -C <tmpfs dir>; (cd <tmpfs dir> && sha256sum -c MANIFEST.sha256).
+   Have the Internxt email, password and 2FA (or recovery codes) at hand.
+2. Any Linux: static restic 0.19.1 and rclone 1.76.0, both first on PATH
+   (restic runs "rclone" from there). Check each release archive against its
+   publisher's SHA256SUMS; versions.txt has the sha256 of the binaries
+   installed on the NAS (its architecture only).
+3. As root, umask 077: export RCLONE_CONFIG=<dir>/rclone.conf (a NEW empty
+   file) RESTIC_PASSWORD_FILE=<kit dir>/secrets/restic.pw. New login:
+   rclone config -> n -> name inxt -> storage internxt (email, password, 2FA).
+   A="serve restic --stdio --append-only --timeout 15m --contimeout 1m"
+   A="$A --low-level-retries 10 --tpslimit 3 --tpslimit-burst 3"
+   Every restic call: -o rclone.connections=4 -o "rclone.args=$A". Restore
+   only: no backup, forget or prune from this machine.
+4. restic -r rclone:inxt:<remote> snapshots --host nas. Tags = set name; add
+   --tag <set> to filter. Tag seed-partial = set never finished its seed.
+5. Restore by snapshot subpath (the Paths column of step 4; restic ls <id>
+   shows what is below it), as root so the numeric uid/gid the containers
+   expect survive:
+   restic -r rclone:inxt:<remote> restore <id>:<vol>/.offsite-snap/<set>/<n>/<dir>
+   --target <new dir for that project> --exclude-xattr 'security.*' --verify
+   Rerun the same command to resume. clouds: chown to the new user if needed.
+6. Start each services project and check it; services first, clouds after.
+7. Damaged repo config or key: repos/<repo>/config and keys/* here are the
+   originals (restic-encrypted). rclone copy inxt:<remote> <disk>/<repo>, put
+   them into that copy, then restic -r <disk>/<repo> check --read-data and
+   restore from it.
+8. Secrets: secrets/restic.pw (losing it loses the data).
 `

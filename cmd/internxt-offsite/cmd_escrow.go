@@ -51,7 +51,7 @@ func escrowExport(ctx context.Context, c *config.Config, out string) error {
 		return err
 	}
 	defer lock.Close()
-	path, sum, err := escrow.Export(ctx, c, out, escrow.TerminalPrompt)
+	path, sum, err := escrow.Export(ctx, c, out)
 	if err != nil {
 		return err
 	}
