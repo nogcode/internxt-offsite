@@ -116,6 +116,9 @@ func tree(t *testing.T, base string) map[string]string {
 func TestInstall(t *testing.T) {
 	hits := fakeReleases(t)
 	base := filepath.Join(t.TempDir(), "base")
+	if err := os.Mkdir(base, 0o700); err != nil { // an existing dir: MkdirAll alone would keep its mode
+		t.Fatal(err)
+	}
 	ctx := context.Background()
 	var out bytes.Buffer
 	if err := install(ctx, base, runtime.GOARCH, &out); err != nil {
@@ -276,6 +279,9 @@ func TestInstallUsage(t *testing.T) {
 
 func TestCheckTree(t *testing.T) {
 	base := t.TempDir()
+	if err := os.Chmod(base, 0o755); err != nil { // t.TempDir is 0777 minus the umask
+		t.Fatal(err)
+	}
 	if err := checkTree(base); err != nil { // nothing installed yet: missing files are reported elsewhere
 		t.Fatalf("empty base: %v", err)
 	}

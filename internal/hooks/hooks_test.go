@@ -13,7 +13,11 @@ import (
 
 func script(t *testing.T, body string, mode os.FileMode) string {
 	t.Helper()
-	p := filepath.Join(t.TempDir(), "hook.sh")
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o755); err != nil { // t.TempDir is 0777 minus the umask, and Trusted walks up to it
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, "hook.sh")
 	if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body), mode); err != nil {
 		t.Fatal(err)
 	}
