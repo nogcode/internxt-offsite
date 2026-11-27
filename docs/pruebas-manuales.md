@@ -5,7 +5,8 @@ Los bloques 1 y 2 se ensayaron el 2026-11-27 (commit `bebc57c`) contra un remote
 local; las salidas de las tablas son las de ese ensayo. Contra Internxt real va más
 lento (3 peticiones por segundo).
 
-El test en vivo (2.7) pasó el 2026-11-27 en el NAS bajo `inxt:probe/` (133 s), no en el portátil.
+El test en vivo (2.7) pasó el 2026-11-27 en el NAS bajo `inxt:probe/` (133 s) y en el
+portátil bajo `inxt:dev/` (139 s, commit `ef6c7d0`).
 
 No ensayado: el login contra Internxt real (2.3), la restauración manual tal cual
 (2.6), los errores reales de Internxt (2FA mal, sesión caducada, 402) y todo lo
@@ -106,7 +107,7 @@ Es el freno, no un fallo.
 
 | Paso | Debe salir |
 |---|---|
-| `ixo config`, opción `y`, pegar la clave `age1...`, guardar con `w` | config escrita |
+| `ixo config`, opción `y`, pegar la clave `age1...`, Enter en blanco, guardar con `w` | config escrita |
 | `ixo escrow export` | `OK    escrow kit .../kit-AAAA-MM-DD.tar.age (1 recipients)` y su sha256 |
 | `ixo escrow test -i ~/ixo-prueba/id.txt` | un `OK` por miembro y `5 members match the manifest` |
 | `ixo drill` | `OK    escrow crit: config and keys equal the escrow copy` |
@@ -124,10 +125,12 @@ diff -r ~/ixo-prueba-datos/fotos ~/ixo-prueba/restore/manual$HOME/ixo-prueba-dat
 
 ### 2.7 Test en vivo
 
-Unos 3 min. Crea y borra su propia carpeta `inxt:dev/ixo-live-<unix>-<pid>/`:
+Unos 3 min. Crea y borra su propia carpeta `inxt:dev/ixo-live-<unix>-<pid>/`; si
+`inxt:dev/` no existía, queda creada y vacía.
 
 ```sh
-IXO_LIVE_RCLONE_CONFIG=$HOME/ixo-prueba/secrets/rclone.conf make live
+make live                                                               # remote inxt de ~/.config/rclone/rclone.conf
+IXO_LIVE_RCLONE_CONFIG=$HOME/ixo-prueba/secrets/rclone.conf make live   # o el conf de la prueba (2.3)
 ```
 
 ### 2.8 Limpiar

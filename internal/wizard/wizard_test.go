@@ -29,6 +29,8 @@ paths = ["/srv/data"]
 type = "none"
 `
 
+const recipients = "[escrow]\nrecipients = [\"age1aaa\", \"age1ccc\"]\n"
+
 // lines joins script lines into wizard input, one answer per line.
 func lines(l ...string) string { return strings.Join(l, "\n") + "\n" }
 
@@ -85,7 +87,8 @@ func TestRun(t *testing.T) {
 				"r", "a", "spare", "", "d", "2", "q",
 				"w",
 			),
-			wantOut: []string{`"x" is not a whole number`, "must be 0..100", "not an age recipient"},
+			wantOut: []string{`"x" is not a whole number`, "must be 0..100", "not an age recipient",
+				"set (1 data)> ", "notifier (1 healthchecks  2 none) [none]> "},
 			check: func(t *testing.T, c *config.Config) {
 				s := c.Sets[0]
 				if s.Snapshot != "btrfs" || s.PreHook != "etc/hooks/pre.sh" || s.HookTimeout != config.Duration(time.Hour) ||
@@ -112,9 +115,42 @@ func TestRun(t *testing.T) {
 			name:     "numeric repo name is matched by name",
 			existing: strings.NewReplacer("[repos.main]", "[repos.a]\nremote = \"offsite/a\"\n[repos.2]", `repo = "main"`, `repo = "2"`).Replace(minimal),
 			input:    lines("s", "e", "1", "", "", "", "", "", "", "", "", "", "", "", "", "", "q", "w"),
+			wantOut:  []string{"repo (1 2  2 a) [2]> "},
 			check: func(t *testing.T, c *config.Config) {
 				if c.Sets[0].Repo != "2" {
 					t.Errorf("repo = %q, want 2", c.Sets[0].Repo)
+				}
+			},
+		},
+		{
+			name:     "blank first list line keeps the list",
+			existing: minimal + recipients,
+			input:    lines("y", "", "w"),
+			wantOut:  []string{"recipient 1 [age1aaa age1ccc]> " + menuPrompt},
+			check: func(t *testing.T, c *config.Config) {
+				if !slices.Equal(c.Escrow.Recipients, []string{"age1aaa", "age1ccc"}) {
+					t.Errorf("recipients = %q", c.Escrow.Recipients)
+				}
+			},
+		},
+		{
+			name:     "dash on the first list line clears it",
+			existing: minimal + recipients,
+			input:    lines("y", "-", "w"),
+			check: func(t *testing.T, c *config.Config) {
+				if c.Escrow.Recipients != nil {
+					t.Errorf("recipients = %q", c.Escrow.Recipients)
+				}
+			},
+		},
+		{
+			name:     "list replaced line by line",
+			existing: minimal + recipients,
+			input:    lines("y", "age1ddd", "age1eee", "", "w"),
+			wantOut:  []string{"recipient 1 [age1aaa age1ccc]> recipient 2> recipient 3> "},
+			check: func(t *testing.T, c *config.Config) {
+				if !slices.Equal(c.Escrow.Recipients, []string{"age1ddd", "age1eee"}) {
+					t.Errorf("recipients = %q", c.Escrow.Recipients)
 				}
 			},
 		},
@@ -173,6 +209,23 @@ func TestRun(t *testing.T) {
 	}
 }
 
+// TestScreen: no banner, no summary, one line per menu.
+func TestScreen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte(minimal), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	if err := Run(strings.NewReader(lines("x", "s", "q", "y", "", "q")), &out, path, nil); err != nil {
+		t.Fatal(err)
+	}
+	want := menuPrompt + "  choose one of e/r/s/c/b/n/y/l/w/q\n" + menuPrompt +
+		"sets: a add  e edit  d delete  q back> " + menuPrompt + "recipient 1> " + menuPrompt
+	if out.String() != want {
+		t.Errorf("screen:\n%s\nwant:\n%s", out.String(), want)
+	}
+}
+
 func TestRunBadFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
 	if err := os.WriteFile(path, []byte("[general\n"), 0o600); err != nil {
@@ -186,7 +239,7 @@ func TestRunBadFile(t *testing.T) {
 
 const (
 	internxtConf = "[inxt]\ntype = internxt\n"
-	menuPrompt   = "e/r/s/c/b/n/y/l/w/q> "
+	menuPrompt   = "e general  r repos  s sets  c schedule  b bandwidth  n notify  y escrow  l login  w write  q quit> "
 	createArgs   = "config create inxt internxt --all --no-output"
 	// the scripted input is not echoed, so the prompts run together
 	asked = "email> password> 2FA code (blank if the account has none)>   logging in...\n"
@@ -220,7 +273,7 @@ func loginBase(t *testing.T, script string) (path, conf string) {
 // loginScreen is what the wizard printed between choosing l and the next menu.
 func loginScreen(out string) string {
 	_, s, _ := strings.Cut(out, menuPrompt)
-	s, _, _ = strings.Cut(s, "\nbase_dir:")
+	s, _, _ = strings.Cut(s, menuPrompt)
 	return s
 }
 

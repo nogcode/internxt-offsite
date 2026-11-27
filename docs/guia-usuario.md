@@ -72,10 +72,10 @@ openssl rand -base64 32 > "$BASE/secrets/restic.pw"   # cópiala YA al gestor de
 ### 2.3 Login de Internxt
 
 ```sh
-$BASE/bin/internxt-offsite config      # opción l) Internxt login
+$BASE/bin/internxt-offsite config      # opción l (login)
 ```
 
-Necesita `install` antes. Usa el `base_dir` que muestra el asistente, aunque aún no esté guardado.
+Necesita `install` antes. Usa el `base_dir` del asistente (opción `e`), aunque aún no esté guardado.
 
 | Situación | El asistente pregunta | Ejecuta (sin mostrar nada de rclone) |
 |---|---|---|
@@ -120,9 +120,11 @@ sin `..` (p. ej. `etc/hooks/pre.sh`). Los escribes tú, por ejemplo para parar o
 | `l` | login de Internxt (2.3) |
 | `w` | valida y escribe `etc/config.toml` (0600); `q` sale sin guardar |
 
-Enter mantiene el valor entre corchetes; `-` borra un valor opcional. Si la
-configuración no valida, muestra `Not written:` con una línea `clave: error` por
-fallo y sigue en el menú. La configuración no admite secretos en línea.
+- Enter mantiene el valor entre corchetes; `-` borra un valor opcional.
+- Las listas (rutas, `drift_roots`, `drift_ignore`, recipients) piden un valor por línea y
+  terminan con una línea en blanco; escribir un valor sustituye la lista entera.
+- Si la configuración no valida, muestra `Not written:` con una línea `clave: error` por
+  fallo y sigue en el menú. La configuración no admite secretos en línea.
 
 ### 3.2 Ejemplo
 

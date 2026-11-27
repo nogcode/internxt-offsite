@@ -68,12 +68,9 @@ func Run(in io.Reader, out io.Writer, path string, launch func(rclone, conf, std
 			err = a.err
 		}
 	}()
-	fmt.Fprintln(out, `Blank input keeps the value in [brackets]; "-" clears an optional value.`)
 	for {
-		w.summary()
-		switch w.menu("e) Edit general, seed and default retention", "r) Repos", "s) Sets",
-			"c) Schedule", "b) Bandwidth", "n) Notifier", "y) Escrow recipients", "l) Internxt login",
-			"w) Write and quit", "q) Quit without saving") {
+		switch w.menu("", "e general", "r repos", "s sets", "c schedule", "b bandwidth",
+			"n notify", "y escrow", "l login", "w write", "q quit") {
 		case "e":
 			w.general()
 		case "r":
@@ -112,18 +109,6 @@ func Run(in io.Reader, out io.Writer, path string, launch func(rclone, conf, std
 			return nil
 		}
 	}
-}
-
-func (w *wiz) summary() {
-	c := w.c
-	fmt.Fprintf(w.out, "\nbase_dir: %s\n", c.General.BaseDir)
-	for _, n := range slices.Sorted(maps.Keys(c.Repos)) {
-		fmt.Fprintf(w.out, "repo %s -> %s\n", n, c.Repos[n].Remote)
-	}
-	for _, s := range c.Sets {
-		fmt.Fprintf(w.out, "set %s (repo %s): %s\n", s.Name, s.Repo, strings.Join(s.Paths, " "))
-	}
-	fmt.Fprintf(w.out, "notify: %s\n\n", c.Notify.Type)
 }
 
 func (w *wiz) general() {
@@ -439,8 +424,7 @@ func (w *wiz) notify() {
 // crud runs an add/edit/delete menu over the items names returns.
 func (w *wiz) crud(what string, names func() []string, add func(), edit, del func(i int)) {
 	for {
-		fmt.Fprintf(w.out, "%ss: %s\n", what, strings.Join(names(), ", "))
-		switch k := w.menu("a) Add "+what, "e) Edit "+what, "d) Delete "+what, "q) Back"); k {
+		switch k := w.menu(what+"s: ", "a add", "e edit", "d delete", "q back"); k {
 		case "a":
 			add()
 		case "e", "d":
@@ -558,11 +542,12 @@ func (w *wiz) yes(label string, cur bool) bool {
 
 // choose shows opts numbered and returns the index picked by number or name.
 func (w *wiz) choose(label string, opts []string, cur string) int {
+	numbered := make([]string, len(opts))
 	for i, o := range opts {
-		fmt.Fprintf(w.out, "%2d) %s\n", i+1, o)
+		numbered[i] = fmt.Sprintf("%d %s", i+1, o)
 	}
 	var got int
-	w.field("", label, cur, func(s string) error {
+	w.field("", fmt.Sprintf("%s (%s)", label, strings.Join(numbered, "  ")), cur, func(s string) error {
 		// names first: repo names may be all digits
 		if i := slices.Index(opts, s); i >= 0 {
 			got = i
@@ -577,15 +562,14 @@ func (w *wiz) choose(label string, opts []string, cur string) int {
 	return got
 }
 
-// menu shows "k) label" items and returns the key picked.
-func (w *wiz) menu(items ...string) string {
+// menu prompts with title and the "k label" items on one line and returns the key picked.
+func (w *wiz) menu(title string, items ...string) string {
 	keys := make([]string, len(items))
 	for i, it := range items {
-		fmt.Fprintln(w.out, it)
 		keys[i] = it[:1]
 	}
 	var got string
-	w.field("", strings.Join(keys, "/"), "", func(s string) error {
+	w.field("", title+strings.Join(items, "  "), "", func(s string) error {
 		if s = strings.ToLower(s); !slices.Contains(keys, s) {
 			return fmt.Errorf("choose one of %s", strings.Join(keys, "/"))
 		}
@@ -598,11 +582,15 @@ func (w *wiz) menu(items ...string) string {
 // list reads one item per line until a blank line; a blank first line keeps
 // *p and "-" clears it. check validates item i of *p.
 func (w *wiz) list(label string, p *[]string, check func(i int) error) {
-	fmt.Fprintf(w.out, "Enter %ss one per line; a blank line ends. Current: %s\n", label, strings.Join(*p, " "))
 	old := *p
 	var got []string
 	for {
-		s := w.line(fmt.Sprintf("%s %d", label, len(got)+1), "")
+		prompt := fmt.Sprintf("%s %d", label, len(got)+1)
+		if len(got) == 0 && len(old) > 0 {
+			// not line's cur: a blank first line must stay distinguishable from typing the old list
+			prompt += " [" + strings.Join(old, " ") + "]"
+		}
+		s := w.line(prompt, "")
 		switch {
 		case s == "" && len(got) == 0:
 			*p = old
