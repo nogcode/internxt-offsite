@@ -3,6 +3,7 @@
 package integration
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"fmt"
@@ -19,11 +20,12 @@ import (
 )
 
 // liveDirRE is the only shape of directory TestLive may purge.
-var liveDirRE = regexp.MustCompile(`^dev/ixo-live-[0-9]+-[0-9]+$`)
+var liveDirRE = regexp.MustCompile(`^(dev|probe)/ixo-live-[0-9]+-[0-9]+$`)
 
 // TestLive runs the real engine and transport against the real Internxt account
-// (make live). It uses the "inxt" remote of the laptop's rclone config and works
-// only under inxt:dev/ixo-live-<unix>-<pid>/, which it purges at the end.
+// (make live). It uses the "inxt" remote of the rclone config (the user's own, or
+// IXO_LIVE_RCLONE_CONFIG) and works only under inxt:dev/ixo-live-<unix>-<pid>/
+// (inxt:probe/... with IXO_LIVE_DIR=probe, on the NAS), which it purges at the end.
 func TestLive(t *testing.T) {
 	if os.Getenv("IXO_LIVE") != "1" {
 		t.Skip("talks to the real Internxt account: set IXO_LIVE=1 (make live)")
@@ -48,7 +50,10 @@ func TestLive(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(base, "secrets", "restic.pw"), []byte(rand.Text()+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	dir := fmt.Sprintf("dev/ixo-live-%d-%d", time.Now().Unix(), os.Getpid())
+	dir := fmt.Sprintf("%s/ixo-live-%d-%d", cmp.Or(os.Getenv("IXO_LIVE_DIR"), "dev"), time.Now().Unix(), os.Getpid())
+	if !liveDirRE.MatchString(dir) {
+		t.Fatalf("IXO_LIVE_DIR must be dev or probe, got inxt:%s", dir)
+	}
 	t.Logf("working under inxt:%s", dir)
 	c := config.Default()
 	c.General.BaseDir = base

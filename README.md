@@ -32,9 +32,10 @@ make integration   # about 4 min, never cached; needs make tools
 make live          # optional: IXO_LIVE=1 against the real account, see below
 ```
 
-`make live` uses the `inxt` remote of the developer's main rclone config and works
-only under `inxt:dev/`. It is run by hand before a release or an rclone upgrade,
-never in CI.
+`make live` uses the `inxt` remote of the developer's main rclone config
+(`IXO_LIVE_RCLONE_CONFIG` for another file) and works only under `inxt:dev/`
+(`inxt:probe/` with `IXO_LIVE_DIR=probe`). It is run by hand before a release or an
+rclone upgrade, never in CI.
 
 `.github/workflows/ci.yml` runs on every push and pull request: `make test`,
 `make vuln`, `make lint`, `make integration` (after `make tools`) and gitleaks.
