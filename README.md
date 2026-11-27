@@ -1,53 +1,50 @@
 # internxt-offsite
 
-Off-site backup of a NAS to an Internxt Drive account that is reachable only
-through the official Internxt CLI and its WebDAV server.
+Off-site backup of a NAS to an Internxt Drive account.
 
-The tool is data-agnostic: it backs up the paths listed in its configuration
-with [restic](https://restic.net), using [rclone](https://rclone.org) only as a
-WebDAV client of the official `internxt/webdav` container. It compensates for
-Internxt's limits in code: read-back verification of every uploaded pack,
-resumable seeding in tranches, rate-limit aware scheduling, a deletion
-tripwire and dead-man alerts.
+The tool is data-agnostic: it backs up the paths listed in its configuration with
+[restic](https://restic.net), which talks to Internxt through
+`rclone serve restic --stdio --append-only` and [rclone](https://rclone.org)'s native
+`internxt` backend. No docker. It compensates for Internxt's limits in code: read-back
+verification of every uploaded pack, resumable seeding in tranches, rate-limit aware
+scheduling, a deletion tripwire and dead-man alerts.
 
 ## Layout
 
 | Path | What |
 |---|---|
 | `cmd/internxt-offsite/` | Command entry point, one file per subcommand |
-| `internal/` | Packages: config, wizard, engine (restic), transport (proxy), sets, seed, verify, tripwire, retention, notify, escrow, state, schedule, exitcode |
-| `deploy/` | Proxy compose file and entrypoint, installed under the base directory |
+| `internal/` | Packages: config, wizard, engine (restic), transport (rclone remote), sets, snapshot, seed, verify, tripwire, retention, notify, escrow, state, schedule, hooks, exitcode |
 | `examples/` | Example config, checked by a test |
-| `docs/` | User guide and DR runbook (Spanish): install, first run, alerts, exit codes, recovery |
-| `phase0/` | Measurement kit run on the NAS before any real seed (Spanish README) |
+| `docs/` | User guide and DR runbook (Spanish) |
+| `test/integration/` | Integration tests against a local rclone remote |
+| `scripts/dev-tools.sh` | Installs the pinned restic 0.19.1 and rclone 1.76.0 into `.tools/bin` |
+| `phase0/archive` | Measurement kit of the WebDAV design, unmaintained |
 | `tools/` | Read-only helpers: NAS inventory and Internxt account probe |
 
-Milestones M0-M8 are implemented: the installer, the user guide and the DR
-runbook. M8's check on the NAS (a fresh install passes `doctor`) is pending.
-The design record (ADR-002) lives outside this repository.
-
-## Usage
+## Build and test
 
 ```sh
-make build                                       # bin/internxt-offsite
-make test                                        # unit tests, with -race
-bin/internxt-offsite -c etc/config.toml config   # interactive config wizard
-bin/internxt-offsite -c etc/config.toml doctor   # preflight on the NAS
+make build         # bin/internxt-offsite (and the linux/arm64 build)
+make test          # unit tests, with -race
+make tools         # pinned restic and rclone into .tools/bin
+make integration   # about 4 min, never cached; needs make tools
+make live          # optional: IXO_LIVE=1 against the real account, see below
 ```
 
-`forget --force` asks for confirmation only at a terminal: for each set that would
-lose more than 25% of its snapshots, type `forget <set> <N>`, where N is the number of
-snapshots it would remove. Any other answer skips that set (exit 1). Without a terminal
-the command exits 2 and changes nothing.
+`make live` uses the `inxt` remote of the developer's main rclone config and works
+only under `inxt:dev/`. It is run by hand before a release or an rclone upgrade,
+never in CI.
 
-Installation, first run, alerts and the exit-code table are in
-[docs/guia-usuario.md](docs/guia-usuario.md) (Spanish).
+`.github/workflows/ci.yml` runs on every push and pull request: `make test`,
+`make vuln`, `make lint`, `make integration` (after `make tools`) and gitleaks.
 
-## CI
+## Docs
 
-`.github/workflows/ci.yml` runs on every push and pull request: unit tests (`make test`),
-`govulncheck` (`make vuln`), `golangci-lint` (`make lint`), the integration tests
-(`make integration`, after `make tools`) and gitleaks over the full history.
+- [docs/guia-usuario.md](docs/guia-usuario.md): install, Internxt login, first run, alerts, exit codes, retention, escrow.
+- [docs/runbook-dr.md](docs/runbook-dr.md): restore on another machine with the escrow kit.
+- Design records (outside this repository): ADR-002 "Internxt-only Off-site Backup" and
+  ADR-003 "Transporte nativo", which replaces ADR-002's transport.
 
 ## Rules for this repository
 
