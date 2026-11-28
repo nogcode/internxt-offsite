@@ -405,7 +405,7 @@ los id de los `data/...` de la línea; después `run` y `verify`.
 ```sh
 A="serve restic --stdio --timeout 15m --contimeout 1m --low-level-retries 10 --tpslimit 3 --tpslimit-burst 3"
 RCLONE_CONFIG=$BASE/secrets/rclone.conf RESTIC_PASSWORD_FILE=$BASE/secrets/restic.pw \
-RESTIC_CACHE_DIR=$BASE/cache TMPDIR=$BASE/tmp RESTIC_PACK_SIZE=64 \
+RESTIC_CACHE_DIR=$BASE/cache TMPDIR=$BASE/tmp RESTIC_PACK_SIZE=128 \
   $BASE/bin/restic -r rclone:inxt:<remote> -o rclone.program=$BASE/bin/rclone \
   -o rclone.connections=4 -o "rclone.args=$A" repair packs <id>...
 $BASE/bin/internxt-offsite run

@@ -37,6 +37,10 @@ const DefaultGrace = 2 * time.Minute
 
 const tailLines = 50
 
+// PackMiB is restic's pack size, its maximum: Internxt is slow per file (API calls under --tpslimit 3), not per byte
+// (bench 2026-11-28: 128 MiB backs up and reads back ~1.6x faster than 64).
+const PackMiB = 128
+
 // Engine runs restic for one repo. New fills every field; tests may override them.
 type Engine struct {
 	Restic      string // restic binary
@@ -70,7 +74,7 @@ func New(c *config.Config, repo string) (*Engine, error) {
 			"HOME=" + os.Getenv("HOME"),
 			"RESTIC_PASSWORD_FILE=" + filepath.Join(b, "secrets", "restic.pw"),
 			"RESTIC_CACHE_DIR=" + filepath.Join(b, "cache"),
-			"RESTIC_PACK_SIZE=64",
+			"RESTIC_PACK_SIZE=" + strconv.Itoa(PackMiB),
 			"RESTIC_COMPRESSION=auto",
 			"RCLONE_CONFIG=" + filepath.Join(b, "secrets", "rclone.conf"), // rclone rotates its token in it: keep it writable
 			"TMPDIR=" + filepath.Join(b, "tmp"),

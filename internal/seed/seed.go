@@ -200,7 +200,7 @@ func (s Store) Rate(timetable string, now time.Time) (float64, error) {
 // measured rate as an EWMA. Samples under one pack or a minute are skipped:
 // they measure scanning, not upload.
 func (s Store) Observe(sum *engine.Summary, d time.Duration) error {
-	if sum == nil || sum.DataAdded < 64<<20 || d < time.Minute {
+	if sum == nil || sum.DataAdded < engine.PackMiB<<20 || d < time.Minute {
 		return nil
 	}
 	var r Rate

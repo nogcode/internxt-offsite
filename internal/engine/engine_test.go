@@ -57,7 +57,7 @@ func TestNew(t *testing.T) {
 		t.Errorf("engine = %+v", e)
 	}
 	want := []string{"PATH=", "HOME=", "RESTIC_PASSWORD_FILE=/base/secrets/restic.pw", "RESTIC_CACHE_DIR=/base/cache",
-		"RESTIC_PACK_SIZE=64", "RESTIC_COMPRESSION=auto", "RCLONE_CONFIG=/base/secrets/rclone.conf", "TMPDIR=/base/tmp"}
+		"RESTIC_PACK_SIZE=128", "RESTIC_COMPRESSION=auto", "RCLONE_CONFIG=/base/secrets/rclone.conf", "TMPDIR=/base/tmp"}
 	if len(e.Env) != len(want) {
 		t.Fatalf("env = %q", e.Env)
 	}
