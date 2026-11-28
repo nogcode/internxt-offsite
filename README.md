@@ -19,8 +19,6 @@ scheduling, a deletion tripwire and dead-man alerts.
 | `docs/` | User guide, DR runbook and manual tests (Spanish) |
 | `test/integration/` | Integration tests against a local rclone remote |
 | `scripts/dev-tools.sh` | Installs the pinned restic 0.19.1 and rclone 1.76.0 into `.tools/bin` |
-| `phase0/archive` | Measurement kit of the WebDAV design and the Internxt account probe, unmaintained |
-| `tools/` | Read-only helper: NAS inventory (`nas-inventory.sh`) |
 
 ## Build and test
 
