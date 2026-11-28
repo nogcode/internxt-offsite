@@ -1,4 +1,5 @@
-// Package wizard is the interactive, rclone-config-style config editor.
+// Package wizard is the interactive config editor: arrow-key menus that show
+// every value, and a line prompt for the one being edited.
 package wizard
 
 import (
@@ -28,18 +29,29 @@ import (
 	"golang.org/x/term"
 )
 
-var errEOF = errors.New("input ended; config not written")
+var (
+	errEOF         = errors.New("input ended; config not written")
+	errInterrupted = errors.New("interrupted; config not written")
+)
 
 // abort unwinds the prompt stack when input ends; Run recovers it.
 type abort struct{ err error }
 
 type wiz struct {
-	in     *bufio.Scanner
+	in     *bufio.Reader
 	tty    int // fd of in when it is a terminal, else -1
 	out    io.Writer
 	c      *config.Config
 	launch func(rclone, conf, stdin string, args ...string) error
 }
+
+const (
+	mainTitle = "internxt-offsite config"
+	hint      = "↑↓ move · enter select · space toggle · esc back"
+)
+
+var mainMenu = []string{"General", "Repos", "Sets", "Schedule", "Bandwidth", "Notify", "Escrow",
+	"Internxt login", "Save and quit", "Quit without saving"}
 
 // Run edits the config at path (or a default one if it does not exist) by
 // prompting on in and out, and writes it only when the user chooses to.
@@ -55,7 +67,7 @@ func Run(in io.Reader, out io.Writer, path string, launch func(rclone, conf, std
 	case err != nil:
 		fmt.Fprintf(out, "The current config has problems:\n%v\n", err)
 	}
-	w := &wiz{in: bufio.NewScanner(in), tty: -1, out: out, c: c, launch: launch}
+	w := &wiz{in: bufio.NewReader(in), tty: -1, out: out, c: c, launch: launch}
 	if f, ok := in.(*os.File); ok && term.IsTerminal(int(f.Fd())) { //nolint:gosec // fd fits int
 		w.tty = int(f.Fd()) //nolint:gosec // fd fits int
 	}
@@ -68,31 +80,27 @@ func Run(in io.Reader, out io.Writer, path string, launch func(rclone, conf, std
 			err = a.err
 		}
 	}()
-	for {
-		switch w.menu("", "e general", "r repos", "s sets", "c schedule", "b bandwidth",
-			"n notify", "y escrow", "l login", "w write", "q quit") {
-		case "e":
-			w.general()
-		case "r":
-			w.repos()
-		case "s":
-			w.sets()
-		case "c":
-			w.str("schedule.run", "backup cron", &c.Schedule.Run)
-			w.str("schedule.verify", "verify cron", &c.Schedule.Verify)
-			w.str("schedule.maintenance", "maintenance cron", &c.Schedule.Maintenance)
-		case "b":
-			w.str("bandwidth.timetable", "bwlimit timetable (e.g. 08:00,5M 23:00,25M)", &c.Bandwidth.Timetable)
-			num(w, "bandwidth.connections", "connections", &c.Bandwidth.Connections)
-		case "n":
-			w.notify()
-		case "y":
-			w.list("recipient", &c.Escrow.Recipients, func(i int) error {
-				return w.problems(fmt.Sprintf("escrow.recipients[%d]", i))
-			})
-		case "l":
+	for cur := 0; ; {
+		switch cur = w.pick(mainTitle, mainMenu, cur); cur {
+		case -1:
+			cur = len(mainMenu) - 1 // esc and q only point at quit: edits are dropped on purpose
+		case 0:
+			w.form(w.general)
+		case 1:
+			w.form(w.repos)
+		case 2:
+			w.form(w.sets)
+		case 3:
+			w.form(w.schedule)
+		case 4:
+			w.form(w.bandwidth)
+		case 5:
+			w.form(w.notify)
+		case 6:
+			w.form(w.escrow)
+		case 7:
 			w.login()
-		case "w":
+		case 8:
 			if err := c.Validate(); err != nil {
 				fmt.Fprintf(out, "Not written:\n%v\n", err)
 				continue
@@ -105,23 +113,64 @@ func Run(in io.Reader, out io.Writer, path string, launch func(rclone, conf, std
 			}
 			fmt.Fprintln(out, "Config written to", path)
 			return nil
-		case "q":
+		case 9:
 			return nil
 		}
 	}
 }
 
-func (w *wiz) general() {
+func (w *wiz) general() (string, []item) {
 	c := w.c
-	w.str("general.base_dir", "base_dir (absolute)", &c.General.BaseDir)
-	w.list("drift root", &c.General.DriftRoots, func(i int) error {
-		return w.problems(fmt.Sprintf("general.drift_roots[%d]", i))
-	})
-	w.list("drift ignore path", &c.General.DriftIgnore, func(i int) error {
-		return w.problems(fmt.Sprintf("general.drift_ignore[%d]", i))
-	})
-	w.dur("seed.tranche_target", "seed tranche target", &c.Seed.TrancheTarget)
-	w.keep("retention.default", &c.Retention.Default)
+	return "General", []item{
+		w.text("general.base_dir", "base_dir (absolute)", &c.General.BaseDir),
+		w.many("general.drift_roots", "drift roots", "drift root", &c.General.DriftRoots),
+		w.many("general.drift_ignore", "drift ignore", "drift ignore path", &c.General.DriftIgnore),
+		w.duration("seed.tranche_target", "seed tranche target", &c.Seed.TrancheTarget),
+		w.retention("retention.default", "default retention", &c.Retention.Default),
+	}
+}
+
+func (w *wiz) schedule() (string, []item) {
+	s := &w.c.Schedule
+	return "Schedule", []item{
+		w.text("schedule.run", "backup cron", &s.Run),
+		w.text("schedule.verify", "verify cron", &s.Verify),
+		w.text("schedule.maintenance", "maintenance cron", &s.Maintenance),
+	}
+}
+
+func (w *wiz) bandwidth() (string, []item) {
+	b := &w.c.Bandwidth
+	return "Bandwidth", []item{
+		w.text("bandwidth.timetable", "bwlimit timetable (e.g. 08:00,5M 23:00,25M)", &b.Timetable),
+		number(w, "bandwidth.connections", "connections (1-8)", &b.Connections),
+	}
+}
+
+func (w *wiz) escrow() (string, []item) {
+	return "Escrow", []item{w.many("escrow.recipients", "recipients", "recipient (age1... or age1yubikey1...)", &w.c.Escrow.Recipients)}
+}
+
+func (w *wiz) notify() (string, []item) {
+	n := &w.c.Notify
+	items := []item{{label: "notifier", value: n.Type, key: "notify.type", do: func() bool {
+		types := []string{"healthchecks", "none"}
+		if i := w.pick("notifier", types, max(slices.Index(types, n.Type), 0)); i >= 0 {
+			n.Type = types[i]
+		}
+		switch {
+		case n.Type == "none":
+			n.URLFile = ""
+		case n.URLFile == "":
+			n.URLFile = "secrets/hc.url"
+		}
+		return false
+	}}}
+	if n.Type == "healthchecks" {
+		items = append(items, w.text("notify.url_file",
+			`URL file (under secrets/, one "<check> <ping-url>" line per check: daily, seed, tripwire, verify, monthly)`, &n.URLFile))
+	}
+	return "Notify", items
 }
 
 // login answers rclone's own login dialogue on its stdin, so the operator sees
@@ -149,7 +198,7 @@ func (w *wiz) login() {
 		// --all asks email and password; --no-output keeps the token off stdout
 		args = []string{"config", "create", "inxt", "internxt", "--all", "--no-output"}
 	case err != nil:
-		fmt.Fprintf(w.out, "  %s; login not started (for a new login, move the file away and choose l again)\n", firstLine(err))
+		fmt.Fprintf(w.out, "  %s; login not started (for a new login, move the file away and choose Internxt login again)\n", firstLine(err))
 		return
 	}
 	var pass string
@@ -186,7 +235,7 @@ func (w *wiz) login() {
 		} else if why == need2FA {
 			fmt.Fprintf(w.out, "  login failed: %s\n", why)
 		} else {
-			fmt.Fprintf(w.out, "  login failed: %s; if the email or password changed, remove %s and choose l again\n", why, r.Conf)
+			fmt.Fprintf(w.out, "  login failed: %s; if the email or password changed, remove %s and choose Internxt login again\n", why, r.Conf)
 		}
 		return
 	}
@@ -202,11 +251,12 @@ func (w *wiz) login() {
 }
 
 // password reads one line without echo when the input is a terminal. The
-// Scanner holds no read-ahead there: a terminal read returns one line at most.
+// Reader holds no read-ahead there: a cooked terminal read returns one line at
+// most, and pick's raw reads return only the keys pressed in the menu.
 func (w *wiz) password() string {
 	if w.tty < 0 {
-		w.line("password", "")
-		return w.in.Text() // untrimmed, so login can refuse spaces at the ends
+		fmt.Fprint(w.out, "password> ")
+		return w.readLine() // untrimmed, so login can refuse spaces at the ends
 	}
 	fmt.Fprint(w.out, "password> ")
 	// Ctrl-C would kill the wizard before ReadPassword turns echo back on
@@ -232,7 +282,7 @@ func (w *wiz) password() string {
 
 var authRE = regexp.MustCompile(transport.AuthPattern)
 
-const need2FA = "the account has 2FA: choose l again and type the code"
+const need2FA = "the account has 2FA: choose Internxt login again and type the code"
 
 // loginError words rclone's last log message on one line; it never repeats what was typed.
 func loginError(msg, pass, code string) string {
@@ -308,57 +358,135 @@ func (w *wiz) keep(key string, k *config.Keep) {
 	num(w, key, "keep yearly", &k.Yearly) // group key: the all-zero error is fixed here
 }
 
-func (w *wiz) repos() {
-	names := func() []string { return slices.Sorted(maps.Keys(w.c.Repos)) }
-	w.crud("repo", names, func() {
-		var name string
-		w.field("", "repo name ([a-z0-9-])", "", func(s string) error {
-			if !config.NameRE.MatchString(s) {
-				return errors.New("name must match [a-z0-9-]+")
-			}
-			if _, dup := w.c.Repos[s]; dup {
-				return fmt.Errorf("repo %q exists", s)
-			}
-			name = s
-			return nil
-		})
-		if w.c.Repos == nil {
-			w.c.Repos = map[string]config.Repo{}
-		}
-		w.c.Repos[name] = config.Repo{Remote: "offsite/restic-" + name}
-		w.repo(name)
-	}, func(i int) { w.repo(names()[i]) }, func(i int) { delete(w.c.Repos, names()[i]) })
+func (w *wiz) repos() (string, []item) {
+	var items []item
+	for _, name := range slices.Sorted(maps.Keys(w.c.Repos)) {
+		items = append(items, item{label: name, value: w.c.Repos[name].Remote, key: "repos." + name, do: func() bool {
+			w.form(func() (string, []item) { return w.repo(name) })
+			return false
+		}})
+	}
+	return "Repos", append(items, item{label: "+ add repo", do: func() bool { w.addRepo(); return false }})
 }
 
-func (w *wiz) repo(name string) {
+func (w *wiz) repo(name string) (string, []item) {
+	return "Repos › " + name, []item{
+		{label: "remote folder", value: w.c.Repos[name].Remote, key: "repos." + name + ".remote", do: func() bool { w.remote(name); return false }},
+		{label: "delete repo", do: func() bool {
+			ok := w.confirm("delete repo " + name + "?")
+			if ok {
+				delete(w.c.Repos, name)
+			}
+			return ok
+		}},
+	}
+}
+
+func (w *wiz) remote(name string) {
 	w.field("repos."+name+".remote", "remote folder on the drive", w.c.Repos[name].Remote, func(s string) error {
 		w.c.Repos[name] = config.Repo{Remote: s}
 		return nil
 	})
 }
 
-func (w *wiz) sets() {
-	names := func() []string {
-		var n []string
-		for _, s := range w.c.Sets {
-			n = append(n, s.Name)
+// addRepo asks a new repo's name (blank cancels) and its remote folder.
+func (w *wiz) addRepo() {
+	var name string
+	w.field("", "new repo name ([a-z0-9-])", "", func(s string) error {
+		if _, dup := w.c.Repos[s]; dup {
+			return fmt.Errorf("repo %q exists", s)
 		}
-		return n
+		if s != "" && !config.NameRE.MatchString(s) {
+			return errors.New("name must match [a-z0-9-]+")
+		}
+		name = s
+		return nil
+	})
+	if name == "" {
+		return
 	}
-	w.crud("set", names, func() {
-		if len(w.c.Repos) == 0 {
-			fmt.Fprintln(w.out, "  add a repo first")
-			return
-		}
-		w.c.Sets = append(w.c.Sets, config.Set{Order: len(w.c.Sets) + 1, HookTimeout: config.DefaultHookTimeout})
-		w.set(len(w.c.Sets) - 1)
-	}, w.set, func(i int) { w.c.Sets = slices.Delete(w.c.Sets, i, i+1) })
+	if w.c.Repos == nil {
+		w.c.Repos = map[string]config.Repo{}
+	}
+	w.c.Repos[name] = config.Repo{Remote: "offsite/restic-" + name}
+	w.remote(name)
 }
 
-func (w *wiz) set(i int) {
+func (w *wiz) sets() (string, []item) {
+	var items []item
+	for i, s := range w.c.Sets {
+		items = append(items, item{label: s.Name, value: "repo " + cmp.Or(s.Repo, "-") + " · " + cmp.Or(strings.Join(s.Paths, ", "), "-"),
+			key: fmt.Sprintf("set[%d]", i), do: func() bool {
+				w.form(func() (string, []item) { return w.set(i) })
+				return false
+			}})
+	}
+	return "Sets", append(items, item{label: "+ add set", do: func() bool { w.addSet(); return false }})
+}
+
+// addSet asks a new set's name (blank cancels) and repo, then opens it.
+func (w *wiz) addSet() {
+	repos := slices.Sorted(maps.Keys(w.c.Repos))
+	if len(repos) == 0 {
+		fmt.Fprintln(w.out, "  add a repo first")
+		return
+	}
+	i := len(w.c.Sets)
+	w.c.Sets = append(w.c.Sets, config.Set{Repo: repos[0], Order: i + 1, HookTimeout: config.DefaultHookTimeout})
+	if w.setName(i); w.c.Sets[i].Name == "" {
+		w.c.Sets = w.c.Sets[:i]
+		return
+	}
+	if len(repos) > 1 {
+		w.setRepo(&w.c.Sets[i])
+	}
+	w.form(func() (string, []item) { return w.set(i) })
+}
+
+func (w *wiz) set(i int) (string, []item) {
 	k := fmt.Sprintf("set[%d]", i)
 	s := &w.c.Sets[i]
-	w.field(k+".name", "set name ([a-z0-9-])", s.Name, func(v string) error {
+	items := []item{
+		{label: "name", value: s.Name, key: k + ".name", do: func() bool { w.setName(i); return false }},
+		{label: "repo", value: s.Repo, key: k + ".repo", do: func() bool { w.setRepo(s); return false }},
+		number(w, k+".order", "order (lower seeds first)", &s.Order),
+		w.many(k+".paths", "paths", "path", &s.Paths),
+		w.text(k+".exclude_file", "exclude file (relative to base_dir)", &s.ExcludeFile),
+		toggle(k+".snapshot", "btrfs snapshot", s.Snapshot == "btrfs", func(on bool) {
+			s.Snapshot = ""
+			if on {
+				s.Snapshot = "btrfs"
+			}
+		}),
+		w.text(k+".pre_hook", "pre hook (relative to base_dir)", &s.PreHook),
+		w.text(k+".post_hook", "post hook (relative to base_dir)", &s.PostHook),
+		w.duration(k+".hook_timeout", "hook timeout", &s.HookTimeout),
+		number(w, k+".sanity.min_files", "sanity: min files (0 = off)", &s.Sanity.MinFiles),
+		number(w, k+".sanity.min_bytes", "sanity: min bytes (0 = off)", &s.Sanity.MinBytes),
+		number(w, k+".sanity.max_shrink_pct", "sanity: max shrink % (0 = off)", &s.Sanity.MaxShrinkPct),
+		toggle("", "own retention (replaces the default)", s.Retention != nil, func(on bool) {
+			s.Retention = nil
+			if on {
+				r := w.c.Retention.Default
+				s.Retention = &r
+			}
+		}),
+	}
+	if s.Retention != nil {
+		items = append(items, w.retention(k+".retention", "retention", s.Retention))
+	}
+	return "Sets › " + s.Name, append(items, item{label: "delete set", do: func() bool {
+		ok := w.confirm("delete set " + s.Name + "?")
+		if ok {
+			w.c.Sets = slices.Delete(w.c.Sets, i, i+1)
+		}
+		return ok
+	}})
+}
+
+func (w *wiz) setName(i int) {
+	s := &w.c.Sets[i]
+	w.field(fmt.Sprintf("set[%d].name", i), "set name ([a-z0-9-])", s.Name, func(v string) error {
 		for j, o := range w.c.Sets {
 			if j != i && o.Name == v {
 				return fmt.Errorf("set %q exists", v)
@@ -367,82 +495,275 @@ func (w *wiz) set(i int) {
 		s.Name = v
 		return nil
 	})
-	if repos := slices.Sorted(maps.Keys(w.c.Repos)); len(repos) > 0 {
-		cur := s.Repo
-		if cur == "" && len(repos) == 1 {
-			cur = repos[0]
-		}
-		s.Repo = repos[w.choose("repo", repos, cur)]
-	}
-	num(w, k+".order", "order (lower seeds first)", &s.Order)
-	for {
-		w.list("path", &s.Paths, func(j int) error { return w.problems(fmt.Sprintf("%s.paths[%d]", k, j)) })
-		err := w.problems(k + ".paths")
-		if err == nil {
-			break
-		}
-		fmt.Fprintf(w.out, "  %v\n", err)
-	}
-	w.str(k+".exclude_file", "exclude file (relative to base_dir)", &s.ExcludeFile)
-	snap := []string{"none", "btrfs"}
-	if snap[w.choose("snapshot", snap, cmp.Or(s.Snapshot, "none"))] == "btrfs" {
-		s.Snapshot = "btrfs"
-	} else {
-		s.Snapshot = ""
-	}
-	w.str(k+".pre_hook", "pre hook (relative to base_dir)", &s.PreHook)
-	w.str(k+".post_hook", "post hook (relative to base_dir)", &s.PostHook)
-	w.dur(k+".hook_timeout", "hook timeout", &s.HookTimeout)
-	num(w, k+".sanity.min_files", "sanity: min files (0 = off)", &s.Sanity.MinFiles)
-	num(w, k+".sanity.min_bytes", "sanity: min bytes (0 = off)", &s.Sanity.MinBytes)
-	num(w, k+".sanity.max_shrink_pct", "sanity: max shrink % (0 = off)", &s.Sanity.MaxShrinkPct)
-	if !w.yes("own retention (replaces the default)", s.Retention != nil) {
-		s.Retention = nil
-		return
-	}
-	if s.Retention == nil {
-		r := w.c.Retention.Default
-		s.Retention = &r
-	}
-	w.keep(k+".retention", s.Retention)
 }
 
-func (w *wiz) notify() {
-	n := &w.c.Notify
-	types := []string{"healthchecks", "none"}
-	n.Type = types[w.choose("notifier", types, n.Type)]
-	if n.Type == "none" {
-		n.URLFile = ""
+func (w *wiz) setRepo(s *config.Set) {
+	repos := slices.Sorted(maps.Keys(w.c.Repos))
+	if len(repos) == 0 {
+		fmt.Fprintln(w.out, "  add a repo first")
 		return
 	}
-	if n.URLFile == "" {
-		n.URLFile = "secrets/hc.url"
+	if j := w.pick("repo", repos, max(slices.Index(repos, s.Repo), 0)); j >= 0 {
+		s.Repo = repos[j]
 	}
-	w.str("notify.url_file", "file under secrets/ with one \"<check> <ping-url>\" line per check (daily, seed, tripwire, verify, monthly)", &n.URLFile)
 }
 
-// crud runs an add/edit/delete menu over the items names returns.
-func (w *wiz) crud(what string, names func() []string, add func(), edit, del func(i int)) {
-	for {
-		switch k := w.menu(what+"s: ", "a add", "e edit", "d delete", "q back"); k {
-		case "a":
-			add()
-		case "e", "d":
-			n := names()
-			if len(n) == 0 {
-				fmt.Fprintf(w.out, "  no %ss\n", what)
-				continue
+// item is one form row; do edits it and returns true to close the form.
+type item struct {
+	label, value string
+	key          string // Validate's key whose first problem the row shows
+	do           func() bool
+}
+
+// form shows menu's items as "label  value" rows plus "‹ back", and runs the
+// chosen one, until back is chosen or an item's do returns true.
+func (w *wiz) form(menu func() (string, []item)) {
+	for cur := 0; ; {
+		title, items := menu()
+		pad := 0
+		for _, it := range items {
+			pad = max(pad, utf8.RuneCountInString(it.label))
+		}
+		rows := make([]string, 0, len(items)+1)
+		for _, it := range items {
+			r := it.label
+			if it.value != "" {
+				r += strings.Repeat(" ", pad-utf8.RuneCountInString(it.label)+2) + it.value
 			}
-			i := w.choose(what, n, "")
-			if k == "e" {
-				edit(i)
-			} else {
-				del(i)
+			if p := w.problem(it.key); p != "" {
+				r += "  ! " + p
 			}
-		case "q":
+			rows = append(rows, r)
+		}
+		cur = w.pick(title, append(rows, "‹ back"), min(cur, len(items)))
+		if cur < 0 || cur == len(items) || items[cur].do() {
 			return
 		}
 	}
+}
+
+// row is a prompt label's part before " (": "order (lower seeds first)" shows as "order".
+func row(label string) string {
+	r, _, _ := strings.Cut(label, " (")
+	return r
+}
+
+func (w *wiz) text(key, label string, p *string) item {
+	return item{row(label), cmp.Or(*p, "-"), key, func() bool { w.str(key, label, p); return false }}
+}
+
+func number[T int | int64](w *wiz, key, label string, p *T) item {
+	return item{row(label), strconv.FormatInt(int64(*p), 10), key, func() bool { num(w, key, label, p); return false }}
+}
+
+func (w *wiz) duration(key, label string, p *config.Duration) item {
+	v, _ := p.MarshalText()
+	return item{row(label), string(v), key, func() bool { w.dur(key, label, p); return false }}
+}
+
+func (w *wiz) retention(key, label string, k *config.Keep) item {
+	v := fmt.Sprintf("%d daily, %d weekly, %d monthly, %d yearly", k.Daily, k.Weekly, k.Monthly, k.Yearly)
+	return item{label, v, key, func() bool { w.keep(key, k); return false }}
+}
+
+func (w *wiz) many(key, label, entry string, p *[]string) item {
+	return item{label, cmp.Or(strings.Join(*p, ", "), "-"), key, func() bool { w.list(label, entry, key, p); return false }}
+}
+
+func toggle(key, label string, on bool, set func(bool)) item {
+	box := "[ ] "
+	if on {
+		box = "[x] "
+	}
+	return item{label: box + row(label), key: key, do: func() bool { set(!on); return false }}
+}
+
+func (w *wiz) confirm(q string) bool { return w.pick(q, []string{"no", "yes"}, 0) == 1 }
+
+// list shows *p one value per row: choosing one edits it, "+ add" appends one.
+func (w *wiz) list(title, entry, key string, p *[]string) {
+	w.form(func() (string, []item) {
+		var items []item
+		for i, v := range *p {
+			items = append(items, item{label: v, key: fmt.Sprintf("%s[%d]", key, i), do: func() bool { w.entry(entry, key, p, i); return false }})
+		}
+		return title, append(items, item{label: "+ add", do: func() bool { w.entry(entry, key, p, len(*p)); return false }})
+	})
+}
+
+// entry prompts for (*p)[i], or a new value when i == len(*p): blank keeps it
+// (or adds nothing), "-" removes it, and a value Validate refuses is asked again.
+func (w *wiz) entry(label, key string, p *[]string, i int) {
+	old := *p
+	for {
+		cur := ""
+		if i < len(old) {
+			cur = old[i]
+		}
+		s := w.line(label, cur)
+		if s == cur {
+			*p = old
+			return
+		}
+		v := slices.Clone(old)
+		switch {
+		case s == "-":
+			if i < len(old) {
+				v = slices.Delete(v, i, i+1)
+			}
+			if *p = v; len(v) == 0 {
+				*p = nil
+			}
+			return
+		case i < len(old):
+			v[i] = s
+		default:
+			v = append(v, s)
+		}
+		*p = v
+		err := w.problems(fmt.Sprintf("%s[%d]", key, i))
+		if err == nil {
+			return
+		}
+		fmt.Fprintf(w.out, "  %v\n", err)
+	}
+}
+
+const (
+	keyNone = iota
+	keyUp
+	keyDown
+	keyEnter
+	keyBack
+)
+
+// pick shows title and rows with a cursor on cur, and returns the row chosen
+// with enter or space, or -1 for esc, q or ←. On a terminal it redraws itself
+// on each key and erases itself at the end; elsewhere it prints once.
+// shortcut: rows taller than the terminal break the redraw; scroll them if a menu grows past ~20 rows.
+func (w *wiz) pick(title string, rows []string, cur int) int {
+	eol, width := "\n", 0
+	if w.tty >= 0 {
+		st, err := term.MakeRaw(w.tty)
+		if err != nil {
+			panic(abort{fmt.Errorf("terminal: %w", err)})
+		}
+		eol, width = "\r\n", 80
+		if c, _, err := term.GetSize(w.tty); err == nil && c > 1 {
+			width = c - 1
+		}
+		fmt.Fprint(w.out, "\x1b[?25l") // hide the cursor
+		defer func() { fmt.Fprint(w.out, "\x1b[?25h"); _ = term.Restore(w.tty, st) }()
+	}
+	draw := func() {
+		var b strings.Builder
+		b.WriteString(title + eol)
+		for i, r := range rows {
+			m := "  "
+			if i == cur {
+				m = "› "
+			}
+			b.WriteString(clip(m+r, width) + eol)
+		}
+		b.WriteString(clip(hint, width) + eol)
+		fmt.Fprint(w.out, b.String())
+	}
+	erase := func() {
+		if w.tty >= 0 {
+			fmt.Fprintf(w.out, "\x1b[%dA\x1b[J", len(rows)+2)
+		}
+	}
+	draw()
+	defer erase()
+	for {
+		switch w.key() {
+		case keyUp:
+			cur = (cur + len(rows) - 1) % len(rows)
+		case keyDown:
+			cur = (cur + 1) % len(rows)
+		case keyEnter:
+			return cur
+		case keyBack:
+			return -1
+		default:
+			continue
+		}
+		if w.tty >= 0 {
+			erase()
+			draw()
+		}
+	}
+}
+
+// clip cuts s to n runes (none when n is 0) so a row never wraps.
+// shortcut: counts runes, not display cells; wide characters can still wrap.
+func clip(s string, n int) string {
+	if r := []rune(s); n > 0 && len(r) > n {
+		return string(r[:n-1]) + "…"
+	}
+	return s
+}
+
+// key reads one key: ↑/k, ↓/j/Tab, enter/space/→, and esc/q/← for back.
+func (w *wiz) key() int {
+	switch w.byte() {
+	case 3: // Ctrl-C: raw mode delivers it as a byte, not a signal
+		panic(abort{errInterrupted})
+	case 4: // Ctrl-D
+		panic(abort{errEOF})
+	case '\r', '\n', ' ':
+		return keyEnter
+	case 'k':
+		return keyUp
+	case 'j', '\t':
+		return keyDown
+	case 'q':
+		return keyBack
+	case 0x1b:
+		// shortcut: an arrow's ESC [ X is taken to arrive in one read; a split one reads as esc
+		if w.in.Buffered() == 0 {
+			return keyBack
+		}
+		if b, _ := w.in.Peek(1); b[0] != '[' && b[0] != 'O' {
+			return keyBack
+		}
+		w.byte()
+		switch w.byte() {
+		case 'A':
+			return keyUp
+		case 'B':
+			return keyDown
+		case 'C':
+			return keyEnter
+		case 'D':
+			return keyBack
+		}
+	}
+	return keyNone
+}
+
+func (w *wiz) byte() byte {
+	b, err := w.in.ReadByte()
+	if err != nil {
+		panic(abort{readError(err)})
+	}
+	return b
+}
+
+func readError(err error) error {
+	if errors.Is(err, io.EOF) {
+		return errEOF
+	}
+	return fmt.Errorf("read input: %w", err)
+}
+
+// readLine returns the next input line without its line end.
+func (w *wiz) readLine() string {
+	s, err := w.in.ReadString('\n')
+	if err != nil && (s == "" || !errors.Is(err, io.EOF)) {
+		panic(abort{readError(err)})
+	}
+	return strings.TrimSuffix(strings.TrimSuffix(s, "\n"), "\r")
 }
 
 // line prints the prompt and returns the next trimmed input line; blank means cur.
@@ -452,23 +773,20 @@ func (w *wiz) line(label, cur string) string {
 	} else {
 		fmt.Fprintf(w.out, "%s> ", label)
 	}
-	if !w.in.Scan() {
-		err := w.in.Err()
-		if err != nil {
-			err = fmt.Errorf("read input: %w", err)
-		} else {
-			err = errEOF
-		}
-		panic(abort{err})
-	}
-	return cmp.Or(strings.TrimSpace(w.in.Text()), cur)
+	return cmp.Or(strings.TrimSpace(w.readLine()), cur)
 }
 
 // field prompts until parse accepts the input and Validate reports nothing
-// under key (skipped when key is empty).
+// under key (skipped when key is empty). A blank line keeps cur and leaves,
+// even when cur is invalid: the form row shows its problem.
 func (w *wiz) field(key, label, cur string, parse func(string) error) {
 	for {
-		err := parse(w.line(label, cur))
+		s := w.line(label, cur)
+		if s == cur {
+			_ = parse(cur) // undoes a refused value
+			return
+		}
+		err := parse(s)
 		if err == nil && key != "" {
 			err = w.problems(key)
 		}
@@ -492,6 +810,15 @@ func (w *wiz) problems(key string) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// problem is the first of key's problems, without key: "weekly: must be >= 0".
+func (w *wiz) problem(key string) string {
+	err := w.problems(key)
+	if err == nil {
+		return ""
+	}
+	return strings.TrimPrefix(strings.TrimPrefix(strings.TrimPrefix(firstLine(err), key), "."), ": ")
 }
 
 func (w *wiz) str(key, label string, p *string) {
@@ -518,95 +845,4 @@ func num[T int | int64](w *wiz, key, label string, p *T) {
 func (w *wiz) dur(key, label string, p *config.Duration) {
 	cur, _ := p.MarshalText()
 	w.field(key, label+" (e.g. 30m, 20h)", string(cur), func(s string) error { return p.UnmarshalText([]byte(s)) })
-}
-
-func (w *wiz) yes(label string, cur bool) bool {
-	def := "n"
-	if cur {
-		def = "y"
-	}
-	var v bool
-	w.field("", label+" (y/n)", def, func(s string) error {
-		switch strings.ToLower(s) {
-		case "y", "yes":
-			v = true
-		case "n", "no":
-			v = false
-		default:
-			return errors.New("answer y or n")
-		}
-		return nil
-	})
-	return v
-}
-
-// choose shows opts numbered and returns the index picked by number or name.
-func (w *wiz) choose(label string, opts []string, cur string) int {
-	numbered := make([]string, len(opts))
-	for i, o := range opts {
-		numbered[i] = fmt.Sprintf("%d %s", i+1, o)
-	}
-	var got int
-	w.field("", fmt.Sprintf("%s (%s)", label, strings.Join(numbered, "  ")), cur, func(s string) error {
-		// names first: repo names may be all digits
-		if i := slices.Index(opts, s); i >= 0 {
-			got = i
-			return nil
-		}
-		if n, err := strconv.Atoi(s); err == nil && n >= 1 && n <= len(opts) {
-			got = n - 1
-			return nil
-		}
-		return fmt.Errorf("choose 1-%d", len(opts))
-	})
-	return got
-}
-
-// menu prompts with title and the "k label" items on one line and returns the key picked.
-func (w *wiz) menu(title string, items ...string) string {
-	keys := make([]string, len(items))
-	for i, it := range items {
-		keys[i] = it[:1]
-	}
-	var got string
-	w.field("", title+strings.Join(items, "  "), "", func(s string) error {
-		if s = strings.ToLower(s); !slices.Contains(keys, s) {
-			return fmt.Errorf("choose one of %s", strings.Join(keys, "/"))
-		}
-		got = s
-		return nil
-	})
-	return got
-}
-
-// list reads one item per line until a blank line; a blank first line keeps
-// *p and "-" clears it. check validates item i of *p.
-func (w *wiz) list(label string, p *[]string, check func(i int) error) {
-	old := *p
-	var got []string
-	for {
-		prompt := fmt.Sprintf("%s %d", label, len(got)+1)
-		if len(got) == 0 && len(old) > 0 {
-			// not line's cur: a blank first line must stay distinguishable from typing the old list
-			prompt += " [" + strings.Join(old, " ") + "]"
-		}
-		s := w.line(prompt, "")
-		switch {
-		case s == "" && len(got) == 0:
-			*p = old
-			return
-		case s == "":
-			return
-		case s == "-" && len(got) == 0:
-			*p = nil
-			return
-		}
-		*p = append(slices.Clip(got), s)
-		if err := check(len(got)); err != nil {
-			fmt.Fprintf(w.out, "  %v\n", err)
-			*p = got
-			continue
-		}
-		got = *p
-	}
 }

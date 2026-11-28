@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -34,13 +35,35 @@ const recipients = "[escrow]\nrecipients = [\"age1aaa\", \"age1ccc\"]\n"
 // lines joins script lines into wizard input, one answer per line.
 func lines(l ...string) string { return strings.Join(l, "\n") + "\n" }
 
-var scratch = lines(
-	"e", "relative", "/srv/internxt-offsite", "/srv", "", "", "", "", "", "", "",
-	"r", "a", "Bad_Name", "main", "extra", "", "d", "extra", "q",
-	"s", "a", "data", "main", "", "/etc", "/srv/data", "", "", "", "", "", "", "", "", "", "", "q",
-	"b", "", "9", "4",
-	"n", "2",
-	"w",
+// Menu keys; a text answer ends in "\n" of its own.
+const (
+	enter = "\n"
+	down  = "j"
+	up    = "k"
+	back  = "q"
+	space = " "
+)
+
+func keys(k ...string) string { return strings.Join(k, "") }
+
+func rep(k string, n int) string { return strings.Repeat(k, n) }
+
+var scratch = keys(
+	enter, // General
+	enter, "relative\n", "/srv/internxt-offsite\n",
+	down, enter, enter, "/srv\n", back, // drift roots: + add
+	back,
+	down, enter, // Repos: crit, main
+	down, down, enter, "Bad_Name\n", "main\n", "extra\n", "\n", // + add repo
+	up, enter, down, enter, down, enter, // extra: delete repo, yes
+	back,
+	down, enter, // Sets
+	enter, "data\n", down, enter, // + add set, repo main
+	rep(down, 3), enter, enter, "/etc\n", "/srv/data\n", back, // paths: + add
+	back, back,
+	down, down, enter, down, enter, "9\n", "4\n", back, // Bandwidth: connections
+	down, enter, enter, down, enter, back, // Notify: notifier none
+	rep(down, 3), enter, // Save and quit
 )
 
 func TestRun(t *testing.T) {
@@ -69,7 +92,7 @@ func TestRun(t *testing.T) {
 		{
 			name:     "invalid cron re-prompts",
 			existing: minimal,
-			input:    lines("c", "every day", "0 5 * * *", "", "", "w"),
+			input:    keys(rep(down, 3), enter, enter, "every day\n", "0 5 * * *\n", back, rep(down, 5), enter),
 			wantOut:  []string{`invalid cron expression "every day"`},
 			check: func(t *testing.T, c *config.Config) {
 				if c.Schedule.Run != "0 5 * * *" || c.Schedule.Verify != "0 6 * * 0" {
@@ -80,15 +103,22 @@ func TestRun(t *testing.T) {
 		{
 			name:     "edit existing",
 			existing: minimal,
-			input: lines(
-				"s", "e", "1", "", "", "", "", "", "btrfs", "etc/hooks/pre.sh", "", "1h", "x", "10", "", "101", "10", "y", "30", "", "", "", "q",
-				"y", "AGE-SECRET-KEY-1X", "age1yubikey1qwerty", "", // gitleaks:allow (fake key: rejection test)
-				"n", "1", "",
-				"r", "a", "spare", "", "d", "2", "q",
-				"w",
+			input: keys(
+				down, down, enter, enter, // Sets, data
+				rep(down, 5), space, // btrfs snapshot
+				down, enter, "etc/hooks/pre.sh\n",
+				down, down, enter, "1h\n", // hook timeout
+				down, enter, "x\n", "10\n", // min files
+				down, down, enter, "101\n", "10\n", // max shrink
+				down, space, down, enter, "30\n", "\n", "\n", "\n", // own retention, daily 30
+				back, back,
+				rep(down, 4), enter, enter, enter, "AGE-SECRET-KEY-1X\n", "age1yubikey1qwerty\n", back, back, // gitleaks:allow (fake key: rejection test)
+				up, enter, enter, up, enter, back, // Notify: healthchecks
+				rep(up, 4), enter, down, enter, "spare\n", "\n", enter, down, enter, down, enter, back, // Repos: add spare, delete it
+				rep(down, 7), enter,
 			),
 			wantOut: []string{`"x" is not a whole number`, "must be 0..100", "not an age recipient",
-				"set (1 data)> ", "notifier (1 healthchecks  2 none) [none]> "},
+				"Sets › data\n", "› [x] btrfs snapshot\n", "notifier\n  healthchecks\n› none\n"},
 			check: func(t *testing.T, c *config.Config) {
 				s := c.Sets[0]
 				if s.Snapshot != "btrfs" || s.PreHook != "etc/hooks/pre.sh" || s.HookTimeout != config.Duration(time.Hour) ||
@@ -101,10 +131,10 @@ func TestRun(t *testing.T) {
 			},
 		},
 		{
-			name:     "negative retention field re-prompts itself",
+			name:     "a row shows its problem, and the field re-prompts itself",
 			existing: minimal + "[retention.default]\nweekly = -1\n",
-			input:    lines("e", "", "", "", "", "", "", "4", "", "", "w"),
-			wantOut:  []string{"retention.default.weekly: must be >= 0"},
+			input:    keys(enter, rep(down, 4), enter, "\n", "-2\n", "4\n", "\n", "\n", back, up, up, enter),
+			wantOut:  []string{"14 daily, -1 weekly, 12 monthly, 2 yearly  ! weekly: must be >= 0\n", "retention.default.weekly: must be >= 0"},
 			check: func(t *testing.T, c *config.Config) {
 				if c.Retention.Default != (config.Keep{Daily: 14, Weekly: 4, Monthly: 12, Yearly: 2}) {
 					t.Errorf("retention = %+v", c.Retention.Default)
@@ -112,10 +142,21 @@ func TestRun(t *testing.T) {
 			},
 		},
 		{
-			name:     "numeric repo name is matched by name",
+			name:     "a blank answer leaves a field as it was",
+			existing: minimal,
+			input:    keys(enter, enter, "relative\n", "\n", back, up, up, enter),
+			wantOut:  []string{"must be an absolute clean path"},
+			check: func(t *testing.T, c *config.Config) {
+				if c.General.BaseDir != "/srv/internxt-offsite" {
+					t.Errorf("base_dir = %q", c.General.BaseDir)
+				}
+			},
+		},
+		{
+			name:     "repo menu starts on the set's repo",
 			existing: strings.NewReplacer("[repos.main]", "[repos.a]\nremote = \"offsite/a\"\n[repos.2]", `repo = "main"`, `repo = "2"`).Replace(minimal),
-			input:    lines("s", "e", "1", "", "", "", "", "", "", "", "", "", "", "", "", "", "q", "w"),
-			wantOut:  []string{"repo (1 2  2 a) [2]> "},
+			input:    keys(down, down, enter, enter, down, enter, enter, back, back, rep(down, 6), enter),
+			wantOut:  []string{"repo\n› 2\n  a\n"},
 			check: func(t *testing.T, c *config.Config) {
 				if c.Sets[0].Repo != "2" {
 					t.Errorf("repo = %q, want 2", c.Sets[0].Repo)
@@ -123,20 +164,20 @@ func TestRun(t *testing.T) {
 			},
 		},
 		{
-			name:     "blank first list line keeps the list",
+			name:     "list entry edited, blank keeps one",
 			existing: minimal + recipients,
-			input:    lines("y", "", "w"),
-			wantOut:  []string{"recipient 1 [age1aaa age1ccc]> " + menuPrompt},
+			input:    keys(rep(down, 6), enter, enter, enter, "age1ddd\n", down, enter, "\n", back, back, down, down, enter),
+			wantOut:  []string{"recipient (age1... or age1yubikey1...) [age1ccc]> "},
 			check: func(t *testing.T, c *config.Config) {
-				if !slices.Equal(c.Escrow.Recipients, []string{"age1aaa", "age1ccc"}) {
+				if !slices.Equal(c.Escrow.Recipients, []string{"age1ddd", "age1ccc"}) {
 					t.Errorf("recipients = %q", c.Escrow.Recipients)
 				}
 			},
 		},
 		{
-			name:     "dash on the first list line clears it",
+			name:     "dash removes list entries",
 			existing: minimal + recipients,
-			input:    lines("y", "-", "w"),
+			input:    keys(rep(down, 6), enter, enter, enter, "-\n", enter, "-\n", back, back, down, down, enter),
 			check: func(t *testing.T, c *config.Config) {
 				if c.Escrow.Recipients != nil {
 					t.Errorf("recipients = %q", c.Escrow.Recipients)
@@ -144,12 +185,11 @@ func TestRun(t *testing.T) {
 			},
 		},
 		{
-			name:     "list replaced line by line",
+			name:     "add appends to a list",
 			existing: minimal + recipients,
-			input:    lines("y", "age1ddd", "age1eee", "", "w"),
-			wantOut:  []string{"recipient 1 [age1aaa age1ccc]> recipient 2> recipient 3> "},
+			input:    keys(rep(down, 6), enter, enter, down, down, enter, "age1eee\n", back, back, down, down, enter),
 			check: func(t *testing.T, c *config.Config) {
-				if !slices.Equal(c.Escrow.Recipients, []string{"age1ddd", "age1eee"}) {
+				if !slices.Equal(c.Escrow.Recipients, []string{"age1aaa", "age1ccc", "age1eee"}) {
 					t.Errorf("recipients = %q", c.Escrow.Recipients)
 				}
 			},
@@ -157,19 +197,31 @@ func TestRun(t *testing.T) {
 		{
 			name:     "invalid config is not written",
 			existing: minimal,
-			input:    lines("s", "d", "1", "q", "w", "q"),
-			wantOut:  []string{"Not written", "at least one [[set]] is required"},
+			input:    keys(down, down, enter, enter, up, up, enter, down, enter, back, rep(down, 6), enter, down, enter),
+			wantOut:  []string{"delete set data?\n› no\n", "Not written", "at least one [[set]] is required"},
+		},
+		{
+			name:     "arrows and esc",
+			existing: minimal,
+			input:    "\x1b[B\x1b[B\x1b[A\x1b[C\x1b[D\x1b\n", // down down up, → opens Repos, ← back, esc points at quit
+			wantOut:  []string{"Repos\n› main", "  Save and quit\n› Quit without saving\n"},
 		},
 		{
 			name:    "EOF writes nothing",
-			input:   lines("e", "/srv/internxt-offsite"),
+			input:   keys(enter, enter, "/srv/internxt-offsite\n"),
 			wantErr: errEOF,
 		},
 		{
 			name:     "EOF keeps existing file",
 			existing: minimal,
-			input:    lines("c", "0 1 * * *"),
+			input:    keys(rep(down, 3), enter, enter, "0 1 * * *\n"),
 			wantErr:  errEOF,
+		},
+		{
+			name:     "Ctrl-C in a menu keeps existing file",
+			existing: minimal,
+			input:    keys(down, enter, "\x03"),
+			wantErr:  errInterrupted,
 		},
 	}
 	for _, tt := range tests {
@@ -209,18 +261,26 @@ func TestRun(t *testing.T) {
 	}
 }
 
-// TestScreen: no banner, no summary, one line per menu.
+// TestScreen: a menu is a title, one row per item with the cursor on one, and the key hint.
 func TestScreen(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
 	if err := os.WriteFile(path, []byte(minimal), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var out strings.Builder
-	if err := Run(strings.NewReader(lines("x", "s", "q", "y", "", "q")), &out, path, nil); err != nil {
+	if err := Run(strings.NewReader(keys("x", enter, back, back, enter)), &out, path, nil); err != nil {
 		t.Fatal(err)
 	}
-	want := menuPrompt + "  choose one of e/r/s/c/b/n/y/l/w/q\n" + menuPrompt +
-		"sets: a add  e edit  d delete  q back> " + menuPrompt + "recipient 1> " + menuPrompt
+	main := mainTitle + "\n› General\n  Repos\n  Sets\n  Schedule\n  Bandwidth\n  Notify\n  Escrow\n" +
+		"  Internxt login\n  Save and quit\n  Quit without saving\n" + hint + "\n"
+	want := main + `General
+› base_dir             /srv/internxt-offsite
+  drift roots          /srv
+  drift ignore         -
+  seed tranche target  20h
+  default retention    14 daily, 4 weekly, 12 monthly, 2 yearly
+  ‹ back
+` + hint + "\n" + main + strings.NewReplacer("› General", "  General", "  Quit without saving", "› Quit without saving").Replace(main)
 	if out.String() != want {
 		t.Errorf("screen:\n%s\nwant:\n%s", out.String(), want)
 	}
@@ -239,8 +299,8 @@ func TestRunBadFile(t *testing.T) {
 
 const (
 	internxtConf = "[inxt]\ntype = internxt\n"
-	menuPrompt   = "e general  r repos  s sets  c schedule  b bandwidth  n notify  y escrow  l login  w write  q quit> "
 	createArgs   = "config create inxt internxt --all --no-output"
+	toLogin      = "kkk" // up from General wraps to Quit, Save, Internxt login
 	// the scripted input is not echoed, so the prompts run together
 	asked = "email> password> 2FA code (blank if the account has none)>   logging in...\n"
 )
@@ -270,11 +330,19 @@ func loginBase(t *testing.T, script string) (path, conf string) {
 	return path, filepath.Join(base, "secrets", "rclone.conf")
 }
 
-// loginScreen is what the wizard printed between choosing l and the next menu.
+var ansi = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)
+
+// loginScreen is what the wizard printed between choosing Internxt login and
+// the next menu; on a terminal the menu also redraws itself on every key.
 func loginScreen(out string) string {
-	_, s, _ := strings.Cut(out, menuPrompt)
-	s, _, _ = strings.Cut(s, menuPrompt)
-	return s
+	out = ansi.ReplaceAllString(strings.ReplaceAll(out, "\r\n", "\n"), "")
+	for _, s := range strings.Split(out, hint+"\n")[1:] {
+		if !strings.HasPrefix(s, mainTitle+"\n") {
+			s, _, _ = strings.Cut(s, mainTitle+"\n")
+			return s
+		}
+	}
+	return ""
 }
 
 func TestLogin(t *testing.T) {
@@ -308,7 +376,7 @@ func TestLogin(t *testing.T) {
 		{name: "2FA code missing", rclone: lsOK, input: []string{"me@example.com", "hunter2", ""},
 			child:    errors.New("Failed to read line: EOF"),
 			wantArgs: createArgs, wantStdin: "me@example.com\ny\nhunter2\nhunter2\nn\n\n",
-			wantScreen: asked + "  login failed: the account has 2FA: choose l again and type the code\n"},
+			wantScreen: asked + "  login failed: the account has 2FA: choose Internxt login again and type the code\n"},
 		{name: "no network", rclone: lsOK, input: []string{"me@example.com", "hunter2", "123456"},
 			child:    errors.New(`failed to check login requirements: failed to execute login request: Post "https://gateway.internxt.com/drive/auth/login": dial tcp: lookup gateway.internxt.com: no such host`),
 			wantArgs: createArgs, wantStdin: create,
@@ -318,13 +386,13 @@ func TestLogin(t *testing.T) {
 			wantScreen: asked + "  login failed: rclone's message is not shown because it contains what you typed\n"},
 		{name: "rclone's message with the code is not shown", conf: internxtConf, confMode: 0o600, rclone: lsOK, input: []string{"654321"},
 			child: errors.New("bad code 654321"), wantArgs: "config reconnect inxt:", wantStdin: "654321\n",
-			wantScreen: "2FA code (blank if the account has none)>   logging in...\n  login failed: rclone's message is not shown because it contains what you typed; if the email or password changed, remove <conf> and choose l again\n"},
+			wantScreen: "2FA code (blank if the account has none)>   logging in...\n  login failed: rclone's message is not shown because it contains what you typed; if the email or password changed, remove <conf> and choose Internxt login again\n"},
 		{name: "failed reconnect names the way out", conf: internxtConf, confMode: 0o600, rclone: lsOK, input: []string{"654321"},
 			child: errors.New("login failed: failed to access: access: Unauthorized (status 401)"), wantArgs: "config reconnect inxt:", wantStdin: "654321\n",
-			wantScreen: "2FA code (blank if the account has none)>   logging in...\n  login failed: Internxt refused the email, password or 2FA code (failed to access: access: Unauthorized (status 401)); if the email or password changed, remove <conf> and choose l again\n"},
+			wantScreen: "2FA code (blank if the account has none)>   logging in...\n  login failed: Internxt refused the email, password or 2FA code (failed to access: access: Unauthorized (status 401)); if the email or password changed, remove <conf> and choose Internxt login again\n"},
 		{name: "reconnect needs the code", conf: internxtConf, confMode: 0o600, rclone: lsOK, input: []string{""},
 			child: errors.New("Failed to read line: EOF"), wantArgs: "config reconnect inxt:", wantStdin: "\n",
-			wantScreen: "2FA code (blank if the account has none)>   logging in...\n  login failed: the account has 2FA: choose l again and type the code\n"},
+			wantScreen: "2FA code (blank if the account has none)>   logging in...\n  login failed: the account has 2FA: choose Internxt login again and type the code\n"},
 		{name: "blank email asks nothing more", rclone: lsOK, input: []string{""}, wantScreen: "email>   login cancelled\n"},
 		{name: "blank password", rclone: lsOK, input: []string{"me@example.com", ""}, wantScreen: "email> password>   login cancelled\n"},
 		{name: "password not UTF-8", rclone: lsOK, input: []string{"me@example.com", "contrase\xf1a"}, wantScreen: "email> password>   login not started: the password is not valid UTF-8\n"},
@@ -332,7 +400,7 @@ func TestLogin(t *testing.T) {
 			wantScreen: "email> password>   login not started: rclone drops spaces at the ends of a password it reads from its input\n"},
 		{name: "not installed", input: nil, wantScreen: "  <base>/bin/rclone is missing: run install first\n"},
 		{name: "bad conf is left alone", conf: internxtConf, confMode: 0o644, rclone: lsOK,
-			wantScreen: "  <conf> must be a regular file with mode 0600 (rclone rewrites its token in it), is -rw-r--r--; login not started (for a new login, move the file away and choose l again)\n"},
+			wantScreen: "  <conf> must be a regular file with mode 0600 (rclone rewrites its token in it), is -rw-r--r--; login not started (for a new login, move the file away and choose Internxt login again)\n"},
 		{name: "exit 0 but no login", rclone: lsAuth, input: []string{"me@example.com", "hunter2", "123456"}, wantArgs: createArgs, wantStdin: create,
 			wantScreen: asked + `  rclone lsjson: Internxt login failed: run "<base>/bin/rclone config reconnect inxt:" with RCLONE_CONFIG=<conf>: exit status 1` + "\n"},
 	}
@@ -361,7 +429,7 @@ func TestLogin(t *testing.T) {
 			}
 			var out strings.Builder
 			// "q" after the login: the wizard stays in the menu whatever the login did
-			if err := Run(strings.NewReader(lines(append(append([]string{"l"}, tt.input...), "q")...)), &out, path, launch); err != nil {
+			if err := Run(strings.NewReader(lines(append(append([]string{toLogin}, tt.input...), back)...)), &out, path, launch); err != nil {
 				t.Fatalf("Run() = %v\n%s", err, out.String())
 			}
 			if gotArgs != tt.wantArgs || gotStdin != tt.wantStdin {
@@ -395,7 +463,7 @@ func TestLoginRetry(t *testing.T) {
 		return errors.New("exit status 1")
 	}
 	var out strings.Builder
-	in := lines("l", "typo@example.com", "pw", "", "l", "me@example.com", "pw", "", "q")
+	in := lines(toLogin, "typo@example.com", "pw", "", "", "me@example.com", "pw", "", back) // the cursor stays on Internxt login
 	if err := Run(strings.NewReader(in), &out, path, launch); err != nil {
 		t.Fatalf("Run() = %v\n%s", err, out.String())
 	}
@@ -442,7 +510,7 @@ func TestRclone(t *testing.T) {
 			os.Stdout, os.Stderr = tty, tty
 			t.Cleanup(func() { os.Stdout, os.Stderr = stdout, stderr; _ = tty.Close() })
 			var out strings.Builder
-			if err := Run(strings.NewReader(lines("l", "me@example.com", pass, code, "q")), &out, path, Rclone); err != nil {
+			if err := Run(strings.NewReader(lines(toLogin, "me@example.com", pass, code, back)), &out, path, Rclone); err != nil {
 				t.Fatalf("Run() = %v\n%s", err, out.String())
 			}
 			if got := loginScreen(out.String()); got != asked+tt.want {

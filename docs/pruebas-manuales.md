@@ -66,7 +66,7 @@ chmod 600 ~/ixo-prueba/etc/config.toml
 
 ### 2.3 Login
 
-`ixo config`, opción `l`, y salir con `q`:
+`ixo config`, `Internxt login` (flechas y Enter) y salir con `Quit without saving`:
 
 ```text
 email> 
@@ -107,7 +107,7 @@ Es el freno, no un fallo.
 
 | Paso | Debe salir |
 |---|---|
-| `ixo config`, opción `y`, pegar la clave `age1...`, Enter en blanco, guardar con `w` | config escrita |
+| `ixo config`, `Escrow` › `recipients` › `+ add`, pegar la clave `age1...`, volver con `Esc` y `Save and quit` | config escrita |
 | `ixo escrow export` | `OK    escrow kit .../kit-AAAA-MM-DD.tar.age (1 recipients)` y su sha256 |
 | `ixo escrow test -i ~/ixo-prueba/id.txt` | un `OK` por miembro y `5 members match the manifest` |
 | `ixo drill` | `OK    escrow crit: config and keys equal the escrow copy` |

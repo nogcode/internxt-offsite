@@ -72,24 +72,24 @@ openssl rand -base64 32 > "$BASE/secrets/restic.pw"   # cópiala YA al gestor de
 ### 2.3 Login de Internxt
 
 ```sh
-$BASE/bin/internxt-offsite config      # opción l (login)
+$BASE/bin/internxt-offsite config      # Internxt login
 ```
 
-Necesita `install` antes. Usa el `base_dir` del asistente (opción `e`), aunque aún no esté guardado.
+Necesita `install` antes. Usa el `base_dir` del asistente (`General`), aunque aún no esté guardado.
 
 | Situación | El asistente pregunta | Ejecuta (sin mostrar nada de rclone) |
 |---|---|---|
 | No hay `secrets/rclone.conf` | `email`, `password` (sin eco en un terminal), `2FA code` | `rclone config create inxt internxt --all --no-output` |
 | Ya hay un `[inxt]` válido | solo `2FA code` | `rclone config reconnect inxt:` |
-| El conf no es 0600 o su `[inxt]` no es `internxt` | nada: `...; login not started (for a new login, move the file away and choose l again)` | — |
+| El conf no es 0600 o su `[inxt]` no es `internxt` | nada: `...; login not started (for a new login, move the file away and choose Internxt login again)` | — |
 
 - `2FA code` en blanco si la cuenta no tiene 2FA. Un email o contraseña en blanco cancela sin ejecutar nada.
 - Una contraseña con espacios al principio o al final, o que no es UTF-8, no inicia el login (`login not started: ...`): rclone no la recibiría igual.
 - Las respuestas van a rclone por su entrada estándar: la contraseña no aparece en la lista de procesos ni en pantalla. rclone tiene 2 minutos.
 - Luego `logging in...` y una línea: `login OK` (conf comprobado y remote listado), `login failed: <motivo>` si falla rclone, o el error de la comprobación (p. ej. `rclone lsjson: ...`).
-- Si falla el primer login, el asistente borra el conf a medias: elige `l` otra vez y se pide todo de nuevo.
+- Si falla el primer login, el asistente borra el conf a medias: elige `Internxt login` otra vez y se pide todo de nuevo.
 - Si falla un reconnect (salvo por falta del código 2FA), la línea añade qué conf borrar si cambiaron el email o la contraseña.
-- Un `config.toml` antiguo con la tabla `[proxy]` no carga: borra la tabla a mano y haz el login con `config`, opción `l`.
+- Un `config.toml` antiguo con la tabla `[proxy]` no carga: borra la tabla a mano y haz el login con `config`, `Internxt login`.
 
 ### 2.4 Hooks (opcionales)
 
@@ -108,23 +108,30 @@ sin `..` (p. ej. `etc/hooks/pre.sh`). Los escribes tú, por ejemplo para parar o
 
 ### 3.1 Asistente `config`
 
-| Tecla | Edita |
-|---|---|
-| `e` | `base_dir`, `drift_roots`, `drift_ignore`, `seed.tranche_target`, retención por defecto |
-| `r` | repos: nombre y carpeta dentro de Internxt (p. ej. `offsite/restic-crit`) |
-| `s` | sets: nombre, repo, orden, rutas, exclusiones, `btrfs`, hooks, sanity, retención propia |
-| `c` | cron de `run`, `verify` y `maintenance` |
-| `b` | `bandwidth.timetable` (sintaxis de rclone `--bwlimit`) y conexiones (1-8) |
-| `n` | notificador (`healthchecks` o `none`) y fichero de URLs |
-| `y` | destinatarios de escrow (`age1yubikey1...`) |
-| `l` | login de Internxt (2.3) |
-| `w` | valida y escribe `etc/config.toml` (0600); `q` sale sin guardar |
+Menús con flechas: `↑`/`↓` (o `k`/`j`) mueven, `Enter` o `Espacio` eligen, `Esc`, `q` o `←`
+vuelven. En el menú principal, `Esc` solo lleva el cursor a `Quit without saving`.
 
-- Enter mantiene el valor entre corchetes; `-` borra un valor opcional.
-- Las listas (rutas, `drift_roots`, `drift_ignore`, recipients) piden un valor por línea y
-  terminan con una línea en blanco; escribir un valor sustituye la lista entera.
-- Si la configuración no valida, muestra `Not written:` con una línea `clave: error` por
-  fallo y sigue en el menú. La configuración no admite secretos en línea.
+| Menú | Edita |
+|---|---|
+| `General` | `base_dir`, `drift_roots`, `drift_ignore`, `seed.tranche_target`, retención por defecto |
+| `Repos` | repos: nombre y carpeta dentro de Internxt (p. ej. `offsite/restic-crit`); `+ add repo`, `delete repo` |
+| `Sets` | sets: nombre, repo, orden, rutas, exclusiones, `btrfs`, hooks, sanity, retención propia; `+ add set`, `delete set` |
+| `Schedule` | cron de `run`, `verify` y `maintenance` |
+| `Bandwidth` | `bandwidth.timetable` (sintaxis de rclone `--bwlimit`) y conexiones (1-8) |
+| `Notify` | notificador (`healthchecks` o `none`) y fichero de URLs |
+| `Escrow` | destinatarios de escrow (`age1yubikey1...`) |
+| `Internxt login` | login de Internxt (2.3) |
+| `Save and quit` | valida y escribe `etc/config.toml` (0600); `Quit without saving` sale sin guardar |
+
+- Cada menú muestra sus campos con el valor actual; un campo que no valida lleva `! <error>` al lado.
+- Al elegir un campo se pide en una línea: Enter en blanco lo deja como estaba, `-` borra un
+  valor opcional. Un valor que no valida se vuelve a pedir.
+- `btrfs snapshot` y `own retention` son casillas `[ ]`/`[x]`: `Espacio` las cambia.
+- Las listas (rutas, `drift_roots`, `drift_ignore`, recipients) muestran un valor por fila:
+  elige uno para cambiarlo (`-` lo quita) o `+ add` para añadir otro.
+- `+ add repo` y `+ add set` piden el nombre; en blanco cancela. Borrar pide confirmación.
+- Si la configuración no valida, `Save and quit` muestra `Not written:` con una línea
+  `clave: error` por fallo y sigue en el menú. La configuración no admite secretos en línea.
 
 ### 3.2 Ejemplo
 
@@ -408,7 +415,7 @@ El kit lleva un solo secreto, `secrets/restic.pw`, más `versions.txt`, `RUNBOOK
 dos YubiKey. No lleva `rclone.conf`: otra máquina hace un login nuevo con el email, la
 contraseña y el 2FA, que guardas tú aparte.
 
-1. **Destinatarios**: las dos claves `age1yubikey1...` en `escrow.recipients` (asistente, `y`).
+1. **Destinatarios**: las dos claves `age1yubikey1...` en `escrow.recipients` (asistente, `Escrow`).
 2. **Exportar**: no pregunta nada. Necesita un login válido (lee `config` y `keys/` de cada repo)
    y falla antes de empezar si falta `secrets/rclone.conf`.
 
@@ -448,7 +455,7 @@ verificar y el tripwire. Los informes viven en `logs/runs/` (200 últimos).
   RCLONE_CONFIG=$BASE/secrets/rclone.conf $BASE/bin/rclone config reconnect inxt:
   ```
 
-  Pide el código 2FA (equivale a `config`, opción `l`). Después, `doctor`.
+  Pide el código 2FA (equivale a `config`, `Internxt login`). Después, `doctor`.
 - `Internxt refused rclone access (status 402)`: el plan o la cuenta no tiene acceso de rclone; un reconnect no sirve.
 
 ### 12.3 Calendario

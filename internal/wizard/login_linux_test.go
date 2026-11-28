@@ -40,11 +40,13 @@ func TestLoginTerminal(t *testing.T) {
 				t.Fatal(err)
 			}
 			tty := os.NewFile(uintptr(fd), "tty")
-			echo := func() bool {
+			lflag := func() uint32 {
 				var tio syscall.Termios
 				ioctl(syscall.TCGETS, unsafe.Pointer(&tio)) // the master answers for the slave
-				return tio.Lflag&syscall.ECHO != 0
+				return tio.Lflag
 			}
+			// a menu turns echo off too, but also line mode
+			atPassword := func() bool { return lflag()&(syscall.ECHO|syscall.ICANON) == syscall.ICANON }
 			var typed strings.Builder // what the terminal echoes
 			copied := make(chan struct{})
 			go func() { _, _ = io.Copy(&typed, ptmx); close(copied) }()
@@ -58,10 +60,10 @@ func TestLoginTerminal(t *testing.T) {
 			var out strings.Builder
 			done := make(chan error, 1)
 			go func() { done <- Run(tty, &out, path, launch) }()
-			if _, err := ptmx.WriteString("l\nme@example.com\n"); err != nil {
+			if _, err := ptmx.WriteString(toLogin + "\nme@example.com\n"); err != nil {
 				t.Fatal(err)
 			}
-			for start := time.Now(); echo(); time.Sleep(time.Millisecond) {
+			for start := time.Now(); !atPassword(); time.Sleep(time.Millisecond) {
 				if time.Since(start) > 5*time.Second {
 					t.Fatal("echo is still on at the password prompt")
 				}
@@ -72,8 +74,8 @@ func TestLoginTerminal(t *testing.T) {
 			if err := <-done; err != nil {
 				t.Fatalf("Run() = %v\n%s", err, out.String())
 			}
-			if !echo() {
-				t.Error("echo left off")
+			if lflag()&(syscall.ECHO|syscall.ICANON) != syscall.ECHO|syscall.ICANON {
+				t.Error("echo or line mode left off")
 			}
 			tty.Close()
 			<-copied

@@ -157,7 +157,7 @@ restic -r <disco>/<repo> restore <id>:<subruta> --target <destino> --exclude-xat
    - El seed de cada set se mide y se planifica otra vez: relee todo y sube muy poco.
    - Todos los packs vuelven a estar sin verificar. `forget` y `prune` no borran nada hasta releerlos todos, y cada `run` y `verify` termina con 1 (`packs unverified longer than verify.seed_lag_weeks`) mientras quede alguno subido hace más de 4 semanas.
    - Con `verify.seed_daily_gb = "auto"` se lee un pack por ejecución: pon un número de GB al día en `config.toml` hasta que `status` muestre `unverified packs: 0`.
-5. Si `secrets/rclone.conf` no viene: login con `config`, opción `l` (guía, 2.3).
+5. Si `secrets/rclone.conf` no viene: login con `config`, `Internxt login` (guía, 2.3).
 6. `doctor` en verde.
 7. Programa `tick` cada 15 min (Programador de NAS, cron o timer de systemd) con la línea que imprime `install`.
 8. `escrow export` nuevo, `escrow test` con las dos YubiKey y `drill`.
