@@ -1,15 +1,15 @@
 # internxt-offsite: pruebas manuales
 
 Cómo probar la herramienta de punta a punta antes de ponerla en producción.
-Los bloques 1 y 2 se ensayaron el 2026-11-27 (commit `bebc57c`) contra un remote
+Los bloques 1 y 2 se ensayaron el 2026-11-27 (commit `4be07b1`) contra un remote
 local; las salidas de las tablas son las de ese ensayo. Contra Internxt real va más
 lento (3 peticiones por segundo).
 
 El bloque 2 entero (2.1-2.8) pasó el 2026-11-28 en el portátil contra Internxt real
-(commit `424c2a8`): mismas salidas que las tablas; `run` unos 70 s, `verify` unos 65 s.
+(commit `9cc8803`): mismas salidas que las tablas; `run` unos 70 s, `verify` unos 65 s.
 
 El test en vivo (2.7) pasó el 2026-11-27 en el NAS bajo `inxt:probe/` (133 s) y el
-2026-11-28 en el portátil bajo `inxt:dev/` (130 s, commit `424c2a8`).
+2026-11-28 en el portátil bajo `inxt:dev/` (130 s, commit `9cc8803`).
 
 No ensayado: los errores reales de Internxt (2FA mal, sesión caducada, 402) y todo lo
 que solo existe en el NAS (btrfs, hooks, programador de tareas, SMACK).
