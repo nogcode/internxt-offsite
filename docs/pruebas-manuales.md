@@ -5,11 +5,13 @@ Los bloques 1 y 2 se ensayaron el 2026-11-27 (commit `bebc57c`) contra un remote
 local; las salidas de las tablas son las de ese ensayo. Contra Internxt real va más
 lento (3 peticiones por segundo).
 
-El test en vivo (2.7) pasó el 2026-11-27 en el NAS bajo `inxt:probe/` (133 s) y en el
-portátil bajo `inxt:dev/` (139 s, commit `ef6c7d0`).
+El bloque 2 entero (2.1-2.8) pasó el 2026-11-28 en el portátil contra Internxt real
+(commit `424c2a8`): mismas salidas que las tablas; `run` unos 70 s, `verify` unos 65 s.
 
-No ensayado: el login contra Internxt real (2.3), la restauración manual tal cual
-(2.6), los errores reales de Internxt (2FA mal, sesión caducada, 402) y todo lo
+El test en vivo (2.7) pasó el 2026-11-27 en el NAS bajo `inxt:probe/` (133 s) y el
+2026-11-28 en el portátil bajo `inxt:dev/` (130 s, commit `424c2a8`).
+
+No ensayado: los errores reales de Internxt (2FA mal, sesión caducada, 402) y todo lo
 que solo existe en el NAS (btrfs, hooks, programador de NAS, SMACK).
 
 ## 1. Pruebas automáticas (portátil, sin tocar Internxt)
