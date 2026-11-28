@@ -142,13 +142,17 @@ vuelven. En el menú principal, `Esc` solo lleva el cursor a `Quit without savin
 | `general.base_dir` | `BASE` | absoluto; nunca se respalda |
 | `general.drift_roots` | `["/srv"]` | cada entrada de primer nivel debe estar en un set, en la lista de nunca o en `drift_ignore` |
 | `repos.crit` / `repos.main` | `offsite/restic-crit` / `offsite/restic-main` | dos repos, una contraseña |
-| `bandwidth.timetable` | `"00:00,25M"` | cap de subida |
+| `bandwidth.timetable` | `"00:00,25M"` | cap; entradas `[Día-]HH:MM,RATE` (`Mon`…`Sun`) separadas por espacios, `M` = MiB/s, `subida:bajada` |
 | `bandwidth.connections` | `4` | por defecto; si aparecen 429, bájalo a 2 |
 | `seed.tranche_target` | `"20h"` | tamaño de cada tramo del seed |
 | `retention.default` | 14 / 4 / 12 / 2 | diario / semanal / mensual / anual |
 | `[[set]] photos` | repo `main`, orden 2, `btrfs`, sanity | hooks comentados |
 | `notify` | `healthchecks`, `secrets/hc.url`, `exit-code` | el único payload permitido |
 | `escrow.recipients` | dos `age1yubikey1...` | claves públicas |
+
+Una entrada sin día vale para los siete; cada franja dura hasta la siguiente, dando la vuelta a la semana.
+Laborables a 2 MiB/s de subida de 08:00 a 20:00 y el resto sin límite:
+`"Mon-08:00,2M:off Mon-20:00,off Tue-08:00,2M:off Tue-20:00,off Wed-08:00,2M:off Wed-20:00,off Thu-08:00,2M:off Thu-20:00,off Fri-08:00,2M:off Fri-20:00,off"`.
 
 Sanity: el set **no se respalda** (exit 3) si la fuente está vacía, tiene menos
 archivos o bytes que `min_files`/`min_bytes`, o encoge más de `max_shrink_pct` % respecto al último éxito.

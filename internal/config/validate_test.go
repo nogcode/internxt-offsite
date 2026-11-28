@@ -152,7 +152,13 @@ func TestCheckTimetable(t *testing.T) {
 		{"08:00,25M,1M", false},
 		{"08:00,", false},
 		{"25M 08:00,10M", false},
-		{"Mon-08:00,10M", false},
+		{"Mon-08:00,10M", true},
+		{"mon-08:00,10M sunday-20:00,off 08:00,1M", true},
+		{"Mo-08:00,10M", false},
+		{"Mon08:00,10M", false},
+		{"Mon-8:00,10M", false},
+		{"Mon-08:00-1,10M", false},
+		{"Mon-08:00", false},
 	}
 	for _, tt := range tests {
 		if err := checkTimetable(tt.in); (err == nil) != tt.ok {

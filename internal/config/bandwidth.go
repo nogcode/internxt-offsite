@@ -9,28 +9,48 @@ import (
 )
 
 // UploadRate returns the upload cap in bytes/s that timetable sets at t (local
-// clock, as rclone reads it); 0 means unlimited ("off").
+// clock, as rclone reads it); 0 means unlimited ("off"). As rclone does: the
+// latest slot at or before t, wrapping round the week (an entry without a day
+// is a slot on every day); on the same slot the later entry wins.
 func UploadRate(timetable string, t time.Time) (float64, error) {
 	if err := checkTimetable(timetable); err != nil {
 		return 0, fmt.Errorf("bandwidth.timetable: %w", err)
 	}
 	rate := timetable
 	if strings.Contains(timetable, ",") {
-		now := t.Hour()*60 + t.Minute()
-		best, last := -1, -1 // latest entry at or before now; else the day's last entry still holds (rclone wraps)
+		const week = 7 * 24 * 60
+		now := (int(t.Weekday())*24+t.Hour())*60 + t.Minute()
+		best := -week
 		for e := range strings.FieldsSeq(timetable) {
-			hm, r, _ := strings.Cut(e, ",")
-			m := atoi(hm[:2])*60 + atoi(hm[3:])
-			if m <= now && m > best {
-				best, rate = m, r
+			when, r, _ := strings.Cut(e, ",")
+			days := []int{0, 1, 2, 3, 4, 5, 6}
+			if d, hm, ok := strings.Cut(when, "-"); ok {
+				wd, _ := weekday(d)
+				days, when = []int{wd}, hm
 			}
-			if best < 0 && m > last {
-				last, rate = m, r
+			for _, d := range days {
+				m := (d*24+atoi(when[:2]))*60 + atoi(when[3:])
+				if m > now {
+					m -= week // a slot later this week last started a week ago
+				}
+				if m >= best {
+					best, rate = m, r
+				}
 			}
 		}
 	}
 	up, _, _ := strings.Cut(strings.TrimSpace(rate), ":") // up:down
 	return parseRate(up)
+}
+
+// weekday parses a day as rclone does: sun..sat or sunday..saturday, any case.
+func weekday(s string) (int, bool) {
+	for d := time.Sunday; d <= time.Saturday; d++ {
+		if n := d.String(); strings.EqualFold(s, n) || strings.EqualFold(s, n[:3]) {
+			return int(d), true
+		}
+	}
+	return 0, false
 }
 
 // parseRate reads an rclone size: binary multiples, KiB when no suffix.

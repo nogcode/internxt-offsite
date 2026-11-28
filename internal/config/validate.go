@@ -251,8 +251,7 @@ func Within(p, root string) bool {
 	return p == root || strings.HasPrefix(p, root+"/")
 }
 
-// checkTimetable accepts "RATE" or space-separated "HH:MM,RATE" entries.
-// shortcut: no rclone weekday entries ("Mon-10:00,..."); add them if a config needs them.
+// checkTimetable accepts "RATE" or space-separated "[DAY-]HH:MM,RATE" entries.
 func checkTimetable(s string) error {
 	f := strings.Fields(s)
 	if len(f) == 0 {
@@ -263,8 +262,14 @@ func checkTimetable(s string) error {
 	}
 	for _, e := range f {
 		t, r, ok := strings.Cut(e, ",")
+		if d, hm, dayed := strings.Cut(t, "-"); ok && dayed {
+			if _, known := weekday(d); !known {
+				return fmt.Errorf("entry %q: unknown day %q (Mon..Sun)", e, d)
+			}
+			t = hm
+		}
 		if !ok || !hhmmRE.MatchString(t) {
-			return fmt.Errorf("entry %q: want HH:MM,RATE", e)
+			return fmt.Errorf("entry %q: want [DAY-]HH:MM,RATE", e)
 		}
 		if err := checkRate(r); err != nil {
 			return fmt.Errorf("entry %q: %w", e, err)
