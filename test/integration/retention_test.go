@@ -230,7 +230,9 @@ func TestDeleteGates(t *testing.T) {
 	code, out = x.run("init", "main")
 	runExpect(t, "init main", code, out, 0)
 	runWrite(t, filepath.Join(base, "state", "seed", "main.json"), `{"k":1,"n":1}`, 0o600)
-	// every new file reads back as garbage, as a corrupted upload would
+	// every new file reads back as garbage, as a corrupted upload would: hashsum gives no
+	// sum, so each file is read again with cat
+	engFault(t, base, "hashsum", "out\ngarbage\n")
 	engFault(t, base, "cat", "out\ngarbage\n")
 	code, out = x.run("prune", "--max-repack-size", "1G")
 	runExpect(t, "repacking prune with corrupted new packs", code, out, 1, "OK    prune repo crit: pruned with --max-repack-size 1G",

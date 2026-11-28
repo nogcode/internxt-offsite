@@ -77,12 +77,17 @@ func New(c *config.Config, repo string) (*Repo, error) {
 // bandwidth and rate limits. A failure is a transport error unless rclone
 // reports the object missing (exit 3 or 4) or a rejected login (exitcode.Auth).
 func (r *Repo) rclone(ctx context.Context, stdout io.Writer, args ...string) error {
+	return r.rcloneIn(ctx, nil, stdout, args...)
+}
+
+func (r *Repo) rcloneIn(ctx context.Context, stdin io.Reader, stdout io.Writer, args ...string) error {
 	e := r.Engine
 	// same limits as the engine's serve restic: Internxt rate-limits, and downloads share the line
 	args = append(args, "--bwlimit", e.BWLimit, "--timeout", "15m", "--contimeout", "1m",
 		"--low-level-retries", "10", "--tpslimit", "3", "--tpslimit-burst", "3")
 	cmd := exec.CommandContext(ctx, e.Rclone, args...) //nolint:gosec // fixed binary, args built here
 	cmd.Env = e.Env
+	cmd.Stdin = stdin
 	cmd.Stdout = stdout
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -227,54 +232,68 @@ func (r *Repo) ReadBack(ctx context.Context, seed bool, now time.Time) (*ReadBac
 	}
 	defer fm.Close()
 	done := map[string]bool{}
-	// a transport failure stops the reads; mismatches found before it are still reported
-	readErr := func() error {
-		for _, p := range todo {
-			path := "data/" + p.ID[:2] + "/" + p.ID
-			ok, err := r.matches(ctx, path, p.ID)
-			if err != nil {
-				return err
+	pack := map[string]Pack{}
+	var paths []string // packs, then index and snapshot files not read back before
+	for _, p := range todo {
+		path := "data/" + p.ID[:2] + "/" + p.ID
+		pack[path] = p
+		paths = append(paths, path)
+	}
+	rec := func(path string, ok bool) error {
+		id := filepath.Base(path)
+		p, isPack := pack[path]
+		if !isPack {
+			res.Meta++
+		}
+		switch {
+		case !ok:
+			res.Mismatches = append(res.Mismatches, path)
+		case !isPack:
+			if _, err := fm.WriteString(id + "\n"); err != nil {
+				return fmt.Errorf("verified meta: %w", err)
 			}
-			if !ok {
-				res.Mismatches = append(res.Mismatches, path)
-				continue
-			}
-			if _, err := f.WriteString(p.ID + "\n"); err != nil {
+		default:
+			if _, err := f.WriteString(id + "\n"); err != nil {
 				return fmt.Errorf("verified packs: %w", err)
 			}
 			if err := f.Sync(); err != nil { // a recorded ID is never read back again
 				return fmt.Errorf("verified packs: %w", err)
 			}
-			done[p.ID] = true
+			done[id] = true
 			res.Packs++
 			res.Bytes += p.Size
 		}
+		return nil
+	}
+	// a transport failure stops the reads; mismatches found before it are still reported
+	readErr := func() error {
 		for _, kind := range []string{"index", "snapshots"} {
 			ids, err := r.Engine.List(ctx, kind)
 			if err != nil {
 				return fmt.Errorf("read-back %s: %w", r.Name, err)
 			}
 			for _, id := range ids {
-				if metaDone[id] {
-					continue
+				if !metaDone[id] {
+					paths = append(paths, kind+"/"+id)
 				}
-				path := kind + "/" + id
-				ok, err := r.matches(ctx, path, id)
-				if err != nil {
-					return err
-				}
-				res.Meta++
-				if !ok {
-					res.Mismatches = append(res.Mismatches, path)
-					continue
-				}
-				if _, err := fm.WriteString(id + "\n"); err != nil {
-					return fmt.Errorf("verified meta: %w", err)
-				}
+			}
+		}
+		left, err := r.hashsum(ctx, paths, rec)
+		if err != nil {
+			return err
+		}
+		for _, path := range left {
+			ok, err := r.matches(ctx, path, filepath.Base(path))
+			if err != nil {
+				return err
+			}
+			if err := rec(path, ok); err != nil {
+				return err
 			}
 		}
 		return nil
 	}()
+	slices.Sort(res.Mismatches) // hashsum reports them as its downloads finish
 	errs := []error{readErr}
 	if len(res.Mismatches) > 0 {
 		errs = append(errs, &exitcode.Error{Code: exitcode.Fail,
@@ -321,6 +340,60 @@ func avgUpload(packs []Pack, now time.Time) int64 {
 		}
 	}
 	return sum / 7
+}
+
+// hashsum downloads paths in one rclone process, 4 at a time, and calls rec(path,
+// sha256 == name) as each one finishes. One process instead of one rclone cat per
+// file spares a start and a path lookup per file (bench 2026-11-28: ~6 s per pack).
+// It returns the paths rclone gave no sum for, to read one by one with matches:
+// rclone skips a missing file silently, and only matches tells truncation from a
+// dropped connection.
+func (r *Repo) hashsum(ctx context.Context, paths []string, rec func(path string, ok bool) error) ([]string, error) {
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	want := map[string]bool{}
+	for _, p := range paths {
+		want[p] = true
+	}
+	var recErr error
+	out := &lines{line: func(l string) error {
+		sum, path, _ := strings.Cut(l, "  ")
+		if !idRE.MatchString(sum) || !want[path] {
+			return nil
+		}
+		delete(want, path)
+		recErr = rec(path, sum == filepath.Base(path))
+		return recErr
+	}}
+	// rclone's own failure is not returned: matches reads what it left and classifies the error
+	_ = r.rcloneIn(ctx, strings.NewReader(strings.Join(paths, "\n")+"\n"), out,
+		"hashsum", "sha256", "--download", "--checkers", "4", "--files-from", "-", r.Remote)
+	if recErr != nil {
+		return nil, recErr
+	}
+	return slices.DeleteFunc(paths, func(p string) bool { return !want[p] }), nil
+}
+
+// lines is a Writer that calls line with each complete line written to it.
+type lines struct {
+	buf  []byte
+	line func(string) error
+}
+
+func (l *lines) Write(p []byte) (int, error) {
+	l.buf = append(l.buf, p...)
+	for {
+		i := bytes.IndexByte(l.buf, '\n')
+		if i < 0 {
+			return len(p), nil
+		}
+		err := l.line(string(l.buf[:i]))
+		l.buf = l.buf[i+1:]
+		if err != nil {
+			return 0, err
+		}
+	}
 }
 
 // matches streams the remote file at path through sha256 and compares it with id.

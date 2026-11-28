@@ -243,9 +243,11 @@ func TestRun(t *testing.T) {
 	code, out = x.run("verify")
 	runExpect(t, "verify with a rejected login", code, out, 14, "FAIL  remote: rclone lsjson: Internxt login failed")
 	engFault(t, base, "lsjson", "")
+	engFault(t, base, "hashsum", faultAuth)
 	engFault(t, base, "cat", faultAuth)
 	code, out = x.run("run", "crit")
 	runExpect(t, "read-back with a rejected login", code, out, 14, "FAIL  repo crit read-back", "rclone config reconnect inxt:")
+	engFault(t, base, "hashsum", "")
 	engFault(t, base, "cat", "")
 
 	// the remote goes down during the run: the set fails as transport (10) and the rest is skipped

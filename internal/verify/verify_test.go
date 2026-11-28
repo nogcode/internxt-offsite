@@ -325,6 +325,47 @@ esac
 	}
 }
 
+// TestHashsum: one rclone reads every path from stdin; a wrong sum is a mismatch,
+// lines that are not "<sha256>  <requested path>" are ignored, and what rclone
+// gave no sum for comes back to be read one by one.
+func TestHashsum(t *testing.T) {
+	a, b, c := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
+	pa, pb, pc := "data/aa/"+a, "data/bb/"+b, "index/"+c
+	dir := t.TempDir()
+	script := `#!/bin/sh
+cat >"$D/stdin"
+echo "$A  $PA"
+echo "garbage"
+echo "$Z  $PB"
+echo "$A  data/aa/other"
+echo "$Z  $PA"
+echo "ERROR : $PC: failed" >&2
+exit 1
+`
+	if err := os.WriteFile(filepath.Join(dir, "rclone"), []byte(script), 0o700); err != nil { //nolint:gosec // test script
+		t.Fatal(err)
+	}
+	r := fakeRepo(t, "0")
+	r.Engine.Rclone = filepath.Join(dir, "rclone")
+	r.Engine.Env = append(r.Engine.Env, "D="+dir, "A="+a, "Z="+strings.Repeat("0", 64), "PA="+pa, "PB="+pb, "PC="+pc)
+	got := map[string]bool{}
+	left, err := r.hashsum(context.Background(), []string{pa, pb, pc}, func(p string, ok bool) error {
+		got[p] = ok
+		return nil
+	})
+	if err != nil || !slices.Equal(left, []string{pc}) || len(got) != 2 || !got[pa] || got[pb] {
+		t.Errorf("hashsum: left %q, %v; recorded %v", left, err, got)
+	}
+	if in, _ := os.ReadFile(filepath.Join(dir, "stdin")); string(in) != pa+"\n"+pb+"\n"+pc+"\n" {
+		t.Errorf("stdin = %q", in)
+	}
+	// a failing record stops the read and is the error
+	stop := errors.New("disk full")
+	if _, err := r.hashsum(context.Background(), []string{pa, pb, pc}, func(string, bool) error { return stop }); !errors.Is(err, stop) {
+		t.Errorf("record error: %v", err)
+	}
+}
+
 // A rejected login names the reconnect command in full; a 402 says a reconnect does not help.
 func TestRcloneAuth(t *testing.T) {
 	dir := t.TempDir()
