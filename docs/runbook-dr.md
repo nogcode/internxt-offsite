@@ -125,7 +125,7 @@ rs -r rclone:inxt:<remote> restore <id>:<vol>/.offsite-snap/services/0/<proyecto
 ```
 
 - Orden: `services` primero, proyecto a proyecto; `clouds` después (`chown` al usuario nuevo si hace falta).
-- `--exclude-xattr 'security.*'` siempre: las etiquetas SMACK de NAS hacen fallar `restic restore` sin él.
+- `--exclude-xattr 'security.*'` siempre: las etiquetas SMACK que ponen algunos NAS hacen fallar `restic restore` sin él.
 - Si se corta, repite el mismo comando: reanuda y omite lo que ya está bien.
 - Cada `restore … --verify` debe terminar con 0.
 - Anota la duración y los MB/s en el vault (RTO).
@@ -159,13 +159,13 @@ restic -r <disco>/<repo> restore <id>:<subruta> --target <destino> --exclude-xat
    - Con `verify.seed_daily_gb = "auto"` se lee un pack por ejecución: pon un número de GB al día en `config.toml` hasta que `status` muestre `unverified packs: 0`.
 5. Si `secrets/rclone.conf` no viene: login con `config`, `Internxt login` (guía, 2.3).
 6. `doctor` en verde.
-7. Programa `tick` cada 15 min (Programador de NAS, cron o timer de systemd) con la línea que imprime `install`.
+7. Programa `tick` cada 15 min (cron, timer de systemd o el programador del NAS) con la línea que imprime `install`.
 8. `escrow export` nuevo, `escrow test` con las dos YubiKey y `drill`.
 9. Borra el material temporal: `rm -rf "$K" ~/yk-id.txt` y `shred -u "$D/rclone.conf"`.
 
 ## 9. Ensayo anual
 
-En una máquina **no NAS** (live USB o VM), sin acceso al NAS y fuera del primer domingo
+En una máquina **distinta del NAS** (live USB o VM), sin acceso al NAS y fuera del primer domingo
 del mes (el `prune` de mantenimiento toma un lock exclusivo). El primero, cuando termine
 el seed de `services`; después, una vez al año.
 
@@ -178,7 +178,7 @@ el seed de `services`; después, una vez al año.
 - [ ] Las copias `repos/<repo>/config` y `keys/*` del kit coinciden con las remotas
       (`rclone cat inxt:<remote>/config | sha256sum`; `rclone lsf --files-only inxt:<remote>/keys`).
 - [ ] Un proyecto de `services` se restaura completo (sección 6) y funciona con `docker compose up -d`.
-- [ ] ACLs de NAS: `getfattr -d -m 'system.posix_acl' <fichero>` en el NAS y en lo restaurado.
+- [ ] ACLs POSIX de las carpetas compartidas: `getfattr -d -m 'system.posix_acl' <fichero>` en el NAS y en lo restaurado.
       Si no se restauran, anótalo en esta sección.
 - [ ] `versions.txt` coincide con `sha256sum <BASE>/bin/{restic,rclone}` del NAS; si no, `escrow export` nuevo.
 - [ ] Apunta en el vault la fecha, la duración, los MB/s y los problemas, y actualiza este

@@ -306,7 +306,7 @@ func (e *Engine) Snapshots(ctx context.Context, args ...string) ([]Snapshot, err
 
 // Restore restores snapshot into target, limited to include patterns when given.
 func (e *Engine) Restore(ctx context.Context, snapshot, target string, include ...string) error {
-	// NAS SMACK labels (security.SMACK64*) make restore fail even as root
+	// SMACK labels (security.SMACK64*), set by some NAS systems, make restore fail even as root
 	a := []string{"restore", "--target", target, "--exclude-xattr", "security.*"}
 	for _, i := range include {
 		a = append(a, "--include", i)

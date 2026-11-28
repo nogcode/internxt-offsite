@@ -18,7 +18,7 @@ $BASE/bin/internxt-offsite status
 
 ## 1. Requisitos
 
-- [ ] NAS NAS con NAS (o cualquier Linux x86_64 con Btrfs), SSH como root.
+- [ ] NAS o servidor Linux x86_64 con Btrfs, SSH como root.
 - [ ] `btrfs-progs` en el `PATH` del programador (sección 5) para los sets `snapshot = "btrfs"`.
 - [ ] Binario `internxt-offsite` linux/amd64. `install` descarga `restic` 0.19.1 y
       `rclone` 1.76.0 con sha256 comprobado; sin red, cópialos tú a `BASE/bin/`.
@@ -49,7 +49,7 @@ make build                                                   # en el repo: bin/i
   directorios hasta `BASE` no son de root o tienen escritura de grupo u otros (`tick` los ejecuta como root);
 - imprime los pasos siguientes.
 
-El tool no respalda `BASE`. No pongas `BASE` dentro de una carpeta compartida de NAS (las ACL no se comprueban).
+El tool no respalda `BASE`. No pongas `BASE` dentro de una carpeta compartida del NAS (las ACL no se comprueban).
 
 ### 2.2 Secretos
 
@@ -219,15 +219,15 @@ nohup $BASE/bin/internxt-offsite run > "$BASE/logs/primer-run.txt" 2>&1 &
 
 ### 4.6 Durante y al final del seed
 
-- [ ] No actualices NAS (reinicia el NAS).
+- [ ] No actualices el sistema del NAS (lo reinicia).
 - [ ] No cambies las rutas de un set: el plan de tramos se niega (`built for paths ...; delete ... to replan`).
 - [ ] No ejecutes `forget` ni `prune`: se rechazan hasta el seed completo.
 - [ ] `status` cada semana: cuota, tramos, presupuesto huérfano.
 - [ ] Con el seed completo, ejecuta `verify` una vez antes del primer domingo mensual (10.1).
 
-## 5. Programador de tareas de NAS
+## 5. Programador de tareas
 
-Una tarea de script como root, cada 15 minutos (`install` la imprime con tu ruta):
+Una tarea como root cada 15 minutos (cron, timer de systemd o el programador del NAS; `install` imprime la línea con tu ruta):
 
 ```sh
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /srv/internxt-offsite/bin/internxt-offsite -c /srv/internxt-offsite/etc/config.toml tick >> /srv/internxt-offsite/logs/tick.log 2>&1
@@ -346,7 +346,7 @@ en `logs/tick.log`; `/13` en el check `tripwire`; `FAIL  tripwire: deletes block
 
 - `CRIT`: un fichero remoto no coincide con su nombre. Es corrupción: no ejecutes `forget` ni `prune` hasta aclararlo.
 - `verify.full_read` lista los repos que se leen enteros cada semana.
-- `drill` funciona a mano en cualquier momento; restaura con `--exclude-xattr 'security.*'` (las etiquetas SMACK de NAS hacen fallar restic sin él).
+- `drill` funciona a mano en cualquier momento; restaura con `--exclude-xattr 'security.*'` (las etiquetas SMACK que ponen algunos NAS hacen fallar restic sin él).
 - Sin kit exportado: `no escrow copy to compare: run escrow export`.
 
 ## 10. Retención
@@ -470,7 +470,7 @@ verificar y el tripwire. Los informes viven en `logs/runs/` (200 últimos).
 | Semanal | `status`; ningún check en rojo |
 | Mensual | check `monthly` en verde; entrar en la web de Internxt (ADR-002 §10) |
 | Trimestral | aviso de espacio sin uso (sección 10) |
-| Anual | ensayo de DR en una máquina no NAS (`docs/runbook-dr.md`, sección 9) |
+| Anual | ensayo de DR en una máquina distinta del NAS (`docs/runbook-dr.md`, sección 9) |
 
 ## 13. Restauración
 
@@ -483,13 +483,13 @@ YubiKey, las credenciales de Internxt y cualquier Linux.
 
 - [ ] Cada proyecto compose en su carpeta, con `compose.yaml`, `.env` y **bind mounts** dentro. Sin volúmenes con nombre (`docker volume ls`).
 - [ ] Imágenes fijadas a una versión (sin `:latest`).
-- [ ] El data-root de docker (`/var/lib/docker`) fuera de cualquier ruta de un set.
+- [ ] El data-root de docker (`docker info -f '{{.DockerRootDir}}'`) fuera de cualquier ruta de un set.
 - [ ] `btrfs subvolume list -o <ruta>` vacío en cada ruta de un set, o cada subvolumen como ruta propia (se rechazan subvolúmenes anidados).
 - [ ] Sets: `services` (pre_hook `docker compose stop`, post_hook `start`, repo `crit`) y `clouds` (sin hooks, al final del seed).
 - [ ] Si el NAS futuro puede ser ARM: `pg_dump`/`mysqldump` en el pre_hook para las bases de datos importantes.
 
 ## 15. Pendientes conocidos
 
-- Instalación limpia en el NAS que pase `doctor`; `btrfs` en el `PATH` fijo y nombres de menú del Programador de NAS.
+- Instalación limpia en el NAS que pase `doctor`; `btrfs` en el `PATH` fijo del programador de tareas.
 - P9 (sesión desatendida en el NAS): si falla, solo cambia 12.2.
 - Riesgo abierto: root en el NAS lee `rclone.conf` y puede borrarlo todo para siempre; el append-only solo protege el camino de restic.

@@ -12,7 +12,7 @@ El test en vivo (2.7) pasó el 2026-11-27 en el NAS bajo `inxt:probe/` (133 s) y
 2026-11-28 en el portátil bajo `inxt:dev/` (130 s, commit `424c2a8`).
 
 No ensayado: los errores reales de Internxt (2FA mal, sesión caducada, 402) y todo lo
-que solo existe en el NAS (btrfs, hooks, programador de NAS, SMACK).
+que solo existe en el NAS (btrfs, hooks, programador de tareas, SMACK).
 
 ## 1. Pruebas automáticas (portátil, sin tocar Internxt)
 
@@ -151,4 +151,4 @@ El borrado en Internxt es definitivo. Con el `RCLONE_CONFIG` exportado en 2.6:
    `docs/runbook-dr.md` §6 y haz `docker compose up -d`. Los ficheros restaurados
    toman la etiqueta SMACK del proceso que restaura; si el contenedor no puede leer
    sus datos, hay que corregir la etiqueta antes de dar el runbook por bueno.
-3. Solo después: la tarea del programador de NAS (guía §5) y Healthchecks (guía §6).
+3. Solo después: la tarea del programador (guía §5) y Healthchecks (guía §6).

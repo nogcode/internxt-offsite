@@ -296,7 +296,7 @@ Next steps (as root):
 3. Log in to Internxt: %[1]s -c %[2]s config, option l
 4. Check: %[1]s -c %[2]s doctor
    then run "init crit" and "init main" if doctor reports a repo as not initialised.
-5. NAS Task Scheduler: user-defined script, user root, every 15 minutes:
+5. Schedule as root (cron, systemd timer or the NAS task scheduler), every 15 minutes:
    PATH=%[4]s %[1]s -c %[2]s tick >> %[5]s 2>&1
    (tick runs with this PATH, not your shell's: check "PATH=%[4]s command -v btrfs", and docker if your hooks use it)
 `, bin, cfg, filepath.Join(base, "secrets"), hooks.MinimalPath, filepath.Join(base, "logs", "tick.log"))
