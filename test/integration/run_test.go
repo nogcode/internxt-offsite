@@ -257,7 +257,7 @@ func TestRun(t *testing.T) {
 	_ = os.Remove(filepath.Join(state, "pre-fault"))
 	engFault(t, base, "serve", "")
 
-	// the remote stops answering mid-upload: restic and rclone alone retry 20-45 min; the watchdog stops them.
+	// the remote stops answering mid-upload: restic and rclone alone keep retrying; the watchdog stops them.
 	// restic still uploads here, so a 3 s threshold trips well inside the 16 s upload.
 	runHooksLog(t, base) // so the wait below sees this run's pre hook
 	cmd = x.cmd(slowCfg, "run", "main")

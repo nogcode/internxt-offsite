@@ -30,7 +30,7 @@ import (
 // backupHost is restic's --host for every snapshot: parents are found by host and paths.
 const backupHost = "nas"
 
-// Watchdog defaults: restic and rclone alone retried a dead network for 20-45 min.
+// Watchdog defaults: restic and rclone alone keep retrying a dead network far longer than downAfter.
 const (
 	probeEvery = 30 * time.Second
 	downAfter  = 5 * time.Minute
@@ -528,7 +528,7 @@ func firstLine(err error) string {
 }
 
 // watch runs fn and cancels it (restic gets SIGINT, rclone is killed) once every Ping has
-// failed for downAfter: restic and rclone alone retry for 20-45 min. The last failed
+// failed for downAfter: restic and rclone alone keep retrying far longer. The last failed
 // Ping decides the code: Auth (14) for a login rclone rejects, else Transport (10).
 func (e *env) watch(ctx context.Context, fn func(context.Context) error) error {
 	every, after := cmp.Or(e.probeEvery, probeEvery), cmp.Or(e.downAfter, downAfter)
