@@ -89,7 +89,6 @@ Necesita `install` antes. Usa el `base_dir` del asistente (`General`), aunque a�
 - Luego `logging in...` y una línea: `login OK` (conf comprobado y remote listado), `login failed: <motivo>` si falla rclone, o el error de la comprobación (p. ej. `rclone lsjson: ...`).
 - Si falla el primer login, el asistente borra el conf a medias: elige `Internxt login` otra vez y se pide todo de nuevo.
 - Si falla un reconnect (salvo por falta del código 2FA), la línea añade qué conf borrar si cambiaron el email o la contraseña.
-- Un `config.toml` antiguo con la tabla `[proxy]` no carga: borra la tabla a mano y haz el login con `config`, `Internxt login`.
 
 ### 2.4 Hooks (opcionales)
 

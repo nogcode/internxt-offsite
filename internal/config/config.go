@@ -159,19 +159,11 @@ func decodeError(path string, err error) error {
 	var se *toml.StrictMissingError
 	if errors.As(err, &se) {
 		var errs []error
-		proxy := false
 		for _, e := range se.Errors {
 			row, col := e.Position()
 			k := strings.Join(e.Key(), ".")
 			msg := "unknown key " + k
-			switch {
-			case strings.EqualFold(e.Key()[0], "proxy"): // a config from before the native backend; one line for the whole table
-				if proxy {
-					continue
-				}
-				proxy = true
-				msg = `[proxy] is gone (the docker proxy was replaced by rclone's native internxt backend): delete the [proxy] table, then log in with "internxt-offsite config", option "l"`
-			case secretKey.MatchString(e.Key()[len(e.Key())-1]):
+			if secretKey.MatchString(e.Key()[len(e.Key())-1]) {
 				msg = k + ": inline secret not allowed; store it in a file under secrets/"
 			}
 			errs = append(errs, fmt.Errorf("%s:%d:%d: %s", path, row, col, redact(msg)))

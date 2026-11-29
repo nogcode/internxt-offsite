@@ -88,24 +88,6 @@ func TestLoadDecodeErrors(t *testing.T) {
 	}
 }
 
-// A config from before the native backend gets one line for the whole [proxy] table.
-func TestLoadOldProxyTable(t *testing.T) {
-	const msg = `[proxy] is gone (the docker proxy was replaced by rclone's native internxt backend): delete the [proxy] table, then log in with "internxt-offsite config", option "l"`
-	for _, tt := range []struct{ name, old, pos string }{
-		{"table", "[proxy]\nimage = \"internxt/webdav:v1.6.10@sha256:<digest>\"\ntrash_mode = true\n\n", ":1:2: "},
-		{"capitalised table", "[Proxy]\nimage = \"a\"\nTrash_Mode = true\n\n", ":1:2: "},
-		{"dotted keys", "proxy.image = \"internxt/webdav:v1.6.10@sha256:<digest>\"\nproxy.trash_mode = true\n\n", ":1:1: "},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			p := write(t, tt.old+valid)
-			c, err := Load(p)
-			if want := p + tt.pos + msg; c != nil || err == nil || err.Error() != want {
-				t.Errorf("Load = %v, want exactly %q", err, want)
-			}
-		})
-	}
-}
-
 func TestLoadValidationPosition(t *testing.T) {
 	tests := []struct{ name, doc, want string }{
 		{"in file", strings.Replace(valid, `repo = "crit"`, `repo = "nope"`, 1), ":22: set[1].repo: unknown repo"},
