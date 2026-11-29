@@ -36,8 +36,10 @@ make live          # optional: IXO_LIVE=1 against the real account, see below
 (`inxt:probe/` with `IXO_LIVE_DIR=probe`). It is run by hand before a release or an
 rclone upgrade, never in CI.
 
-`.github/workflows/ci.yml` runs on every push and pull request: `make test`,
-`make test-umask`, `make vuln`, `make lint`, `make integration` (after `make tools`) and gitleaks.
+`.github/workflows/ci.yml` runs on every branch push and pull request: `make test`,
+`make test-umask`, `make vuln`, `make lint`, `make integration` (after `make tools`), gitleaks
+and `make build` (both binaries kept 14 days as a run artifact). Actions are pinned by SHA;
+Dependabot bumps them and the Go modules weekly, 7 days after each upstream release.
 
 ## Docs
 

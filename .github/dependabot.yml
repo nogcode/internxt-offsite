@@ -1,0 +1,18 @@
+version: 2
+updates:
+  # bumps the SHA pins in .github/workflows, keeping the version comment
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7 # a hijacked release is usually caught within days
+    groups:
+      actions:
+        patterns: ['*']
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
