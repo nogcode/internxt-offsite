@@ -99,7 +99,7 @@ func vfyLastSubset(t *testing.T, base, repo string) []string {
 	return last
 }
 
-// TestVerifyCLI is M4 Done: read-back alone catches a truncated and a
+// TestVerifyCLI: read-back alone catches a truncated and a
 // byte-flipped pack (exit 1, critical), records neither, the rotation cursor
 // stays on the failed subset and passes after the repair.
 func TestVerifyCLI(t *testing.T) {

@@ -161,8 +161,8 @@ func TestRemoteCheckConf(t *testing.T) {
 		{"missing", "", 0, false},
 		{"0644", ok, 0o644, false},
 		{"0400", ok, 0o400, false},
-		{"no inxt section", "[other]\ntype = webdav\npass = " + secretMarker + "\n", 0o600, false},
-		{"webdav", "[inxt]\ntype = webdav\npass = " + secretMarker + "\n", 0o600, false},
+		{"no inxt section", "[other]\ntype = local\npass = " + secretMarker + "\n", 0o600, false},
+		{"other type", "[inxt]\ntype = s3\npass = " + secretMarker + "\n", 0o600, false},
 		{"type in another section", "[inxt]\npass = " + secretMarker + "\n[other]\ntype = internxt\n", 0o600, false},
 	} {
 		r := newRemote(t, tt.conf)

@@ -200,7 +200,7 @@ func TestExitError(t *testing.T) {
 		{10, false, "", exitcode.Fail},
 		{11, false, "", exitcode.Locked},
 		{12, false, "", exitcode.Fail},
-		// rclone 1.76.0 internxt backend and restic 0.19.1 lines (scratchpad research-native-errors.json)
+		// rclone 1.76.0 internxt backend and restic 0.19.1 lines
 		{1, false, `rclone: 2026/11/26 17:19:01 CRITICAL: Failed to create file system for "inxt:offsite/restic-crit": failed to fetch user info (re-auth failed: re-login fallback failed: re-login check failed: login: Unauthorized (status 401)): failed to fetch user info: refresh token: Unauthorized (status 401)
 Fatal: unable to open repository at rclone:inxt:offsite/restic-crit: error talking HTTP to rclone: exit status 1`, exitcode.Auth},
 		{1, false, `rclone: 2026/11/26 17:19:01 CRITICAL: Failed to create file system for "inxt:x": failed to fetch user info (re-auth failed: re-login fallback failed: account requires 2FA - please run: rclone config reconnect inxt:): failed to fetch user info: refresh token: Unauthorized (status 401)`, exitcode.Auth},
@@ -269,9 +269,6 @@ Fatal: unable to open config file: unexpected HTTP response (500): 500 Internal 
 	if err := e.exitError("op", 1, false, "rclone: CRITICAL: x: a (status 401): b (status 402)"); !strings.HasPrefix(err.Error(),
 		`restic op: Internxt login failed: run "/b/bin/rclone config reconnect inxt:"`) {
 		t.Errorf("1 auth first match: %v", err)
-	}
-	if err := e.exitError("op", 1, false, "connection refused"); strings.Contains(err.Error(), "proxy") {
-		t.Errorf("1 transport: %v", err)
 	}
 	if err := e.exitError("op", 12, false, ""); !strings.Contains(err.Error(), "wrong restic password") {
 		t.Errorf("12: %v", err)

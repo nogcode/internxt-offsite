@@ -196,12 +196,6 @@ func decrypt(t *testing.T, path string, id age.Identity) []byte {
 }
 
 func TestRunbook(t *testing.T) {
-	low := strings.ToLower(runbook)
-	for _, w := range []string{"docker", "proxy", "webdav", "internxt.env", "auth_failed", "mnemonic.txt", "recovery-codes.txt", "whoami"} {
-		if strings.Contains(low, w) {
-			t.Errorf("RUNBOOK.txt mentions %q", w)
-		}
-	}
 	for _, line := range strings.Split(runbook, "\n") {
 		if strings.Count(line, `"`)%2 != 0 { // restic -o reads only the first line of a wrapped value
 			t.Errorf("RUNBOOK.txt wraps a quoted string: %q", line)

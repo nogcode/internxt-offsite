@@ -15,7 +15,7 @@ import (
 	"testing"
 )
 
-// TestTickNotify is M6 Done: a tick pings /start and then /<exit code> with
+// TestTickNotify: a tick pings /start and then /<exit code> with
 // the code as the only body, plus the tripwire and seed checks, and no ping
 // carries a set name or a path.
 func TestTickNotify(t *testing.T) {

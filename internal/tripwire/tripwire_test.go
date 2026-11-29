@@ -229,7 +229,7 @@ func TestUsage(t *testing.T) {
 		{"over 2% of 10 TiB", 10240 * gib, 9900 * gib, nil, 0, true, false},
 		{"2 days after a prune", 1024 * gib, 500 * gib, nil, 48 * time.Hour, false, false},
 		{"4 days after a prune", 1024 * gib, 500 * gib, nil, 96 * time.Hour, true, false},
-		{"probe -", 1024 * gib, 0, errors.New(`internxt config: used space: unparsable size "-"`), 0, false, true},
+		{"probe fails", 1024 * gib, 0, errors.New("rclone about: exit status 1"), 0, false, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

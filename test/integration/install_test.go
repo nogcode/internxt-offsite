@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// TestInstallDoctor is M8 Done locally: install, then config, secrets, init, doctor exits 0.
+// TestInstallDoctor: install, then config, secrets, init, doctor exits 0.
 // The pinned restic and rclone are pre-placed by runSetup, so install downloads nothing.
 func TestInstallDoctor(t *testing.T) {
 	x, base, _, _ := runSetup(t)

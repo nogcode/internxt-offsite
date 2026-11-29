@@ -73,7 +73,7 @@ func TestRetention(t *testing.T) {
 	}
 }
 
-// TestTripwireCLI is M5 Done through the CLI: a forged snapshot and a mass
+// TestTripwireCLI, through the CLI: a forged snapshot and a mass
 // deletion each block forget and prune (exit 13) until the ack file is
 // touched, and forget refuses to remove more than 25% without --force, which
 // needs a terminal.

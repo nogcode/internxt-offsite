@@ -148,7 +148,7 @@ func seedDropCut(t *testing.T, remote string) {
 	}
 }
 
-// TestSeed is M3 Done: a set seeds in 4 tranches across ticks that lose restic,
+// TestSeed: a set seeds in 4 tranches across ticks that lose restic,
 // the remote and the network mid-tranche; the next due tick (next slot, or the
 // scheduler's retry) resumes, and the final snapshot restores to the source.
 func TestSeed(t *testing.T) {

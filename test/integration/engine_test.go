@@ -21,7 +21,7 @@ import (
 	"github.com/NGarate/internxt-offsite/internal/exitcode"
 )
 
-// Fault texts as rclone 1.76.0 prints them (research-native-errors.json); the wrapper
+// Fault texts as rclone 1.76.0 prints them; the wrapper
 // testdata/rclone prints one when base/fault/<subcommand> holds it.
 const (
 	faultAuth      = "2026/11/26 17:19:01 CRITICAL: Failed to create file system for \"inxt:\": failed to fetch user info (re-auth failed: re-login fallback failed: account requires 2FA - please run: rclone config reconnect inxt:): failed to fetch user info: refresh token: Unauthorized (status 401)\n"

@@ -161,7 +161,7 @@ func TestRemoteChecks(t *testing.T) {
 			[]string{"FAIL  login: rclone lsjson: exit status 1\n"}},
 		{"zero limit", "[inxt]\ntype = internxt\n", `{"total":0,"used":0}`, "", 0, true, exitcode.Fail,
 			[]string{"FAIL  quota: rclone about: plan limit is 0 bytes"}},
-		{"not the native remote", "[inxt]\ntype = webdav\n", about, "", 0, false, exitcode.Fail,
+		{"not the native remote", "[inxt]\ntype = s3\n", about, "", 0, false, exitcode.Fail,
 			[]string{"FAIL  rclone conf: [inxt] in ", "is not type = internxt\nSKIP  login: rclone conf failed\nSKIP  quota: rclone conf failed\n"}},
 	}
 	for _, tt := range tests {

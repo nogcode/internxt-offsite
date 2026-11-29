@@ -168,7 +168,7 @@ func TestRun(t *testing.T) {
 	code, out = x.run("doctor")
 	runExpect(t, "doctor after init", code, out, 0, "OK    repo crit: 0 snapshots", "OK    repo main: 0 snapshots")
 
-	// M1 Done: init -> run -> restore is byte-exact
+	// init -> run -> restore is byte-exact
 	code, out = x.run("run", "crit", "main")
 	runExpect(t, "run", code, out, 0, "OK    set crit: snapshot", "OK    set main: snapshot")
 	if log := runHooksLog(t, base); log != "pre\npost ok\n" {
@@ -194,7 +194,7 @@ func TestRun(t *testing.T) {
 		engCompare(t, filepath.Join(src, set), filepath.Join(target, src, set))
 	}
 
-	// M2 Done: a failing pre hook and an empty source skip only their sets
+	// a failing pre hook and an empty source skip only their sets
 	runWrite(t, filepath.Join(state, "pre-fail"), "", 0o600)
 	code, out = x.run("run")
 	runExpect(t, "run with failing sets", code, out, 3, "OK    set crit: snapshot", "FAIL  set main: pre hook",
