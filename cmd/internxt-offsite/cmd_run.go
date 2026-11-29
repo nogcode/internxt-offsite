@@ -30,7 +30,7 @@ import (
 // backupHost is restic's --host for every snapshot: parents are found by host and paths.
 const backupHost = "nas"
 
-// Watchdog defaults: restic and rclone alone retried a dead network for 20-45 min (M1 measurement).
+// Watchdog defaults: restic and rclone alone retried a dead network for 20-45 min.
 const (
 	probeEvery = 30 * time.Second
 	downAfter  = 5 * time.Minute

@@ -113,7 +113,7 @@ func (r *Repo) rcloneIn(ctx context.Context, stdin io.Reader, stdout io.Writer, 
 // Pack is one file under data/ as rclone lists it.
 type Pack struct {
 	ID   string
-	Size int64     // declared size (the client's Content-Length)
+	Size int64     // size as rclone lsjson lists it
 	Time time.Time // upload time
 }
 

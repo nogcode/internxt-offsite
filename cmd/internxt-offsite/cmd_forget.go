@@ -159,7 +159,7 @@ func retentionAction(ctx context.Context, e *env, forget bool, repack string, co
 		if repack != "0" && readBackRepack(ctx, e, k, repo) != nil {
 			return k.worst
 		}
-		// the unused-space review (plan §11 quarterly), cheap enough to print after every prune
+		// the unused-space review, cheap enough to print after every prune
 		pct, high, err := retention.Unused(ctx, eng)
 		switch {
 		case err != nil:

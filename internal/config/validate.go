@@ -86,7 +86,7 @@ func (c *Config) validate(file string, lines map[string]int) error {
 		}
 	}
 
-	if len(c.General.DriftRoots) == 0 { // plan M2: new top-level folders must be alerted
+	if len(c.General.DriftRoots) == 0 { // new top-level folders under these roots must be alerted
 		v.add("general.drift_roots", "list at least one root whose top-level entries every set must cover (e.g. /srv)")
 	}
 

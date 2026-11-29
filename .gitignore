@@ -1,13 +1,10 @@
 # Secrets and local configuration: never commit
 *.env
-!*.env.example
 **/secrets/
-**/inxt-config/
 *.pass
 *.key
 *.age
 rclone.conf
-!**/*.tmpl
 
 # Private research and reports live in the Obsidian vault, not in git
 research_notes/
@@ -15,8 +12,6 @@ reports/
 PLAN.md
 
 # Run artefacts
-**/results/
-**/collect/
 **/logs/
 *.log
 *.tar.gz
