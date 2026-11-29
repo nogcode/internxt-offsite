@@ -183,7 +183,7 @@ $BASE/bin/internxt-offsite init main
 
 ### 4.3 Primer backup
 
-- Velocidad medida en el NAS: 16-17 MB/s; un seed de 8,5 TB tarda unos 6 días.
+- Medido en el NAS con packs de 64 MiB: 16-17 MB/s (8,5 TB en unos 6 días). Los repos nuevos usan 128 MiB, ~1,6x más rápido en el banco del 2026-11-28; apunta la velocidad real de tu seed.
 - Espera al `tick` de las 04:30 (tarea de la sección 5), o lánzalo a mano (sin ping diario, misma ventana hasta las 03:30).
   Usa `nohup`: SIGHUP mata el proceso y deja un tramo a medias.
 
@@ -437,8 +437,6 @@ contraseña y el 2FA, que guardas tú aparte.
    ```
 
 5. **Reexportar** cuando cambien repos, binarios o `restic.pw`.
-6. **Kits antiguos**: los anteriores a este formato llevan credenciales de Internxt y
-   `escrow test` los sigue aceptando. Destrúyelos tras exportar uno nuevo.
 
 ## 12. Operación rutinaria
 
@@ -490,5 +488,5 @@ YubiKey, las credenciales de Internxt y cualquier Linux.
 ## 15. Pendientes conocidos
 
 - Instalación limpia en el NAS que pase `doctor`; `btrfs` en el `PATH` fijo del programador de tareas.
-- P9 (sesión desatendida en el NAS): si falla, solo cambia 12.2.
+- Sesión desatendida en el NAS sin probar: si falla, solo cambia 12.2.
 - Riesgo abierto: root en el NAS lee `rclone.conf` y puede borrarlo todo para siempre; el append-only solo protege el camino de restic.
