@@ -39,6 +39,10 @@ make build                                                   # en el repo: bin/i
 ./internxt-offsite install --base-dir /srv/internxt-offsite   # en el NAS, como root
 ```
 
+En vez de `make build` vale el binario de una release (`internxt-offsite-linux-amd64`, o `-arm64`)
+si antes pasa `sha256sum -c SHA256SUMS --ignore-missing` y
+`gh attestation verify internxt-offsite-linux-amd64 --repo NGarate/internxt-offsite`.
+
 `install` es idempotente:
 
 - crea `bin/`, `etc/`, `etc/hooks/`, `logs/`, `escrow/` (0755) y `secrets/`, `state/`,

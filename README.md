@@ -41,6 +41,17 @@ rclone upgrade, never in CI.
 and `make build` (both binaries kept 14 days as a run artifact). Actions are pinned by SHA;
 Dependabot bumps them and the Go modules weekly, 7 days after each upstream release.
 
+## Release
+
+Push a `vX.Y.Z` tag of a commit on `main`. `.github/workflows/release.yml` runs the whole CI,
+builds both binaries without any cache, checks that each reports the tag (`go version -m`),
+and publishes them with `SHA256SUMS` and a signed build provenance attestation. To check a download:
+
+```sh
+sha256sum -c SHA256SUMS --ignore-missing
+gh attestation verify internxt-offsite-linux-amd64 --repo NGarate/internxt-offsite
+```
+
 ## Docs
 
 - [docs/guia-usuario.md](docs/guia-usuario.md): install, Internxt login, first run, alerts, exit codes, retention, escrow.
