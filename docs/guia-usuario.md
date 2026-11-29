@@ -40,8 +40,7 @@ make build                                                   # en el repo: bin/i
 ```
 
 En vez de `make build` vale el binario de una release (`internxt-offsite-linux-amd64`, o `-arm64`)
-si antes pasa `sha256sum -c SHA256SUMS --ignore-missing` y
-`gh attestation verify internxt-offsite-linux-amd64 --repo NGarate/internxt-offsite`.
+si antes pasa `sha256sum -c SHA256SUMS --ignore-missing`.
 
 `install` es idempotente:
 

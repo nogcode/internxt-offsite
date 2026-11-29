@@ -45,11 +45,11 @@ Dependabot bumps them and the Go modules weekly, 7 days after each upstream rele
 
 Push a `vX.Y.Z` tag of a commit on `main`. `.github/workflows/release.yml` runs the whole CI,
 builds both binaries without any cache, checks that each reports the tag (`go version -m`),
-and publishes them with `SHA256SUMS` and a signed build provenance attestation. To check a download:
+and publishes them with `SHA256SUMS`. To check a download:
 
 ```sh
+gh release download vX.Y.Z --repo NGarate/internxt-offsite
 sha256sum -c SHA256SUMS --ignore-missing
-gh attestation verify internxt-offsite-linux-amd64 --repo NGarate/internxt-offsite
 ```
 
 ## Docs
