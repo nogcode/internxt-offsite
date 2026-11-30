@@ -11,8 +11,8 @@ El bloque 2 entero (2.1-2.8) pasó el 2026-11-28 en el portátil contra Internxt
 El test en vivo (2.7) pasó el 2026-11-27 en el NAS bajo `inxt:probe/` (133 s) y el
 2026-11-28 en el portátil bajo `inxt:dev/` (130 s, commit `9cc8803`).
 
-No ensayado: los errores reales de Internxt (2FA mal, sesión caducada, 402) y todo lo
-que solo existe en el NAS (btrfs, hooks, programador de tareas, SMACK).
+No ensayado: los errores reales de Internxt (2FA mal, sesión caducada, 402, cuenta llena 420)
+y todo lo que solo existe en el NAS (btrfs, hooks, programador de tareas, SMACK).
 
 ## 1. Pruebas automáticas (portátil, sin tocar Internxt)
 

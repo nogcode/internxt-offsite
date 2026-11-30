@@ -210,6 +210,7 @@ nohup $BASE/bin/internxt-offsite run > "$BASE/logs/primer-run.txt" 2>&1 &
 | `SEED  set X: window ended in tranche k/N; about B bytes to upload again` | corte a las 03:30; B bytes se vuelven a subir |
 | `SKIP  set X: no seed tranches this run (window closed or quota gate)` | sin tramos en esta ejecución |
 | `FAIL  quota: P% of the plan used: no new seed tranches` | cuota por encima del 85 % (exit 12) |
+| `SKIP  set X: quota U of L GiB used, tranche k/N of about T GiB would reach P% (above 85%); next run` | el tramo pasaría del 85 %; sigue en la próxima ejecución |
 | `OK    repo R read-back: ... packs unverified` | lectura de verificación de lo subido |
 
 ### 4.5 Cómo avanza el seed
@@ -219,6 +220,7 @@ nohup $BASE/bin/internxt-offsite run > "$BASE/logs/primer-run.txt" 2>&1 &
 - Cada noche: primero las incrementales de lo ya admitido, después tramos hasta que cierra
   la ventana (03:30, una hora antes de la siguiente ejecución). Orden: `order` y nombre.
 - Cuota > 85 %: sin tramos nuevos. > 95 %: solo el repo del primer set en orden.
+  Antes de cada tramo se vuelve a leer la cuota: si lo usado más el tramo pasa del 85 %, el seed sigue en la próxima ejecución.
 - Un corte deja huérfano lo subido desde el último guardado del índice (unos 10 min); `status` lo acumula.
 - Completo cuando `status` muestra `seed-complete (N/N)` en cada set y `unverified packs: 0`.
 
@@ -306,6 +308,12 @@ seed https://hc-ping.com/<uuid>
 | 12 | Cuota por encima del 85 %: sin tramos nuevos | revisar la cuota; no forzar nada |
 | 13 | Tripwire: borrados bloqueados | sección 8 |
 | 14 | Login rechazado (401, sesión caducada, 2FA), o `status 402` | 401: reconnect (12.2). 402: el plan o la cuenta no tiene acceso de rclone; un reconnect no sirve |
+
+- Cuenta llena: Internxt rechaza la subida con `status 420` y `Max space used`; restic
+  reintenta unos 15 min y el set acaba en `FAIL  set X: restic backup: Internxt account is full (status 420 "Max space used"): free space or upgrade the plan`.
+  Es un fallo de restic exit 1: `run` y `tick` salen con 3 (set fallido) y el tick no reintenta;
+  no es 10 ni 14 (14 = login rechazado o plan sin acceso de rclone). Libera espacio o amplía el plan.
+  Deducido del código publicado del servidor de Internxt; no reproducido en vivo.
 
 ## 8. Qué protege los datos
 

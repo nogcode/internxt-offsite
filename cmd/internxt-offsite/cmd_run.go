@@ -327,6 +327,16 @@ func (x *runState) tranches(ctx context.Context, eng *engine.Engine, s config.Se
 			return err
 		}
 		est, left := plan.Estimate(k, rate), time.Until(x.window)
+		// used grows while the run uploads: the start-of-run gate alone can overshoot
+		up := int64(est.Seconds() * rate)
+		if u, err := x.remote.Usage(ctx); err != nil {
+			x.fail(exitcode.Fail, "quota probe", err)
+		} else if pct := percent(u.Used+up, u.Limit); pct > quotaNoTranches {
+			fmt.Fprintf(x.w, "SKIP  set %s: quota %.1f of %.1f GiB used, tranche %d/%d of about %.1f GiB would reach %d%% (above %d%%); next run\n",
+				s.Name, gibs(u.Used), gibs(u.Limit), k, n, gibs(up), pct, quotaNoTranches)
+			x.closed = true
+			return nil
+		}
 		if !seed.Admit(est, left, target) {
 			fmt.Fprintf(x.w, "SEED  set %s: tranche %d/%d needs about %s, %s left in the window; next run\n",
 				s.Name, k, n, est.Round(time.Second), max(left, 0).Round(time.Second))

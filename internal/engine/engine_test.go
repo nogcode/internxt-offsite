@@ -183,6 +183,11 @@ func TestSnapshotsAndList(t *testing.T) {
 	}
 }
 
+// quotaFull is restic 0.19.1 over rclone 1.76.0 on a full Internxt account, derived from Internxt's server code, not captured live.
+const quotaFull = `rclone: 2026/11/30 02:14:07 ERROR : data/3f/3f9a0c5be1d2: Post request put error: failed to start upload: start upload: Max space used (status 420)
+Save(<data/3f9a0c5be1>) returned error, retrying after 720.3ms: unexpected HTTP response (500): 500 Internal Server Error
+Fatal: unable to save snapshot: unexpected HTTP response (500): 500 Internal Server Error`
+
 func TestExitError(t *testing.T) {
 	e := &Engine{Rclone: "/b/bin/rclone", Env: []string{"RCLONE_CONFIG=/b/secrets/rclone.conf"}}
 	tests := []struct {
@@ -230,6 +235,8 @@ Fatal: unable to save snapshot`, exitcode.Fail},
 		{1, false, `Save(<lock/ab>) returned error, retrying after 402.557014ms: unexpected HTTP response (403): 403 Forbidden`, exitcode.Fail},
 		{1, false, `rclone: 2026/11/26 17:19:01 DEBUG : pacer: low level retry 1/10 (error list folders: Unauthorized (status 401))
 Fatal: unable to open config file: unexpected HTTP response (500): 500 Internal Server Error`, exitcode.Transport},
+		// a full Internxt account refuses the upload with 420; serve restic hands restic a 500
+		{1, false, quotaFull, exitcode.Fail},
 		{1, false, `rclone: 2026/11/26 17:19:01 ERROR : data/402/503: Post request: file already exists, refusing to overwrite in append-only mode`, exitcode.Fail},
 		{1, false, `Fatal: unable to save snapshot: lstat /src/timeout-notes.txt: permission denied`, exitcode.Fail},
 		{1, false, `rclone: 2026/11/26 17:19:01 CRITICAL: Failed to create file system for "inxt:x": failed to fetch user info: failed to fetch user info: refresh token: Forbidden (status 403)`, exitcode.Fail},
@@ -269,6 +276,10 @@ Fatal: unable to open config file: unexpected HTTP response (500): 500 Internal 
 	if err := e.exitError("op", 1, false, "rclone: CRITICAL: x: a (status 401): b (status 402)"); !strings.HasPrefix(err.Error(),
 		`restic op: Internxt login failed: run "/b/bin/rclone config reconnect inxt:"`) {
 		t.Errorf("1 auth first match: %v", err)
+	}
+	if err := e.exitError("op", 1, false, quotaFull); errors.Is(err, ErrFatal) || !strings.HasPrefix(err.Error(),
+		`restic op: Internxt account is full (status 420 "Max space used"): free space or upgrade the plan`+"\n") {
+		t.Errorf("1 quota full: %v", err)
 	}
 	if err := e.exitError("op", 12, false, ""); !strings.Contains(err.Error(), "wrong restic password") {
 		t.Errorf("12: %v", err)

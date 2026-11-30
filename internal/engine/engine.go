@@ -126,6 +126,9 @@ func (e *Engine) output(ctx context.Context, mutating bool, sub ...string) ([]by
 // 401/402 shows as Transport until the next start, when rclone fails at NewFs with a CRITICAL line.
 var authRE = regexp.MustCompile(`(?m)^rclone: .*(?:` + transport.AuthPattern + `)`)
 
+// fullRE is a full Internxt account refusing an upload (Internxt's server code; not seen live).
+var fullRE = regexp.MustCompile(`(?m)^rclone: .*(?:Max space used|\bstatus 420\b)`)
+
 // exitError maps a restic exit code (ADR-002 exit table) to an error carrying the process exit code.
 func (e *Engine) exitError(op string, code int, interrupted bool, stderr string) error {
 	coded := func(c int, msg string) error {
@@ -155,6 +158,8 @@ func (e *Engine) exitError(op string, code int, interrupted bool, stderr string)
 		return coded(exitcode.Locked, "repository is locked")
 	case code == 12:
 		return coded(exitcode.Fail, "wrong restic password: check secrets/restic.pw")
+	case code == 1 && fullRE.MatchString(msgs.String()): // not Transport or ErrFatal: tick must not retry it
+		return coded(exitcode.Fail, `Internxt account is full (status 420 "Max space used"): free space or upgrade the plan`)
 	case code == 1 && authRE.MatchString(msgs.String()):
 		return coded(exitcode.Auth, transport.AuthHint(authRE.FindString(msgs.String()), e.Rclone, e.Env))
 	case code == 1 && transport.TransportRE.MatchString(msgs.String()):

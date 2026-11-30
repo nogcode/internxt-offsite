@@ -242,3 +242,26 @@ func TestSeed(t *testing.T) {
 		t.Fatalf("run reports = %q, want 4", reports)
 	}
 }
+
+// TestSeedQuota: the plan's used space grows while tranche 1 uploads; the quota
+// read before tranche 2 refuses it and the seed waits for the next run.
+func TestSeedQuota(t *testing.T) {
+	x, base, src, _ := runSetup(t)
+	runWrite(t, x.cfg, seedConfig(base, src), 0o600)
+	for i := range 4 {
+		engWriteTree(t, filepath.Join(src, "seed", "data", fmt.Sprintf("d%d", i)), map[string]int{"a": 2 << 20, "b": 2 << 20, "c": 2 << 20})
+	}
+	code, out := x.run("init", "main")
+	runExpect(t, "init", code, out, 0)
+	about := func(used int) string { return fmt.Sprintf("out\n{\"total\":%d,\"used\":%d}\n", 100<<20, used<<20) }
+	engFault(t, base, "about", about(70)) // 70 MiB of 100 + a 6 MiB tranche: admitted
+	seedSchedule(t, base)
+	code, out = seedTick(t, x, "tranche 1/4 started", func() { engFault(t, base, "about", about(80)) }) // 80 + 6: above 85 %
+	runExpect(t, "tick", code, out, 0, "tranche 1/4", "SKIP  set big: quota 0.1 of 0.1 GiB used, tranche 2/4 of about 0.0 GiB would reach 86% (above 85%); next run")
+	if strings.Contains(out, "tranche 2/4 started") {
+		t.Fatalf("tranche 2 admitted above the quota\n%s", out)
+	}
+	if st := seedState(t, base); st.K != 1 {
+		t.Fatalf("seed state %+v, want k 1", st)
+	}
+}
