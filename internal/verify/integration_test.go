@@ -96,6 +96,7 @@ func TestIntegration(t *testing.T) {
 	randFile(t, filepath.Join(src, "a.bin"), 3<<20)
 	randFile(t, filepath.Join(src, "dir", "b [1]*.txt"), 1000) // pattern metacharacters must be escaped
 	randFile(t, filepath.Join(src, "dir", "sub", "c"), 10)
+	randFile(t, filepath.Join(src, "dir", "caf\xe9.txt"), 10) // a Latin-1 name, not UTF-8
 	backup(t, e, src)
 
 	res, err := r.ReadBack(ctx, false, time.Now())
@@ -122,7 +123,7 @@ func TestIntegration(t *testing.T) {
 
 	// drill: every file compared, the scratch dir removed
 	d, err := r.Drill(ctx, c.Sets)
-	if err != nil || len(d) != 1 || d[0].Compared != 3 || d[0].Skipped != 0 {
+	if err != nil || len(d) != 1 || d[0].Compared != 4 || d[0].Skipped != 0 {
 		t.Fatalf("drill = %+v, %v", d, err)
 	}
 	if left, _ := os.ReadDir(filepath.Join(c.General.BaseDir, "restore")); len(left) != 0 {
@@ -134,7 +135,7 @@ func TestIntegration(t *testing.T) {
 	randFile(t, c0, 10)
 	_ = os.Chtimes(c0, fi.ModTime(), fi.ModTime())
 	_ = os.Chtimes(filepath.Join(src, "a.bin"), time.Now(), time.Now())
-	if d, err := r.Drill(ctx, c.Sets); !errors.Is(err, ErrDrill) || len(d) != 1 || d[0].Compared != 1 || d[0].Skipped != 1 || len(d[0].Mismatches) != 1 {
+	if d, err := r.Drill(ctx, c.Sets); !errors.Is(err, ErrDrill) || len(d) != 1 || d[0].Compared != 2 || d[0].Skipped != 1 || len(d[0].Mismatches) != 1 {
 		t.Fatalf("drill after change = %+v, %v", d, err)
 	}
 

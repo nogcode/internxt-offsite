@@ -208,16 +208,10 @@ func sampleFiles(ctx context.Context, roots [][2]string, n int, maxBytes int64) 
 	}), nil
 }
 
-// escapePattern quotes restic pattern metacharacters so the include matches only path.
+// escapePattern quotes restic pattern metacharacters so the include matches
+// only path. It works on bytes: a name that is not UTF-8 must pass through as it is.
 func escapePattern(path string) string {
-	var b strings.Builder
-	for _, c := range path {
-		if strings.ContainsRune(`\*?[`, c) {
-			b.WriteByte('\\')
-		}
-		b.WriteRune(c)
-	}
-	return b.String()
+	return strings.NewReplacer(`\`, `\\`, `*`, `\*`, `?`, `\?`, `[`, `\[`).Replace(path)
 }
 
 // compareFile reports whether restored equals src. compared is false, and

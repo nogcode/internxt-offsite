@@ -102,10 +102,11 @@ func TestSampleFiles(t *testing.T) {
 
 func TestEscapePattern(t *testing.T) {
 	for in, want := range map[string]string{
-		"/a/b.jpg":       "/a/b.jpg",
-		"/a/[x]*?.jpg":   `/a/\[x]\*\?.jpg`,
-		`/a/back\slash`:  `/a/back\\slash`,
-		"/a/sp ace/ñ.md": "/a/sp ace/ñ.md",
+		"/a/b.jpg":        "/a/b.jpg",
+		"/a/[x]*?.jpg":    `/a/\[x]\*\?.jpg`,
+		`/a/back\slash`:   `/a/back\\slash`,
+		"/a/sp ace/ñ.md":  "/a/sp ace/ñ.md",
+		"/a/caf\xe9[.txt": "/a/caf\xe9\\[.txt", // Latin-1, not UTF-8: the bytes pass through
 	} {
 		if got := escapePattern(in); got != want {
 			t.Errorf("escapePattern(%q) = %q, want %q", in, got, want)
