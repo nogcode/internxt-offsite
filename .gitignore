@@ -25,3 +25,7 @@ bin/
 *.test
 *.out
 coverage.*
+
+# Personal tooling
+CLAUDE.md
+.rtk/
