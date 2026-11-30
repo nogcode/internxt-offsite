@@ -49,7 +49,7 @@ func manualAction(c *config.Config, name string, fn func(context.Context, *env) 
 func verifyAction(ctx context.Context, e *env) int {
 	k := &checks{w: e.w}
 	now := time.Now()
-	e.report.Verify = &state.VerifyReport{}
+	vr, read := &state.VerifyReport{}, 0
 	var fails []string
 	note := func(name, detail string, err error) bool {
 		if !k.report(name, detail, err) {
@@ -60,19 +60,23 @@ func verifyAction(ctx context.Context, e *env) int {
 	}
 	repos := slices.Sorted(maps.Keys(e.c.Repos))
 	for i, name := range repos {
-		if !verifyRepo(ctx, e, k, note, name, now) {
+		if !verifyRepo(ctx, e, k, note, name, now, vr, &read) {
 			for _, rest := range repos[i+1:] {
 				k.note("SKIP", "repo "+rest, "verify aborted")
 			}
 			break
 		}
 	}
+	if read == len(repos) { // a partial count would pass for the whole: status keeps the last complete one
+		e.report.Verify = vr
+	}
 	e.report.Error = strings.Join(fails, "\n")
 	return k.worst
 }
 
-// verifyRepo returns false when the verification must stop (transport, signal).
-func verifyRepo(ctx context.Context, e *env, k *checks, note func(string, string, error) bool, name string, now time.Time) bool {
+// verifyRepo adds its read-back to vr and counts it in read; it returns false
+// when the verification must stop (transport, signal).
+func verifyRepo(ctx context.Context, e *env, k *checks, note func(string, string, error) bool, name string, now time.Time, vr *state.VerifyReport, read *int) bool {
 	r, err := verify.New(e.c, name)
 	if err != nil {
 		return note("repo "+name, "", err)
@@ -81,9 +85,9 @@ func verifyRepo(ctx context.Context, e *env, k *checks, note func(string, string
 	if !note("repo "+name+" unlock", "no stale locks", r.Engine.Unlock(ctx)) {
 		return false
 	}
-	vr := e.report.Verify
 	rb, _, err := readBack(ctx, e.c, r, now)
 	if rb != nil {
+		*read++
 		vr.ReadBack += rb.Packs
 		vr.Mismatches += len(rb.Mismatches)
 		vr.Unverified += rb.Unverified

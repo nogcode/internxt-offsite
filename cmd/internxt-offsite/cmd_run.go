@@ -440,9 +440,9 @@ func (x *runState) tripwire(ctx context.Context) {
 // while seeding) and, once a repo is seeded, runs the structural check.
 func (x *runState) verify(ctx context.Context, selected []config.Set) error {
 	now := time.Now()
-	vr := &state.VerifyReport{}
-	x.report.Verify = vr
-	for _, repo := range repos(selected) {
+	vr, read := &state.VerifyReport{}, 0
+	rs := repos(selected)
+	for _, repo := range rs {
 		r, err := verify.New(x.c, repo)
 		var rb *verify.ReadBackResult
 		var seeded bool
@@ -453,6 +453,9 @@ func (x *runState) verify(ctx context.Context, selected []config.Set) error {
 			vr.ReadBack += rb.Packs
 			vr.Mismatches += len(rb.Mismatches)
 			vr.Unverified += rb.Unverified
+			if read++; read == len(rs) { // a partial count would pass for the whole: status keeps the last complete one
+				x.report.Verify = vr
+			}
 		}
 		if verify.Critical(err) {
 			x.note("CRIT", "repo "+repo, fmt.Sprintf("%d remote file(s) do not match their sha256 name", len(rb.Mismatches)))

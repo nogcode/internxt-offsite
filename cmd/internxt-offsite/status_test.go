@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/NGarate/internxt-offsite/internal/config"
+	"github.com/NGarate/internxt-offsite/internal/exitcode"
 	"github.com/NGarate/internxt-offsite/internal/state"
+	"github.com/NGarate/internxt-offsite/internal/transport"
 )
 
 func TestStatus(t *testing.T) {
@@ -61,5 +63,57 @@ func TestStatus(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("status lacks %q:\n%s", want, out)
 		}
+	}
+}
+
+// A read-back whose listing fails in one repo leaves no verify figures, so
+// status keeps the last complete count and its date instead of 0.
+func TestStatusAfterFailedReadBack(t *testing.T) {
+	for name, act := range map[string]func(context.Context, *env) int{
+		"run": func(ctx context.Context, e *env) int {
+			x := &runState{env: e}
+			_ = x.verify(ctx, e.c.Sets)
+			return x.worst
+		},
+		"verify": verifyAction,
+	} {
+		t.Run(name, func(t *testing.T) {
+			base := t.TempDir()
+			c := config.Default()
+			c.General.BaseDir = base
+			c.Repos = map[string]config.Repo{"a": {Remote: "offsite/restic-a"}, "b": {Remote: "offsite/restic-b"}}
+			c.Sets = []config.Set{{Name: "a", Repo: "a"}, {Name: "b", Repo: "b"}}
+			// rclone lsjson of repo b fails; repo a reads back an empty repo
+			for f, sh := range map[string]string{
+				"rclone": "case \"$*\" in *restic-b*) echo 'directory not found' >&2; exit 3;; esac\necho '[]'\n",
+				"restic": "exit 0\n",
+			} {
+				if err := os.MkdirAll(filepath.Join(base, "bin"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(base, "bin", f), []byte("#!/bin/sh\n"+sh), 0o755); err != nil { //nolint:gosec // test script
+					t.Fatal(err)
+				}
+			}
+			t0 := time.Date(2026, 10, 1, 4, 30, 0, 0, time.UTC)
+			if _, err := state.WriteReport(base, &state.Report{Action: name, Start: t0, End: t0, Verify: &state.VerifyReport{Unverified: 7}}); err != nil {
+				t.Fatal(err)
+			}
+			var b strings.Builder
+			e := &env{c: c, remote: transport.NewRemote(c), w: &b, report: &state.Report{Action: name, Start: t0.Add(time.Hour), End: t0.Add(time.Hour)}}
+			if code := act(context.Background(), e); code == exitcode.OK || e.report.Verify != nil {
+				t.Fatalf("code %d, verify %+v; output:\n%s", code, e.report.Verify, b.String())
+			}
+			if _, err := state.WriteReport(base, e.report); err != nil {
+				t.Fatal(err)
+			}
+			var out bytes.Buffer
+			if err := status(context.Background(), c, &out); err != nil {
+				t.Fatal(err)
+			}
+			if want := "unverified packs: 7 at " + t0.Local().Format("2006-01-02 15:04"); !strings.Contains(out.String(), want) {
+				t.Errorf("status lacks %q:\n%s", want, out.String())
+			}
+		})
 	}
 }
