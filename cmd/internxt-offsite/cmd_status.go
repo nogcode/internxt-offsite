@@ -16,6 +16,7 @@ import (
 	"github.com/NGarate/internxt-offsite/internal/schedule"
 	"github.com/NGarate/internxt-offsite/internal/seed"
 	"github.com/NGarate/internxt-offsite/internal/state"
+	"github.com/NGarate/internxt-offsite/internal/transport"
 	"github.com/NGarate/internxt-offsite/internal/tripwire"
 	"github.com/NGarate/internxt-offsite/internal/verify"
 )
@@ -97,15 +98,15 @@ func status(ctx context.Context, c *config.Config, w io.Writer) error {
 			fmt.Fprintf(w, "  set %-10s tranche %d/%d landed\n", s.Name, ss.K, ss.N)
 		}
 	}
-	fmt.Fprintf(w, "  orphan budget: %.1f GiB estimated in cut tranches (freed by the first prune)\n", gibs(orphans))
+	fmt.Fprintf(w, "  orphan budget: %.1f GiB estimated in cut tranches (freed by the first prune)\n", transport.GiB(orphans))
 
 	// shortcut: quota from a live rclone about or the newest report; add a cached probe if status must work offline with fresh numbers.
 	u, err := newRemote(c).Usage(ctx)
 	if err == nil {
-		fmt.Fprintf(w, "quota: %.1f of %.1f GiB used (%d%%)\n", gibs(u.Used), gibs(u.Limit), percent(u.Used, u.Limit))
+		fmt.Fprintf(w, "quota: %.1f of %.1f GiB used (%d%%)\n", transport.GiB(u.Used), transport.GiB(u.Limit), percent(u.Used, u.Limit))
 	} else {
 		if q := reports.quota; q != nil {
-			fmt.Fprintf(w, "quota: %.1f of %.1f GiB used (%d%%) at %s; live probe failed: %s\n", gibs(q.Quota.Used), gibs(q.Quota.Limit), percent(q.Quota.Used, q.Quota.Limit), when(q.End), firstLine(err))
+			fmt.Fprintf(w, "quota: %.1f of %.1f GiB used (%d%%) at %s; live probe failed: %s\n", transport.GiB(q.Quota.Used), transport.GiB(q.Quota.Limit), percent(q.Quota.Used, q.Quota.Limit), when(q.End), firstLine(err))
 		} else {
 			fmt.Fprintf(w, "quota: unknown; no report has it and the live probe failed: %s\n", firstLine(err))
 		}
@@ -143,8 +144,6 @@ func status(ctx context.Context, c *config.Config, w io.Writer) error {
 	}
 	return nil
 }
-
-func gibs(n int64) float64 { return float64(n) / (1 << 30) }
 
 // reportSummary holds the newest report per action and the newest with quota or verify data.
 type reportSummary struct {

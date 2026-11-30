@@ -145,7 +145,7 @@ func remoteChecks(ctx context.Context, k *checks, r *transport.Remote) bool {
 		return false
 	}
 	u, err := r.Usage(ctx)
-	k.report("quota", fmt.Sprintf("%.1f GiB used of %.1f GiB (%d%%)", float64(u.Used)/(1<<30), float64(u.Limit)/(1<<30), percent(u.Used, u.Limit)), err)
+	k.report("quota", fmt.Sprintf("%.1f GiB used of %.1f GiB (%d%%)", transport.GiB(u.Used), transport.GiB(u.Limit), percent(u.Used, u.Limit)), err)
 	return true
 }
 

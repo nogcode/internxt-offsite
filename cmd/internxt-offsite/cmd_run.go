@@ -21,6 +21,7 @@ import (
 	"github.com/NGarate/internxt-offsite/internal/seed"
 	"github.com/NGarate/internxt-offsite/internal/sets"
 	"github.com/NGarate/internxt-offsite/internal/state"
+	"github.com/NGarate/internxt-offsite/internal/transport"
 	"github.com/NGarate/internxt-offsite/internal/tripwire"
 	"github.com/NGarate/internxt-offsite/internal/verify"
 )
@@ -146,7 +147,7 @@ func (x *runState) backups(ctx context.Context, selected []config.Set) error {
 		x.closed = true
 	}
 	// all sets, not only the selected: the one seed check must stay quiet while any set seeds
-	x.seeded = !slices.ContainsFunc(e.c.Sets, func(s config.Set) bool { done, err := x.store.Complete(s.Name); return err != nil || !done })
+	x.seeded, _ = allSeeded(e.c) // an unreadable seed state counts as not seeded
 	var incr, seeds []runJob
 	for _, s := range selected {
 		st, err := x.store.State(s.Name)
@@ -331,7 +332,7 @@ func (x *runState) tranches(ctx context.Context, eng *engine.Engine, s config.Se
 			x.fail(exitcode.Fail, "quota probe", err)
 		} else if pct := percent(u.Used+up, u.Limit); pct > quotaNoTranches {
 			fmt.Fprintf(x.w, "SKIP  set %s: quota %.1f of %.1f GiB used, tranche %d/%d of about %.1f GiB would reach %d%% (above %d%%); next run\n",
-				s.Name, gibs(u.Used), gibs(u.Limit), k, n, gibs(up), pct, quotaNoTranches)
+				s.Name, transport.GiB(u.Used), transport.GiB(u.Limit), k, n, transport.GiB(up), pct, quotaNoTranches)
 			x.closed = true
 			return nil
 		}
@@ -458,9 +459,7 @@ func (x *runState) verify(ctx context.Context, selected []config.Set) error {
 			rb, seeded, err = readBack(ctx, x.c, r, now)
 		}
 		if rb != nil {
-			vr.ReadBack += rb.Packs
-			vr.Mismatches += len(rb.Mismatches)
-			vr.Unverified += rb.Unverified
+			addReadBack(vr, rb)
 			if read++; read == len(rs) { // a partial count would pass for the whole: status keeps the last complete one
 				x.report.Verify = vr
 			}

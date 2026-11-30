@@ -324,7 +324,7 @@ func (a *audit) snapshots(repo string, snaps []engine.Snapshot, old map[string][
 		}
 		cur[k] = append(cur[k], s.ID)
 		if why := a.foreign(s, sets); len(why) > 0 {
-			a.hit("snapshot:"+repo+"/"+s.ID, fmt.Sprintf("repo %s: snapshot %s not made by this tool: %s", repo, short(s.ID), strings.Join(why, "; ")), 1)
+			a.hit("snapshot:"+repo+"/"+s.ID, fmt.Sprintf("repo %s: snapshot %s not made by this tool: %s", repo, engine.ShortID(s.ID), strings.Join(why, "; ")), 1)
 		}
 	}
 	for set, ids := range old {
@@ -414,13 +414,9 @@ func (a *audit) usage(ctx context.Context) {
 	case old.UsedTime.IsZero() || u.Used >= old.Used || a.now.Before(a.lastDelete.Add(usedLag)):
 		a.next.Used, a.next.UsedTime = u.Used, a.now
 	case old.Used-u.Used > max(old.Used*dropPct/100, usedDropMin):
-		a.hit("used", fmt.Sprintf("used space dropped from %.1f to %.1f GiB outside a prune", gib(old.Used), gib(u.Used)), old.Used-u.Used)
+		a.hit("used", fmt.Sprintf("used space dropped from %.1f to %.1f GiB outside a prune", transport.GiB(old.Used), transport.GiB(u.Used)), old.Used-u.Used)
 	}
 }
-
-func gib(n int64) float64 { return float64(n) / (1 << 30) }
-
-func short(id string) string { return id[:min(8, len(id))] }
 
 func sorted(m map[string]string) []string {
 	var s []string

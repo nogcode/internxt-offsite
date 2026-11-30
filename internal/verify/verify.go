@@ -362,8 +362,8 @@ func (r *Repo) hashsum(ctx context.Context, paths []string, rec func(path string
 		want[p] = true
 	}
 	var recErr error
-	out := &lines{line: func(l string) error {
-		sum, path, _ := strings.Cut(l, "  ")
+	out := &engine.Lines{Fn: func(l []byte) error {
+		sum, path, _ := strings.Cut(string(l), "  ")
 		if !idRE.MatchString(sum) || !want[path] {
 			return nil
 		}
@@ -378,27 +378,6 @@ func (r *Repo) hashsum(ctx context.Context, paths []string, rec func(path string
 		return nil, recErr
 	}
 	return slices.DeleteFunc(paths, func(p string) bool { return !want[p] }), nil
-}
-
-// lines is a Writer that calls line with each complete line written to it.
-type lines struct {
-	buf  []byte
-	line func(string) error
-}
-
-func (l *lines) Write(p []byte) (int, error) {
-	l.buf = append(l.buf, p...)
-	for {
-		i := bytes.IndexByte(l.buf, '\n')
-		if i < 0 {
-			return len(p), nil
-		}
-		err := l.line(string(l.buf[:i]))
-		l.buf = l.buf[i+1:]
-		if err != nil {
-			return 0, err
-		}
-	}
 }
 
 // matches streams the remote file at path through sha256 and compares it with id.

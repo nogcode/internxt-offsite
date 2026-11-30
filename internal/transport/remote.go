@@ -128,6 +128,9 @@ func (r *Remote) Usage(ctx context.Context) (Usage, error) {
 	return Usage{Used: *a.Used, Limit: *a.Total}, nil
 }
 
+// GiB converts bytes to GiB for display.
+func GiB(n int64) float64 { return float64(n) / (1 << 30) }
+
 // Ping lists the remote root: it fails when the login or the network does.
 func (r *Remote) Ping(ctx context.Context) error {
 	_, err := r.rclone(ctx, "lsjson", "--max-depth", "1", "inxt:")

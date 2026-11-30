@@ -186,23 +186,30 @@ func (t *tail) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// lines calls fn with each complete line written to it.
-type lines struct {
+// Lines is a Writer that calls Fn with each complete line written to it;
+// an error from Fn ends the write.
+type Lines struct {
 	buf []byte
-	fn  func([]byte)
+	Fn  func([]byte) error
 }
 
-func (l *lines) Write(p []byte) (int, error) {
+func (l *Lines) Write(p []byte) (int, error) {
 	l.buf = append(l.buf, p...)
 	for {
 		i := bytes.IndexByte(l.buf, '\n')
 		if i < 0 {
 			return len(p), nil
 		}
-		l.fn(l.buf[:i])
+		err := l.Fn(l.buf[:i])
 		l.buf = l.buf[i+1:]
+		if err != nil {
+			return 0, err
+		}
 	}
 }
+
+// ShortID is the first 8 characters of a snapshot ID, as restic prints it.
+func ShortID(id string) string { return id[:min(8, len(id))] }
 
 // Init creates the repo (format version 2); it only adds files, so append-only suffices.
 func (e *Engine) Init(ctx context.Context) error {
@@ -262,12 +269,12 @@ func (e *Engine) Backup(ctx context.Context, o BackupOpts, progress func(Status)
 	}
 	a = append(append(a, "--"), o.Paths...)
 	var sum *Summary
-	out := &lines{fn: func(l []byte) {
+	out := &Lines{Fn: func(l []byte) error {
 		var m struct {
 			Type string `json:"message_type"`
 		}
 		if json.Unmarshal(l, &m) != nil {
-			return
+			return nil
 		}
 		switch m.Type {
 		case "status":
@@ -281,6 +288,7 @@ func (e *Engine) Backup(ctx context.Context, o BackupOpts, progress func(Status)
 				sum = &s
 			}
 		}
+		return nil
 	}}
 	err := e.run(ctx, false, out, a...)
 	return sum, err

@@ -6,7 +6,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -63,14 +62,11 @@ func cmdTick(c *config.Config, args []string) error {
 // right away, so a crash mid-action leaves it due for the next tick.
 func tick(ctx context.Context, c *config.Config, w io.Writer, now time.Time) error {
 	base := c.General.BaseDir
-	seeding := false
-	for _, repo := range slices.Sorted(maps.Keys(c.Repos)) {
-		done, err := setsSeeded(c, repo)
-		if err != nil {
-			return err
-		}
-		seeding = seeding || !done
+	seeded, err := allSeeded(c)
+	if err != nil {
+		return err
 	}
+	seeding := !seeded
 	st, err := schedule.Load(base)
 	if err != nil {
 		return err

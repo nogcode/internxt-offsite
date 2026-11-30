@@ -86,9 +86,7 @@ func verifyRepo(ctx context.Context, e *env, k *checks, note func(string, string
 	rb, _, err := readBack(ctx, e.c, r, now)
 	if rb != nil {
 		*read++
-		vr.ReadBack += rb.Packs
-		vr.Mismatches += len(rb.Mismatches)
-		vr.Unverified += rb.Unverified
+		addReadBack(vr, rb)
 	}
 	if verify.Critical(err) {
 		k.note("CRIT", "repo "+name, fmt.Sprintf("%d remote file(s) do not match their sha256 name: %s", len(rb.Mismatches), strings.Join(rb.Mismatches, ", ")))
@@ -147,6 +145,25 @@ func setsSeeded(c *config.Config, repo string) (bool, error) {
 		}
 	}
 	return true, nil
+}
+
+// allSeeded is setsSeeded over every repo.
+func allSeeded(c *config.Config) (bool, error) {
+	all := true
+	for _, repo := range slices.Sorted(maps.Keys(c.Repos)) {
+		done, err := setsSeeded(c, repo)
+		if err != nil {
+			return false, err
+		}
+		all = all && done
+	}
+	return all, nil
+}
+
+func addReadBack(vr *state.VerifyReport, rb *verify.ReadBackResult) {
+	vr.ReadBack += rb.Packs
+	vr.Mismatches += len(rb.Mismatches)
+	vr.Unverified += rb.Unverified
 }
 
 // seedFinished is the plan's seed-complete: every tranche landed and every pack read back.
