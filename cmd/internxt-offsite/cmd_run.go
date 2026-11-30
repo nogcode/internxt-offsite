@@ -49,9 +49,6 @@ func cmdRun(c *config.Config, args []string) error {
 	if err != nil {
 		return usageError("%s: %v", runUsage, err)
 	}
-	if err := checkTree(c.General.BaseDir); err != nil { // before restic or rclone runs: a writable one is root code execution
-		return fmt.Errorf("base_dir: %w", err)
-	}
 	lock, err := schedule.Acquire(c.General.BaseDir)
 	if err != nil {
 		return err

@@ -110,13 +110,13 @@ func plantTree(t *testing.T, base string) string {
 	return rclone + ".ran"
 }
 
-// run and tick refuse a tree that fails checkTree before executing rclone.
-func TestRunRefusesUntrustedTree(t *testing.T) {
-	for _, cmd := range []string{"tick", "run"} {
+// Every command that runs bin/ refuses a tree that fails checkTree before executing rclone.
+func TestRefusesUntrustedTree(t *testing.T) {
+	for _, cmd := range []string{"tick", "run", "verify", "forget", "prune", "init", "drill", "status", "escrow export"} {
 		base := t.TempDir()
 		marker := plantTree(t, base)
 		var stderr bytes.Buffer
-		got := run([]string{"-c", filepath.Join(base, "etc", "config.toml"), cmd}, &stderr)
+		got := run(append([]string{"-c", filepath.Join(base, "etc", "config.toml")}, strings.Fields(cmd)...), &stderr)
 		if got != exitcode.Fail || !strings.Contains(stderr.String(), "writable by group or others") {
 			t.Errorf("%s: exit %d, %q", cmd, got, stderr.String())
 		}

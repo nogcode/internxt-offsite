@@ -103,6 +103,13 @@ func dispatch(path string, args []string) error {
 	if err != nil {
 		return &exitcode.Error{Code: exitcode.Usage, Err: err}
 	}
+	// before any command runs restic or rclone: a tree others can write is root code execution.
+	// doctor reports it as one of its checks.
+	if name != "doctor" {
+		if err := checkTree(c.General.BaseDir); err != nil {
+			return fmt.Errorf("base_dir: %w", err)
+		}
+	}
 	return cmd(c, args)
 }
 

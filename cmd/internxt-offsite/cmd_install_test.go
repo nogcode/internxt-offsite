@@ -207,6 +207,23 @@ func TestInstall(t *testing.T) {
 	}
 }
 
+// install replaces a bin/rclone that others can write without running it for its version.
+func TestInstallUntrustedTool(t *testing.T) {
+	fakeReleases(t)
+	base := t.TempDir()
+	marker := plantTree(t, base)
+	var out bytes.Buffer
+	if err := install(context.Background(), base, runtime.GOARCH, &out); err != nil {
+		t.Fatalf("install: %v\n%s", err, out.String())
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("install ran the untrusted rclone")
+	}
+	if !strings.Contains(out.String(), "OK    bin/rclone: installed") {
+		t.Errorf("the untrusted rclone was not replaced:\n%s", out.String())
+	}
+}
+
 func TestInstallBadChecksum(t *testing.T) {
 	fakeReleases(t)
 	toolSums["rclone"][runtime.GOARCH] = strings.Repeat("0", 64)

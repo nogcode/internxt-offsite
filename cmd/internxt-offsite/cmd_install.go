@@ -100,11 +100,15 @@ func install(ctx context.Context, base, arch string, w io.Writer) error {
 	} else {
 		fmt.Fprintf(w, "WARN  bin/internxt-offsite: not copied (this binary is linux/%s); copy the linux/%s build there\n", runtime.GOARCH, arch)
 	}
+	// an installed tool is run for its version only from a tree nobody else can write; otherwise it is replaced
+	trusted := native && checkTree(base) == nil
 	// download and verify first: a bad archive must leave base untouched
 	for _, name := range slices.Sorted(maps.Keys(wantVersions)) {
-		if v, err := binVersion(ctx, filepath.Join(base, "bin", name), wantVersions[name]); native && err == nil {
-			fmt.Fprintf(w, "OK    bin/%s: %s already installed\n", name, v)
-			continue
+		if trusted {
+			if v, err := binVersion(ctx, filepath.Join(base, "bin", name), wantVersions[name]); err == nil {
+				fmt.Fprintf(w, "OK    bin/%s: %s already installed\n", name, v)
+				continue
+			}
 		}
 		data, err := fetchTool(ctx, name, arch)
 		if err != nil {
