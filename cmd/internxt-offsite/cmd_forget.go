@@ -116,7 +116,7 @@ func retentionAction(ctx context.Context, e *env, forget bool, repack string, co
 		k.report("seed", "", errors.New("not complete: nothing is deleted until every set is seed-complete and every pack read back"))
 		return k.worst
 	}
-	g := retention.Guard{SeedComplete: true, Blocked: func() bool { b, _ := tripwire.Blocked(base); return b },
+	g := retention.Guard{SeedComplete: true, Blocked: func() bool { b, _, _ := tripwire.Peek(base); return b },
 		Verified: func(repo string) error {
 			r, err := verify.New(e.c, repo)
 			if err != nil {

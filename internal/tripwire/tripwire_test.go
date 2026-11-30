@@ -131,8 +131,8 @@ func TestForeignSnapshots(t *testing.T) {
 			if tt.block && (len(res.Hits) != 1 || !strings.Contains(res.Hits[0], "snapshot 11111111 not made by this tool")) {
 				t.Errorf("hits = %q", res.Hits)
 			}
-			if b, r := Blocked(f.c.General.BaseDir); b != tt.block || len(r) != len(res.Reasons) {
-				t.Errorf("Blocked() = %v %q", b, r)
+			if b, r, _ := Peek(f.c.General.BaseDir); b != tt.block || len(r) != len(res.Reasons) {
+				t.Errorf("Peek() = %v %q", b, r)
 			}
 		})
 	}
@@ -318,8 +318,8 @@ func TestSnapshotsGoneGrows(t *testing.T) {
 	if err := os.Chtimes(ackPath(base), ack, ack); err != nil {
 		t.Fatal(err)
 	}
-	if blocked, _ := Blocked(base); !blocked {
-		t.Fatal("an ack older than the grown reason cleared the block")
+	if _, _, pending := Peek(base); pending {
+		t.Fatal("an ack older than the grown reason is pending")
 	}
 	f.now = f.now.Add(time.Hour)
 	if res := f.audit(t); !res.Blocked || len(res.Hits) != 0 {
@@ -406,12 +406,15 @@ func TestAck(t *testing.T) {
 		t.Fatalf("block must persist without new hits: %+v", res)
 	}
 	touch(f.now.Add(-time.Hour)) // older than the block
-	if b, _ := Blocked(base); !b {
+	if res := f.audit(t); !res.Blocked {
 		t.Fatal("an ack older than the block cleared it")
 	}
 	touch(f.now.Add(time.Hour))
-	if b, r := Blocked(base); b || r != nil {
-		t.Fatalf("ack did not clear: %q", r)
+	if b, _, pending := Peek(base); !b || !pending {
+		t.Fatalf("Peek applied the ack or does not see it: blocked %v, pending %v", b, pending)
+	}
+	if res := f.audit(t); res.Blocked || res.Reasons != nil {
+		t.Fatalf("ack did not clear: %q", res.Reasons)
 	}
 	if _, err := os.Stat(ack); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("ack file not removed: %v", err)
@@ -426,16 +429,63 @@ func TestAck(t *testing.T) {
 	}
 }
 
-func TestBlockedUnreadable(t *testing.T) {
+// An ack never hides a loss no audit has reported: the audit probes against
+// the old baselines first, and applies the ack only when it is complete and
+// found nothing larger than what was alerted.
+func TestAckBeforeNewLoss(t *testing.T) {
+	f := newFake(t)
+	base := f.c.General.BaseDir
+	touch := func() { // an ack given now, before the next audit
+		t.Helper()
+		if err := os.WriteFile(ackPath(base), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(ackPath(base), f.now.Add(time.Minute), f.now.Add(time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		f.now = f.now.Add(time.Hour)
+	}
+	f.snaps = []engine.Snapshot{f.snap(id1), f.snap(id2), f.snap(id3), f.snap(strings.Repeat("4", 64))}
+	f.audit(t)
+	f.snaps = f.snaps[1:]
+	if res := f.audit(t); len(res.Hits) != 1 || !strings.Contains(res.Hits[0], "1 of 4") {
+		t.Fatalf("T1 hits = %q, want 1 of 4", res.Hits)
+	}
+	touch()
+	f.snaps = nil // the rest goes after the ack, before the audit that would apply it
+	if res := f.audit(t); !res.Blocked || len(res.Hits) != 1 || !strings.Contains(res.Hits[0], "4 of 4") {
+		t.Fatalf("T2 with an ack for 1 of 4: %+v, want blocked and alerting 4 of 4", res)
+	}
+	if _, _, pending := Peek(base); pending {
+		t.Fatal("the ack for the smaller loss is still pending")
+	}
+	touch()
+	f.snapErr = errors.New("restic: connection refused")
+	if res := f.audit(t); !res.Blocked {
+		t.Fatal("an incomplete audit applied the ack")
+	}
+	f.snapErr = nil
+	f.snaps = []engine.Snapshot{f.snap(id1)}
+	if res := f.audit(t); res.Blocked || len(res.Hits) != 0 {
+		t.Fatalf("a complete audit with nothing new: %+v, want the ack applied", res)
+	}
+	if _, err := os.Stat(ackPath(base)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("ack file not removed: %v", err)
+	}
+	// what that audit saw is the new baseline
+	f.snaps = nil
+	if res := f.audit(t); !res.Blocked || len(res.Hits) != 1 || !strings.Contains(res.Hits[0], "1 of 1") {
+		t.Fatalf("loss after the ack: %+v, want 1 of 1", res)
+	}
+}
+
+func TestPeekUnreadable(t *testing.T) {
 	base := t.TempDir()
-	if b, r := Blocked(base); b || r != nil {
+	if b, r, _ := Peek(base); b || r != nil {
 		t.Fatalf("no state: %v %q", b, r)
 	}
 	if err := state.WriteFile(blockPath(base), []byte("{")); err != nil {
 		t.Fatal(err)
-	}
-	if b, r := Blocked(base); !b || len(r) != 1 {
-		t.Fatalf("corrupt state must block: %v %q", b, r)
 	}
 	if b, r, _ := Peek(base); !b || len(r) != 1 {
 		t.Fatalf("corrupt state must read as blocked: %v %q", b, r)

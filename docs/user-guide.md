@@ -351,7 +351,9 @@ in `logs/tick.log`; `/13` on the `tripwire` check; `FAIL  tripwire: deletes bloc
 
 1. Investigate the cause. Do not acknowledge without understanding it.
 2. `touch $BASE/state/tripwire.ack` (only counts if it is newer than the last reason).
-3. The next audit lifts the block and takes the current state as the new normal.
+3. The next audit lifts the block and takes what it finds as the new normal, but only if it
+   is complete and finds nothing larger than what it already alerted. A loss that grew after
+   the alert alerts again and needs a new ack; with a failing listing the ack stays pending.
 4. The next `run` or `tick` applies it (so do `forget` and `prune`). Until then `status`
    shows `tripwire: deletes BLOCKED; ack pending: the next run or tick applies it`; afterwards,
    `tripwire: deletes allowed`.

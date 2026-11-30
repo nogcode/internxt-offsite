@@ -86,23 +86,8 @@ func ackPath(base string) string   { return filepath.Join(state.Dir(base), "trip
 // ackable keys name one foreign snapshot; drop keys are not, an ack resets their baselines instead.
 func ackable(key string) bool { return strings.HasPrefix(key, "snapshot:") }
 
-// Blocked reports whether deletes are blocked and why, first clearing a block
-// that tripwire.ack acknowledges. Unreadable state blocks. The caller holds
-// the run lock: the ack rewrites tripwire.json and removes last.json.
-func Blocked(baseDir string) (bool, []string) {
-	var b block
-	err := state.Read(blockPath(baseDir), &b)
-	if err == nil {
-		err = clearIfAcked(baseDir, &b)
-	}
-	if err != nil {
-		return true, []string{"tripwire state: " + err.Error()}
-	}
-	return b.BlockDeletes, sorted(b.Reasons)
-}
-
-// Peek is Blocked without the lock: it only reads, and ackPending reports an
-// ack that the next locked caller applies. Unreadable state blocks.
+// Peek reports whether deletes are blocked and why. It only reads: ackPending
+// reports an ack that the next Audit applies. Unreadable state blocks.
 func Peek(baseDir string) (blocked bool, reasons []string, ackPending bool) {
 	var b block
 	if err := state.Read(blockPath(baseDir), &b); err != nil {
@@ -129,32 +114,6 @@ func ackNewer(base string, b *block) (bool, error) {
 		return false, fmt.Errorf("tripwire ack: %w", err)
 	}
 	return fi.ModTime().After(b.Time), nil
-}
-
-// clearIfAcked lifts the block when tripwire.ack is newer than its newest reason.
-func clearIfAcked(base string, b *block) error {
-	if ok, err := ackNewer(base, b); !ok {
-		return err
-	}
-	// the acknowledged state is the new normal: the next audit re-adopts every baseline
-	if err := os.Remove(lastPath(base)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("tripwire ack: %w", err)
-	}
-	acked := b.Acked
-	for k := range b.Reasons {
-		if ackable(k) && !slices.Contains(acked, k) {
-			acked = append(acked, k)
-		}
-	}
-	slices.Sort(acked)
-	*b = block{Acked: acked}
-	if err := state.Write(blockPath(base), b); err != nil {
-		return err
-	}
-	if err := os.Remove(ackPath(base)); err != nil {
-		return fmt.Errorf("tripwire ack: %w", err)
-	}
-	return nil
 }
 
 // Record adds snapshot ids the tool just made for set in repo to the baseline,
@@ -185,6 +144,7 @@ type audit struct {
 	Deps
 	now        time.Time
 	last, next baseline
+	seen       baseline // what this audit found, nothing kept from last: the baseline an ack adopts
 	acked      []string
 	hits       map[string]string
 	sizes      map[string]int64
@@ -196,6 +156,7 @@ type audit struct {
 // Audit runs every check, records new reasons in state/tripwire.json and the
 // new baselines in state/last.json. A probe failure is an alert; an error
 // means local state could not be read or written, and deletes must not run.
+// It alone applies tripwire.ack, and the caller holds the run lock.
 func Audit(ctx context.Context, d Deps) (Result, error) {
 	if d.Config == nil || d.Host == "" || d.Snapshots == nil || d.Packs == nil || d.Usage == nil {
 		return Result{}, errors.New("tripwire: config, host and every probe are required")
@@ -203,9 +164,6 @@ func Audit(ctx context.Context, d Deps) (Result, error) {
 	base := d.Config.General.BaseDir
 	var b block
 	if err := state.Read(blockPath(base), &b); err != nil {
-		return Result{}, err
-	}
-	if err := clearIfAcked(base, &b); err != nil {
 		return Result{}, err
 	}
 	now := time.Now
@@ -217,6 +175,7 @@ func Audit(ctx context.Context, d Deps) (Result, error) {
 		return Result{}, err
 	}
 	a.next = baseline{Repos: map[string]repoBase{}, Used: a.last.Used, UsedTime: a.last.UsedTime}
+	a.seen = baseline{Repos: map[string]repoBase{}}
 
 	for _, repo := range slices.Sorted(maps.Keys(d.Config.Repos)) {
 		if err := a.repo(ctx, repo); err != nil {
@@ -239,11 +198,36 @@ func Audit(ctx context.Context, d Deps) (Result, error) {
 		}
 		b.Reasons[k] = a.hits[k]
 	}
+	// The ack is applied only here, after probing against the old baselines, and
+	// only by a complete audit that found nothing larger than what was alerted:
+	// applied before the probes, it would adopt a loss nobody was told about.
+	acked := false
+	if len(res.Hits) == 0 && a.incomplete == nil {
+		var err error
+		if acked, err = ackNewer(base, &b); err != nil {
+			return Result{}, err
+		}
+	}
+	if acked {
+		for k := range b.Reasons {
+			if ackable(k) && !slices.Contains(b.Acked, k) {
+				b.Acked = append(b.Acked, k)
+			}
+		}
+		slices.Sort(b.Acked)
+		// the acknowledged state is the new normal: what this audit saw is the baseline
+		b, a.next = block{Acked: b.Acked}, a.seen
+	}
 	if err := state.Write(lastPath(base), a.next); err != nil {
 		return Result{}, err
 	}
 	if err := state.Write(blockPath(base), b); err != nil {
 		return Result{}, err
+	}
+	if acked {
+		if err := os.Remove(ackPath(base)); err != nil {
+			return Result{}, fmt.Errorf("tripwire ack: %w", err)
+		}
 	}
 	res.Alerts, res.Incomplete, res.Blocked, res.Reasons = a.alerts, a.incomplete, b.BlockDeletes, sorted(b.Reasons)
 	return res, nil
@@ -283,16 +267,20 @@ func (a *audit) repo(ctx context.Context, repo string) error {
 	a.lastDelete = slices.MaxFunc(ts, time.Time.Compare)
 	old := a.last.Repos[repo]
 	next := old
+	var seen repoBase
 
 	// a failed listing keeps the old baseline, so the next audit still compares against it
 	if snaps, err := a.Snapshots(ctx, repo); err != nil {
 		a.alert("repo %s: snapshot probe failed: %v", repo, err)
 		a.incomplete = cmp.Or(a.incomplete, err)
 	} else {
-		next.Snapshots = a.snapshots(repo, snaps, old.Snapshots, rec)
+		next.Snapshots, seen.Snapshots = a.snapshots(repo, snaps, old.Snapshots, rec)
 	}
 
 	n, err := a.Packs(ctx, repo)
+	if err == nil {
+		seen.Packs, seen.PacksTime = n, a.now
+	}
 	switch {
 	case err != nil:
 		a.alert("repo %s: pack count probe failed: %v", repo, err)
@@ -302,12 +290,13 @@ func (a *audit) repo(ctx context.Context, repo string) error {
 	case (old.Packs-n)*100 > old.Packs*dropPct:
 		a.hit("packs:"+repo, fmt.Sprintf("repo %s: pack count dropped from %d to %d outside a prune", repo, old.Packs, n), int64(old.Packs-n))
 	} // a smaller drop keeps the old baseline, so repeated small drops add up
-	a.next.Repos[repo] = next
+	a.next.Repos[repo], a.seen.Repos[repo] = next, seen
 	return nil
 }
 
-// snapshots checks each snapshot and the baseline's disappearances; it returns the new baseline.
-func (a *audit) snapshots(repo string, snaps []engine.Snapshot, old map[string][]string, rec retention.Record) map[string][]string {
+// snapshots checks each snapshot and the baseline's disappearances; it returns
+// the new baseline and the snapshots it found, by set.
+func (a *audit) snapshots(repo string, snaps []engine.Snapshot, old map[string][]string, rec retention.Record) (next, cur map[string][]string) {
 	sets := map[string][]string{} // set name -> path args restic may have been given
 	for _, s := range a.Config.Sets {
 		if s.Repo == repo {
@@ -315,7 +304,7 @@ func (a *audit) snapshots(repo string, snaps []engine.Snapshot, old map[string][
 		}
 	}
 	all := map[string]bool{}
-	cur := map[string][]string{}
+	cur = map[string][]string{}
 	for _, s := range snaps {
 		all[s.ID] = true
 		k := ""
@@ -327,6 +316,7 @@ func (a *audit) snapshots(repo string, snaps []engine.Snapshot, old map[string][
 			a.hit("snapshot:"+repo+"/"+s.ID, fmt.Sprintf("repo %s: snapshot %s not made by this tool: %s", repo, engine.ShortID(s.ID), strings.Join(why, "; ")), 1)
 		}
 	}
+	next = maps.Clone(cur)
 	for set, ids := range old {
 		gone := 0
 		for _, id := range ids {
@@ -336,10 +326,10 @@ func (a *audit) snapshots(repo string, snaps []engine.Snapshot, old map[string][
 		}
 		if gone > 0 {
 			a.hit("snapshots:"+repo+"/"+set, fmt.Sprintf("repo %s: %d of %d recorded snapshots of set %q disappeared outside the tool's forget", repo, gone, len(ids), set), int64(gone))
-			cur[set] = ids // keep the baseline until acknowledged
+			next[set] = ids // keep the baseline until acknowledged
 		}
 	}
-	return cur
+	return next, cur
 }
 
 func (a *audit) foreign(s engine.Snapshot, sets map[string][]string) []string {
@@ -408,6 +398,9 @@ func snapPathOK(set string, i int, src, p string) bool {
 func (a *audit) usage(ctx context.Context) {
 	u, err := a.Usage(ctx)
 	old := a.last
+	if err == nil {
+		a.seen.Used, a.seen.UsedTime = u.Used, a.now
+	}
 	switch {
 	case err != nil:
 		a.alert("usage probe failed: %v", err)

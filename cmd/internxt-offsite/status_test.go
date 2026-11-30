@@ -13,7 +13,6 @@ import (
 	"github.com/nogcode/internxt-offsite/internal/exitcode"
 	"github.com/nogcode/internxt-offsite/internal/state"
 	"github.com/nogcode/internxt-offsite/internal/transport"
-	"github.com/nogcode/internxt-offsite/internal/tripwire"
 )
 
 func TestStatus(t *testing.T) {
@@ -153,12 +152,5 @@ func TestStatusLeavesAckPending(t *testing.T) {
 		if got, err := os.ReadFile(filepath.Join(state.Dir(base), f)); err != nil || string(got) != s {
 			t.Errorf("status changed %s: %q, %v", f, got, err)
 		}
-	}
-	// the locked path still applies it
-	if blocked, _ := tripwire.Blocked(base); blocked {
-		t.Error("ack not applied under the lock")
-	}
-	if _, err := os.Stat(ack); !os.IsNotExist(err) {
-		t.Errorf("ack not consumed: %v", err)
 	}
 }
