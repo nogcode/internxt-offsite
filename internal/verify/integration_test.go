@@ -224,3 +224,29 @@ func TestIntegration(t *testing.T) {
 		t.Errorf("subsets log = %+v", es2)
 	}
 }
+
+// TestRotateReadsRemote: a tree pack restic holds in its cache is still read
+// from the remote, so its corruption there fails the weekly check.
+func TestRotateReadsRemote(t *testing.T) {
+	ctx := context.Background()
+	r, e, c, remote := setup(t)
+	randFile(t, filepath.Join(c.Sets[0].Paths[0], "dir", "a.bin"), 1<<20)
+	backup(t, e, c.Sets[0].Paths[0])
+	cached, _ := filepath.Glob(filepath.Join(c.General.BaseDir, "cache", "*", "data", "*", "*"))
+	if len(cached) == 0 {
+		t.Fatal("no tree pack in restic's cache")
+	}
+	path := filepath.Join(remote, "data", filepath.Base(filepath.Dir(cached[0])), filepath.Base(cached[0]))
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b[len(b)/2] ^= 0xff
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.Verify.FullRead = []string{"crit"}
+	if label, err := r.Rotate(ctx, time.Now()); err == nil {
+		t.Fatalf("rotate %s passed over a tree pack corrupted on the remote", label)
+	}
+}

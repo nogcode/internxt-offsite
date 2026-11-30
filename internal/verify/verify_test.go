@@ -254,14 +254,14 @@ func TestRotateArgs(t *testing.T) {
 	if _, err := r.Rotate(ctx, day0); err != nil {
 		t.Fatal(err)
 	}
-	if a := args(); !slices.Equal(a[len(a)-4:], []string{"check", "--with-cache", "--read-data-subset", strconv.Itoa(Subset(day0, 4)) + "/4"}) {
+	if a := args(); !slices.Equal(a[len(a)-3:], []string{"check", "--read-data-subset", strconv.Itoa(Subset(day0, 4)) + "/4"}) {
 		t.Errorf("subset args = %q", a)
 	}
 	r.Verify.FullRead = []string{"main"}
 	if label, err := r.Rotate(ctx, day0); err != nil || label != "1/1" {
 		t.Fatalf("full read: %q, %v", label, err)
 	}
-	if a := args(); !slices.Equal(a[len(a)-3:], []string{"check", "--with-cache", "--read-data"}) {
+	if a := args(); !slices.Equal(a[len(a)-2:], []string{"check", "--read-data"}) {
 		t.Errorf("full read args = %q", a)
 	}
 	if err := r.Check(ctx); err != nil {

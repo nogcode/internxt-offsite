@@ -136,9 +136,10 @@ func (r *Repo) CoverageWeeks(now time.Time) (int, error) {
 	return coverageWeeks(es, r.Name, r.T(), now), err
 }
 
-// Rotate runs the weekly data check: check --with-cache --read-data for a
-// full_read repo, else --read-data-subset n/T with n from next. It logs the
-// attempt to state/verify-subsets.tsv and returns the "n/T" it checked.
+// Rotate runs the weekly data check: check --read-data for a full_read repo,
+// else --read-data-subset n/T with n from next. Never --with-cache: restic
+// would read the tree packs from its cache instead of from Internxt. It logs
+// the attempt to state/verify-subsets.tsv and returns the "n/T" it checked.
 // ErrCoverage joins the result when the coverage age exceeds T weeks.
 func (r *Repo) Rotate(ctx context.Context, now time.Time) (string, error) {
 	t := r.T()
@@ -148,9 +149,9 @@ func (r *Repo) Rotate(ctx context.Context, now time.Time) (string, error) {
 	}
 	n := next(es, r.Name, t, now)
 	label := fmt.Sprintf("%d/%d", n, t)
-	args := []string{"--with-cache", "--read-data"}
+	args := []string{"--read-data"}
 	if t > 1 {
-		args = []string{"--with-cache", "--read-data-subset", label}
+		args = []string{"--read-data-subset", label}
 	}
 	_, checkErr := r.Engine.Check(ctx, args...)
 	if checkErr != nil {
