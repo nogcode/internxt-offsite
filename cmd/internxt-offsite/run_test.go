@@ -18,6 +18,8 @@ import (
 	"github.com/NGarate/internxt-offsite/internal/engine"
 	"github.com/NGarate/internxt-offsite/internal/exitcode"
 	"github.com/NGarate/internxt-offsite/internal/schedule"
+	"github.com/NGarate/internxt-offsite/internal/seed"
+	"github.com/NGarate/internxt-offsite/internal/sets"
 	"github.com/NGarate/internxt-offsite/internal/state"
 	"github.com/NGarate/internxt-offsite/internal/transport"
 )
@@ -423,6 +425,70 @@ func TestQuotaGate(t *testing.T) {
 			}
 			if !slices.Equal(got, tt.want) || x.worst != tt.code || x.closed != tt.closed || (tt.code != exitcode.Fail) != (x.report.Quota != nil) {
 				t.Errorf("sets %q, worst %d, closed %v, quota %+v", got, x.worst, x.closed, x.report.Quota)
+			}
+		})
+	}
+}
+
+// TestTranchesCut: tranche 2 of 2 is cut mid-upload. At the window end the run
+// goes on without more tranches; on a signal it stops with ErrInterrupted. Either
+// way tranche 1 stays committed and the cut upload counts as orphans.
+func TestTranchesCut(t *testing.T) {
+	tests := []struct {
+		name           string
+		window, signal time.Duration // from the start; signal 0: none
+		wantErr        error
+		closed         bool
+	}{
+		{"window ends", time.Second, 0, nil, true},
+		{"signal", time.Hour, time.Second, engine.ErrInterrupted, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			base, src := t.TempDir(), t.TempDir()
+			for _, d := range []string{"a", "b"} {
+				if err := os.Mkdir(filepath.Join(src, d), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(src, d, "f"), []byte("data"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// sizing and tranche 1 (seed-partial) land; tranche 2 reports progress and uploads until stopped
+			restic := `case "$*" in
+*--dry-run*) echo '{"message_type":"summary","data_added":0}' ;;
+*seed-partial*) echo '{"message_type":"summary","snapshot_id":"5ca1ab1e"}' ;;
+*) echo '{"message_type":"status","seconds_elapsed":1,"bytes_done":4096}'; exec sleep 60 ;;
+esac
+`
+			if err := os.MkdirAll(filepath.Join(base, "bin"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(base, "bin", "restic"), []byte("#!/bin/sh\n"+restic), 0o755); err != nil { //nolint:gosec // test script
+				t.Fatal(err)
+			}
+			c := config.Default()
+			c.General.BaseDir = base
+			c.Repos = map[string]config.Repo{"main": {Remote: "offsite/restic-main"}}
+			c.Seed.TrancheTarget = config.Duration(time.Nanosecond) // one tranche per directory
+			s := config.Set{Name: "big", Repo: "main", Paths: []string{src}}
+			eng, err := engine.New(c, "main")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var b strings.Builder
+			x := &runState{env: &env{c: c, remote: fakeRemote(t, `{"total":100,"used":0}`, "", 0), w: &b, report: &state.Report{}},
+				store: seed.Store{BaseDir: base}, window: time.Now().Add(tt.window)}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if tt.signal > 0 {
+				time.AfterFunc(tt.signal, cancel)
+			}
+			err = x.tranches(ctx, eng, s, &sets.Prepared{Paths: s.Paths})
+			st, serr := x.store.State(s.Name)
+			if !errors.Is(err, tt.wantErr) || serr != nil || st.K != 1 || st.N != 2 || st.OrphanBytes != 4096 || x.closed != tt.closed ||
+				strings.Contains(b.String(), "SEED  set big: window ended in tranche 2/2; about 4096 bytes to upload again") != tt.closed {
+				t.Errorf("err %v, state %+v (%v), closed %v; output:\n%s", err, st, serr, x.closed, b.String())
 			}
 		})
 	}

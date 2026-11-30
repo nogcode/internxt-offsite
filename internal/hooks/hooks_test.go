@@ -79,6 +79,21 @@ func TestTrusted(t *testing.T) {
 	if err := os.Symlink(ok, looseLink); err != nil {
 		t.Fatal(err)
 	}
+	// base/hooks/out.sh and base/linked/ point into ok's own temp dir, outside base
+	base := t.TempDir()
+	if err := os.Chmod(base, 0o755); err != nil { // bypass umask
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(base, "hooks"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outLink := filepath.Join(base, "hooks", "out.sh")
+	if err := os.Symlink(ok, outLink); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Dir(ok), filepath.Join(base, "linked")); err != nil {
+		t.Fatal(err)
+	}
 	me := os.Geteuid()
 	tests := []struct {
 		name, path string
@@ -89,6 +104,8 @@ func TestTrusted(t *testing.T) {
 		{"symlink in a trusted dir", link, me, ""},
 		{"file in a loose dir", inLoose, me, "loose is writable by group or others"},
 		{"symlink in a loose dir", looseLink, me, "loose is writable by group or others"},
+		{"symlink out of base_dir", outLink, me, "is not below"},
+		{"dir linked out of base_dir", filepath.Join(base, "linked", "hook.sh"), me, "is not below"},
 	}
 	if me != 0 {
 		tests = append(tests, struct {
