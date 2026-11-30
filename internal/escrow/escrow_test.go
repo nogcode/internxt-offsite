@@ -340,6 +340,63 @@ func TestExportFailsEarly(t *testing.T) {
 	}
 }
 
+// A kit that fails to be written must leave the drill copy as it was, or the
+// drill would vouch for a kit the owner does not hold.
+func TestExportFailedWriteKeepsDrillCopy(t *testing.T) {
+	id := newID(t)
+	tests := []struct {
+		name string
+		out  func(t *testing.T) string
+	}{
+		{"output below a file", func(t *testing.T) string { // fails for root too
+			f := filepath.Join(t.TempDir(), "file")
+			writeFile(t, f, "", 0o600)
+			return filepath.Join(f, "kit.tar.age")
+		}},
+		{"read-only output dir", func(t *testing.T) string {
+			if os.Geteuid() == 0 {
+				t.Skip("root ignores directory permissions")
+			}
+			d := t.TempDir()
+			if err := os.Chmod(d, 0o500); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(d, 0o700) })
+			return filepath.Join(d, "kit.tar.age")
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := fixture(t, id.Recipient().String())
+			export(t, c)
+			cfg := filepath.Join(c.General.BaseDir, "state/escrow/main/config")
+			before, err := os.ReadFile(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.Repos["main"] = config.Repo{Remote: "offsite/moved"} // the fake remote now serves other bytes
+			if _, _, err := Export(context.Background(), c, tt.out(t)); err == nil {
+				t.Fatal("export succeeded")
+			}
+			if after, err := os.ReadFile(cfg); err != nil || !bytes.Equal(after, before) {
+				t.Errorf("state/escrow/main/config = %q, %v; want %q", after, err, before)
+			}
+		})
+	}
+}
+
+func TestExportDrillCopyFailsAfterKit(t *testing.T) {
+	c := fixture(t, newID(t).Recipient().String())
+	writeFile(t, filepath.Join(c.General.BaseDir, "state/escrow"), "", 0o600) // fails for root too
+	path, _, err := Export(context.Background(), c, "")
+	if err == nil || !strings.Contains(err.Error(), "written, but not its drill copy") {
+		t.Fatalf("err %v", err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Errorf("kit: %v", err)
+	}
+}
+
 func TestParseIdentities(t *testing.T) {
 	id := newID(t)
 	tests := []struct {

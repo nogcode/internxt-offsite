@@ -49,7 +49,7 @@ func DefaultPath(baseDir string, now time.Time) string {
 }
 
 // Export builds the kit for c, encrypts it to every escrow.recipients and
-// writes it to out (DefaultPath when empty) with mode 0600. It saves each
+// writes it to out (DefaultPath when empty) with mode 0600. Then it saves each
 // repo's remote config and keys/* to state/escrow/<repo>/ for the drill.
 // The only secret in the kit is restic.pw: rclone.conf (full account access)
 // stays out, and a new machine logs in afresh. It returns the written path
@@ -76,11 +76,14 @@ func Export(ctx context.Context, c *config.Config, out string) (path, sum string
 	}
 	members = append(members, file{"versions.txt", versions}, file{"RUNBOOK.txt", []byte(runbook)})
 
-	for _, name := range slices.Sorted(maps.Keys(c.Repos)) {
+	names := slices.Sorted(maps.Keys(c.Repos))
+	fetched := map[string][]file{}
+	for _, name := range names {
 		files, err := fetchRepo(ctx, b, name, c.Repos[name].Remote)
 		if err != nil {
 			return "", "", err
 		}
+		fetched[name] = files
 		members = append(members, files...)
 	}
 
@@ -91,8 +94,16 @@ func Export(ctx context.Context, c *config.Config, out string) (path, sum string
 	if out == "" {
 		out = DefaultPath(b, time.Now())
 	}
-	sum, err = writeEncrypted(out, kit, recips)
-	return out, sum, err
+	if sum, err = writeEncrypted(out, kit, recips); err != nil {
+		return "", "", err
+	}
+	// only now: the drill copy must never match a kit that was not written
+	for _, name := range names {
+		if err := saveDrillCopy(b, name, fetched[name]); err != nil {
+			return out, sum, fmt.Errorf("escrow: kit %s written, but not its drill copy (rerun escrow export): %w", out, err)
+		}
+	}
+	return out, sum, nil
 }
 
 type file struct {
@@ -149,7 +160,7 @@ func versionsText(ctx context.Context, c *config.Config) ([]byte, error) {
 var keyID = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // fetchRepo reads the repo's config and keys/* (already restic-encrypted)
-// read-only through rclone and saves them to state/escrow/<repo>/.
+// read-only through rclone, as kit members repos/<repo>/<path>.
 func fetchRepo(ctx context.Context, baseDir, name, remote string) ([]file, error) {
 	root := "inxt:" + remote
 	ids, err := rclone(ctx, baseDir, "lsf", "--files-only", root+"/keys")
@@ -166,22 +177,30 @@ func fetchRepo(ctx context.Context, baseDir, name, remote string) ([]file, error
 	if len(paths) == 1 {
 		return nil, fmt.Errorf("escrow: repo %s: no keys under %s/keys", name, root)
 	}
-	dir := filepath.Join(state.Dir(baseDir), "escrow", name)
-	if err := os.RemoveAll(dir); err != nil { // a removed key must not linger in the drill copy
-		return nil, fmt.Errorf("escrow: repo %s: %w", name, err)
-	}
 	var files []file
 	for _, p := range paths {
 		data, err := rclone(ctx, baseDir, "cat", root+"/"+p)
 		if err != nil {
 			return nil, fmt.Errorf("escrow: repo %s: cat %s: %w", name, p, err)
 		}
-		if err := state.WriteFile(filepath.Join(dir, p), data); err != nil {
-			return nil, fmt.Errorf("escrow: repo %s: %w", name, err)
-		}
 		files = append(files, file{"repos/" + name + "/" + p, data})
 	}
 	return files, nil
+}
+
+// saveDrillCopy replaces state/escrow/<repo>/ with the repo's kit members.
+// Cut short, it leaves the copy incomplete, which the drill reports.
+func saveDrillCopy(baseDir, name string, files []file) error {
+	dir := filepath.Join(state.Dir(baseDir), "escrow", name)
+	if err := os.RemoveAll(dir); err != nil { // a removed key must not linger in the drill copy
+		return fmt.Errorf("repo %s: %w", name, err)
+	}
+	for _, f := range files {
+		if err := state.WriteFile(filepath.Join(dir, strings.TrimPrefix(f.name, "repos/"+name+"/")), f.data); err != nil {
+			return fmt.Errorf("repo %s: %w", name, err)
+		}
+	}
+	return nil
 }
 
 func rclone(ctx context.Context, baseDir string, args ...string) ([]byte, error) {
