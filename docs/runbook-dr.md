@@ -18,7 +18,7 @@ Reglas para todo el proceso:
 |---|---|---|
 | E1. Migración planificada (los dos NAS vivos) | `btrfs send \| ssh nuevo btrfs receive` por subvolumen. Internxt no interviene | Restaurar desde Internxt (más lento; sirve de ensayo DR) |
 | E2. NAS perdido | Procedimiento común (secciones 1-6), en cualquier Linux | — |
-| E3. Mover o probar un servicio | `restic restore latest:<ruta> --target …` (sección 6) + `docker compose up -d` | `restic mount` (FUSE) para navegar |
+| E3. Mover o probar un servicio | `restic restore latest:<ruta> --tag <set> --target …` (secciones 6 y 9) + `docker compose up -d` | `restic mount` (FUSE) para navegar |
 
 Después de E1 o E2, sección 8 para seguir haciendo backups.
 
@@ -102,7 +102,7 @@ rclone lsd inxt:     # el login funciona
 # los ajustes de la herramienta, siempre append-only
 A="serve restic --stdio --append-only --timeout 15m --contimeout 1m"
 A="$A --low-level-retries 10 --tpslimit 3 --tpslimit-burst 3"
-rs() { restic -o rclone.connections=4 -o "rclone.args=$A" "$@"; }
+rs() { restic --retry-lock 3h -o rclone.connections=4 -o "rclone.args=$A" "$@"; }
 
 grep '^repo ' "$K/versions.txt"                  # repo <nombre> = rclone:inxt:<remote>
 rs -r rclone:inxt:<remote> snapshots --host nas  # Tags = set (--tag <set> filtra); Paths = ruta del snapshot
@@ -110,6 +110,10 @@ rs -r rclone:inxt:<remote> snapshots --host nas  # Tags = set (--tag <set> filtr
 
 - Tag `seed-partial`: ese set nunca terminó su seed y la restauración saldrá incompleta.
 - Si aparecen 429, cambia `rclone.connections=4` por `2`.
+- Si el NAS tiene el lock exclusivo (check tras el `run` diario, `verify` del domingo, `forget`/`prune`),
+  restic espera y solo imprime `repo already locked, waiting up to 3h0m0s for the lock`: no lo interrumpas.
+  Si a las 3 h sale con 11, repite el comando. Nunca `unlock` desde aquí: no quita el lock vivo
+  del NAS (solo los caducados) y `unlock --remove-all` sí lo quitaría.
 
 ## 6. Restaurar
 
@@ -122,10 +126,17 @@ rs -r rclone:inxt:<remote> ls <id> | head        # qué hay debajo
 rs -r rclone:inxt:<remote> restore <id>:<vol>/.offsite-snap/services/0/<proyecto> \
   --target /srv/servicios/<proyecto> --exclude-xattr 'security.*' --verify
 (cd /srv/servicios/<proyecto> && docker compose up -d)   # y comprueba el servicio
+
+# E3: el último snapshot de un set
+rs -r rclone:inxt:<remote> snapshots --host nas --tag <set>   # el último no es seed-partial; Paths da el <n>
+rs -r rclone:inxt:<remote> restore latest:<vol>/.offsite-snap/<set>/<n>/<proyecto> --host nas --tag <set> \
+  --target /srv/servicios/<proyecto> --exclude-xattr 'security.*' --verify
 ```
 
 - Orden: `services` primero, proyecto a proyecto; `clouds` después (`chown` al usuario nuevo si hace falta).
 - `--exclude-xattr 'security.*'` siempre: las etiquetas SMACK que ponen algunos NAS hacen fallar `restic restore` sin él.
+- `latest` siempre con `--tag <set>`: sin él es el último snapshot del repo, quizá de otro
+  set (`path …: not found`). Con el NAS en marcha, en la ventana de la sección 9.
 - Si se corta, repite el mismo comando: reanuda y omite lo que ya está bien.
 - Cada `restore … --verify` debe terminar con 0.
 - Anota la duración y los MB/s en el vault (RTO).
@@ -165,9 +176,16 @@ restic -r <disco>/<repo> restore <id>:<subruta> --target <destino> --exclude-xat
 
 ## 9. Ensayo anual
 
-En una máquina **distinta del NAS** (live USB o VM), sin acceso al NAS y fuera del primer domingo
-del mes (el `prune` de mantenimiento toma un lock exclusivo). El primero, cuando termine
+En una máquina **distinta del NAS** (live USB o VM) y sin acceso al NAS. El primero, cuando termine
 el seed de `services`; después, una vez al año.
+
+Con el NAS en marcha (este ensayo, E1 desde Internxt o E3), restaura entre semana, después de que
+el `run` diario pase su check (`OK    repo <R> check: structure consistent` en `logs/tick.log`;
+con el repo aún en seed no hay check) y acabando antes de las 04:30 siguientes. Nunca en domingo
+(`verify` a las 06:00; `maintenance` el primero, a las 07:00). Con `--retry-lock` la restauración
+solo espera al NAS; el coste es del NAS: mientras restauras no puede tomar su lock exclusivo, y su
+check, `verify` o `prune` salen con 11, se reintentan una vez a los 30 min y después fallan (alerta).
+Un check fallido bloquea `forget`/`prune` hasta el siguiente en verde. No se pierde nada.
 
 - [ ] El sha256 del kit coincide con el apuntado y es el último exportado.
 - [ ] **Solo la YubiKey A**: `age-plugin-yubikey --identity` y `escrow test -i` (o `age -d … | tar -t`) dan OK.

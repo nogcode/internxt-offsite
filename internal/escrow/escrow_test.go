@@ -201,7 +201,7 @@ func TestRunbook(t *testing.T) {
 			t.Errorf("RUNBOOK.txt wraps a quoted string: %q", line)
 		}
 	}
-	for _, w := range []string{"--exclude-xattr 'security.*'", "--append-only", "rclone config", "snapshots --host nas", "PATH"} {
+	for _, w := range []string{"--exclude-xattr 'security.*'", "--append-only", "rclone config", "snapshots --host nas", "PATH", "--retry-lock 3h"} {
 		if !strings.Contains(runbook, w) {
 			t.Errorf("RUNBOOK.txt lacks %q", w)
 		}

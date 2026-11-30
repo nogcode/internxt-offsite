@@ -119,9 +119,9 @@ Es el freno, no un fallo.
 ```sh
 export RCLONE_CONFIG=~/ixo-prueba/secrets/rclone.conf RESTIC_PASSWORD_FILE=~/ixo-prueba/secrets/restic.pw
 A="serve restic --stdio --append-only --timeout 15m --contimeout 1m --low-level-retries 10 --tpslimit 3 --tpslimit-burst 3"
-rs() { ~/ixo-prueba/bin/restic -r rclone:inxt:dev/ixo-prueba/restic-crit -o rclone.program=$HOME/ixo-prueba/bin/rclone -o rclone.connections=4 -o "rclone.args=$A" "$@"; }
+rs() { ~/ixo-prueba/bin/restic --retry-lock 3h -r rclone:inxt:dev/ixo-prueba/restic-crit -o rclone.program=$HOME/ixo-prueba/bin/rclone -o rclone.connections=4 -o "rclone.args=$A" "$@"; }
 rs snapshots
-rs restore latest --target ~/ixo-prueba/restore/manual --exclude-xattr 'security.*' --verify
+rs restore latest --tag fotos --target ~/ixo-prueba/restore/manual --exclude-xattr 'security.*' --verify
 diff -r ~/ixo-prueba-datos/fotos ~/ixo-prueba/restore/manual$HOME/ixo-prueba-datos/fotos && echo IGUAL
 ```
 

@@ -418,8 +418,10 @@ keeps them apart.
    rclone config -> n -> name inxt -> storage internxt (email, password, 2FA).
    A="serve restic --stdio --append-only --timeout 15m --contimeout 1m"
    A="$A --low-level-retries 10 --tpslimit 3 --tpslimit-burst 3"
-   Every restic call: -o rclone.connections=4 -o "rclone.args=$A". Restore
-   only: no backup, forget or prune from this machine.
+   Every restic call: --retry-lock 3h -o rclone.connections=4
+   -o "rclone.args=$A". Restore only: no backup, forget or prune from this
+   machine. "repo already locked, waiting": the NAS holds an exclusive lock;
+   let it wait, rerun if it exits 11 after 3 h, never unlock from here.
 4. restic -r rclone:inxt:<remote> snapshots --host nas. Tags = set name; add
    --tag <set> to filter. Tag seed-partial = set never finished its seed.
 5. Restore by snapshot subpath (the Paths column of step 4; restic ls <id>
