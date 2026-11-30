@@ -28,7 +28,7 @@ func cmdInit(c *config.Config, args []string) error {
 	if err := ensureDirs(c.General.BaseDir); err != nil {
 		return err
 	}
-	if err := preflight(ctx, newRemote(c)); err != nil {
+	if err := newRemote(c).Ping(ctx); err != nil {
 		return err
 	}
 	e, err := engine.New(c, args[0])

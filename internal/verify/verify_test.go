@@ -380,7 +380,7 @@ func TestRcloneAuth(t *testing.T) {
 		`CRITICAL: x: refresh token: Payment Required (status 402)`:                                                                "rclone cat: Internxt refused rclone access (status 402): the plan or account has no rclone access, and a reconnect does not help: exit status 1\n",
 	} {
 		r.Engine.Env = append(r.Engine.Env, "ERR="+stderr) // the last ERR wins
-		err := r.rclone(context.Background(), io.Discard, "cat", "inxt:x")
+		err := r.rclone(context.Background(), nil, io.Discard, "cat", "inxt:x")
 		if exitcode.Code(err) != exitcode.Auth || !strings.HasPrefix(err.Error(), want) {
 			t.Errorf("%s: %v (code %d)", stderr, err, exitcode.Code(err))
 		}

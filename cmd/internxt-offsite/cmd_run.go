@@ -108,7 +108,7 @@ func runAction(ctx context.Context, e *env, selected []config.Set) int {
 	if err != nil {
 		x.fail(exitcode.Partial, "drift", err)
 	}
-	if err := preflight(ctx, e.remote); err != nil {
+	if err := e.remote.Ping(ctx); err != nil {
 		x.fail(exitcode.Code(err), "remote", err)
 		return x.worst // no set can run without the remote
 	}

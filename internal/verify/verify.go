@@ -76,11 +76,7 @@ func New(c *config.Config, repo string) (*Repo, error) {
 // rclone runs rclone with the engine's environment (RCLONE_CONFIG) and its
 // bandwidth and rate limits. A failure is a transport error unless rclone
 // reports the object missing (exit 3 or 4) or a rejected login (exitcode.Auth).
-func (r *Repo) rclone(ctx context.Context, stdout io.Writer, args ...string) error {
-	return r.rcloneIn(ctx, nil, stdout, args...)
-}
-
-func (r *Repo) rcloneIn(ctx context.Context, stdin io.Reader, stdout io.Writer, args ...string) error {
+func (r *Repo) rclone(ctx context.Context, stdin io.Reader, stdout io.Writer, args ...string) error {
 	e := r.Engine
 	// same limits as the engine's serve restic: Internxt rate-limits, and downloads share the line
 	args = append(args, "--bwlimit", e.BWLimit, "--timeout", "15m", "--contimeout", "1m",
@@ -122,7 +118,7 @@ type Pack struct {
 // shortcut: Time is the remote's modification time, assumed to be the upload time; track first-seen locally if the backend ever reports source mtimes.
 func (r *Repo) Packs(ctx context.Context) ([]Pack, error) {
 	var out bytes.Buffer
-	if err := r.rclone(ctx, &out, "lsjson", "-R", "--files-only", "--no-mimetype", r.Remote+"/data"); err != nil {
+	if err := r.rclone(ctx, nil, &out, "lsjson", "-R", "--files-only", "--no-mimetype", r.Remote+"/data"); err != nil {
 		return nil, fmt.Errorf("list packs of %s: %w", r.Name, err)
 	}
 	var items []struct {
@@ -376,7 +372,7 @@ func (r *Repo) hashsum(ctx context.Context, paths []string, rec func(path string
 		return recErr
 	}}
 	// rclone's own failure is not returned: matches reads what it left and classifies the error
-	_ = r.rcloneIn(ctx, strings.NewReader(strings.Join(paths, "\n")+"\n"), out,
+	_ = r.rclone(ctx, strings.NewReader(strings.Join(paths, "\n")+"\n"), out,
 		"hashsum", "sha256", "--download", "--checkers", "4", "--files-from", "-", r.Remote)
 	if recErr != nil {
 		return nil, recErr
@@ -413,7 +409,7 @@ func (r *Repo) matches(ctx context.Context, path, id string) (bool, error) {
 	short := int64(-1) // bytes before the first early end
 	for {
 		h := &counted{Hash: sha256.New()}
-		err := r.rclone(ctx, h, "cat", r.Remote+"/"+path)
+		err := r.rclone(ctx, nil, h, "cat", r.Remote+"/"+path)
 		switch {
 		case err == nil:
 			return hex.EncodeToString(h.Sum(nil)) == id, nil

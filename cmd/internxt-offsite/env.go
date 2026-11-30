@@ -42,13 +42,6 @@ func newRemote(c *config.Config) *transport.Remote {
 	return r
 }
 
-// preflight checks the login and the network once, before any set is prepared
-// (no Btrfs snapshot, no pre hook). No retry: rclone retries inside, and tick
-// retries the action later. Auth ends with 14, transport with 10, anything else 1.
-func preflight(ctx context.Context, r *transport.Remote) error {
-	return r.Ping(ctx)
-}
-
 // newEnv builds the env of a run or tick; nothing is probed yet.
 func newEnv(c *config.Config, w io.Writer) (*env, error) {
 	if err := ensureDirs(c.General.BaseDir); err != nil {

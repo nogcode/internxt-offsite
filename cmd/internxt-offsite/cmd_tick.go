@@ -149,7 +149,7 @@ func sundayVerify(ctx context.Context, c *config.Config, st schedule.State, now 
 // withRemote runs the preflight before an action that talks to the remote and watches the remote meanwhile.
 func withRemote(fn func(context.Context, *env) int) func(context.Context, *env) int {
 	return func(ctx context.Context, e *env) int {
-		if err := preflight(ctx, e.remote); err != nil {
+		if err := e.remote.Ping(ctx); err != nil {
 			fmt.Fprintf(e.w, "FAIL  remote: %v\n", err)
 			e.report.Error = "remote: " + firstLine(err)
 			return exitcode.Code(err)

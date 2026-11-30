@@ -141,8 +141,8 @@ func TestWriteRoundTrip(t *testing.T) {
 	if !strings.Contains(string(first), "1h30m") || strings.Contains(string(first), "1h30m0s") {
 		t.Errorf("duration not human-readable:\n%s", first)
 	}
-	if err := Write(filepath.Join(t.TempDir(), "no", "dir.toml"), c); err == nil {
-		t.Error("missing dir: want error")
+	if err := Write(filepath.Join(t.TempDir(), "no", "dir.toml"), c); err != nil { // the wizard relies on it
+		t.Errorf("missing dir: %v", err)
 	}
 }
 

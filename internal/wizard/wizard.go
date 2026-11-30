@@ -105,9 +105,6 @@ func Run(in io.Reader, out io.Writer, path string, launch func(rclone, conf, std
 				fmt.Fprintf(out, "Not written:\n%v\n", err)
 				continue
 			}
-			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-				return fmt.Errorf("create config dir: %w", err)
-			}
 			if err := config.Write(path, c); err != nil {
 				return err
 			}

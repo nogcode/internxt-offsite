@@ -6,12 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
 
 	"github.com/pelletier/go-toml/v2"
+
+	"github.com/NGarate/internxt-offsite/internal/state"
 )
 
 type Config struct {
@@ -178,29 +179,13 @@ func decodeError(path string, err error) error {
 	return fmt.Errorf("%s: %s", path, redact(err.Error()))
 }
 
-// Write stores c at path atomically with mode 0600.
+// Write stores c at path atomically with mode 0600, creating its directory 0700.
 func Write(path string, c *Config) error {
 	data, err := toml.Marshal(c)
 	if err != nil {
 		return fmt.Errorf("encode config: %w", err)
 	}
-	f, err := os.CreateTemp(filepath.Dir(path), ".config-*.tmp") // created 0600
-	if err != nil {
-		return fmt.Errorf("write config: %w", err)
-	}
-	defer os.Remove(f.Name()) // fails harmlessly after the rename
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		return fmt.Errorf("write config: %w", err)
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		return fmt.Errorf("write config: %w", err)
-	}
-	if err := f.Close(); err != nil {
-		return fmt.Errorf("write config: %w", err)
-	}
-	if err := os.Rename(f.Name(), path); err != nil {
+	if err := state.WriteFile(path, data); err != nil {
 		return fmt.Errorf("write config: %w", err)
 	}
 	return nil
