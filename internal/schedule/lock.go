@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"github.com/NGarate/internxt-offsite/internal/exitcode"
+	"github.com/nogcode/internxt-offsite/internal/exitcode"
 )
 
 // Lock is the held run lock (a flock); the kernel drops it if the process dies, so it is never stale.

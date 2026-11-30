@@ -10,11 +10,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/NGarate/internxt-offsite/internal/config"
-	"github.com/NGarate/internxt-offsite/internal/schedule"
-	"github.com/NGarate/internxt-offsite/internal/seed"
-	"github.com/NGarate/internxt-offsite/internal/state"
-	"github.com/NGarate/internxt-offsite/internal/verify"
+	"github.com/nogcode/internxt-offsite/internal/config"
+	"github.com/nogcode/internxt-offsite/internal/schedule"
+	"github.com/nogcode/internxt-offsite/internal/seed"
+	"github.com/nogcode/internxt-offsite/internal/state"
+	"github.com/nogcode/internxt-offsite/internal/verify"
 )
 
 func cmdVerify(c *config.Config, args []string) error {

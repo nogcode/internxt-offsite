@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/NGarate/internxt-offsite/internal/config"
-	"github.com/NGarate/internxt-offsite/internal/engine"
+	"github.com/nogcode/internxt-offsite/internal/config"
+	"github.com/nogcode/internxt-offsite/internal/engine"
 )
 
 // vfy is a CLI with repo crit initialised, set crit backed up and seed-complete, and subset_t = 2.

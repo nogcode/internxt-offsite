@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/NGarate/internxt-offsite/internal/state"
+	"github.com/nogcode/internxt-offsite/internal/state"
 )
 
 // session runs fn as one action: /start ping on check (none when check is ""),

@@ -17,9 +17,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/NGarate/internxt-offsite/internal/config"
-	"github.com/NGarate/internxt-offsite/internal/exitcode"
-	"github.com/NGarate/internxt-offsite/internal/transport"
+	"github.com/nogcode/internxt-offsite/internal/config"
+	"github.com/nogcode/internxt-offsite/internal/exitcode"
+	"github.com/nogcode/internxt-offsite/internal/transport"
 )
 
 // ErrInterrupted means restic stopped on SIGINT (window end or context cancel);

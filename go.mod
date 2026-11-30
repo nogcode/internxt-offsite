@@ -1,4 +1,4 @@
-module github.com/NGarate/internxt-offsite
+module github.com/nogcode/internxt-offsite
 
 go 1.27
 

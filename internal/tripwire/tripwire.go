@@ -21,12 +21,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/NGarate/internxt-offsite/internal/config"
-	"github.com/NGarate/internxt-offsite/internal/engine"
-	"github.com/NGarate/internxt-offsite/internal/retention"
-	"github.com/NGarate/internxt-offsite/internal/snapshot"
-	"github.com/NGarate/internxt-offsite/internal/state"
-	"github.com/NGarate/internxt-offsite/internal/transport"
+	"github.com/nogcode/internxt-offsite/internal/config"
+	"github.com/nogcode/internxt-offsite/internal/engine"
+	"github.com/nogcode/internxt-offsite/internal/retention"
+	"github.com/nogcode/internxt-offsite/internal/snapshot"
+	"github.com/nogcode/internxt-offsite/internal/state"
+	"github.com/nogcode/internxt-offsite/internal/transport"
 )
 
 const (

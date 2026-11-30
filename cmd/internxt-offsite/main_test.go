@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/NGarate/internxt-offsite/internal/exitcode"
+	"github.com/nogcode/internxt-offsite/internal/exitcode"
 )
 
 const minimal = `[general]

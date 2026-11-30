@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NGarate/internxt-offsite/internal/config"
-	"github.com/NGarate/internxt-offsite/internal/engine"
-	"github.com/NGarate/internxt-offsite/internal/exitcode"
+	"github.com/nogcode/internxt-offsite/internal/config"
+	"github.com/nogcode/internxt-offsite/internal/engine"
+	"github.com/nogcode/internxt-offsite/internal/exitcode"
 )
 
 func tool(t *testing.T, name string) string {

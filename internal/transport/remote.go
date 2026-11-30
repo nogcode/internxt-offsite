@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/NGarate/internxt-offsite/internal/config"
-	"github.com/NGarate/internxt-offsite/internal/exitcode"
+	"github.com/nogcode/internxt-offsite/internal/config"
+	"github.com/nogcode/internxt-offsite/internal/exitcode"
 )
 
 // AuthPattern and TransportRE classify rclone 1.76.0 stderr (internxt backend,

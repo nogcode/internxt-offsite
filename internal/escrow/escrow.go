@@ -24,10 +24,10 @@ import (
 	"filippo.io/age"
 	"filippo.io/age/plugin"
 
-	"github.com/NGarate/internxt-offsite/internal/config"
-	"github.com/NGarate/internxt-offsite/internal/engine"
-	"github.com/NGarate/internxt-offsite/internal/state"
-	"github.com/NGarate/internxt-offsite/internal/verify"
+	"github.com/nogcode/internxt-offsite/internal/config"
+	"github.com/nogcode/internxt-offsite/internal/engine"
+	"github.com/nogcode/internxt-offsite/internal/state"
+	"github.com/nogcode/internxt-offsite/internal/verify"
 )
 
 // Manifest is the last kit member: "<sha256>  <name>" lines (sha256sum format) for every other member.

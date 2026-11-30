@@ -12,7 +12,7 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
-	"github.com/NGarate/internxt-offsite/internal/state"
+	"github.com/nogcode/internxt-offsite/internal/state"
 )
 
 type Config struct {

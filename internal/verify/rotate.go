@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/NGarate/internxt-offsite/internal/exitcode"
+	"github.com/nogcode/internxt-offsite/internal/exitcode"
 )
 
 // ErrCoverage means a data subset has gone more than T weeks without a pass.

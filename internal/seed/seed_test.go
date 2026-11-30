@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NGarate/internxt-offsite/internal/engine"
-	"github.com/NGarate/internxt-offsite/internal/state"
+	"github.com/nogcode/internxt-offsite/internal/engine"
+	"github.com/nogcode/internxt-offsite/internal/state"
 )
 
 func TestSize(t *testing.T) {

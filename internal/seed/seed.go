@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/NGarate/internxt-offsite/internal/config"
-	"github.com/NGarate/internxt-offsite/internal/engine"
-	"github.com/NGarate/internxt-offsite/internal/exitcode"
-	"github.com/NGarate/internxt-offsite/internal/state"
+	"github.com/nogcode/internxt-offsite/internal/config"
+	"github.com/nogcode/internxt-offsite/internal/engine"
+	"github.com/nogcode/internxt-offsite/internal/exitcode"
+	"github.com/nogcode/internxt-offsite/internal/state"
 )
 
 // Snapshot tags: seed-partial until the last tranche lands, then seed-complete.

@@ -14,10 +14,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/NGarate/internxt-offsite/internal/config"
-	"github.com/NGarate/internxt-offsite/internal/hooks"
-	"github.com/NGarate/internxt-offsite/internal/snapshot"
-	"github.com/NGarate/internxt-offsite/internal/state"
+	"github.com/nogcode/internxt-offsite/internal/config"
+	"github.com/nogcode/internxt-offsite/internal/hooks"
+	"github.com/nogcode/internxt-offsite/internal/snapshot"
+	"github.com/nogcode/internxt-offsite/internal/state"
 )
 
 // never are entry names no set backs up, wherever they appear below a set path.

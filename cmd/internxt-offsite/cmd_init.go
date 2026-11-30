@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/NGarate/internxt-offsite/internal/config"
-	"github.com/NGarate/internxt-offsite/internal/engine"
-	"github.com/NGarate/internxt-offsite/internal/schedule"
+	"github.com/nogcode/internxt-offsite/internal/config"
+	"github.com/nogcode/internxt-offsite/internal/engine"
+	"github.com/nogcode/internxt-offsite/internal/schedule"
 )
 
 // cmdInit creates one repo explicitly; run never does, so a wrong

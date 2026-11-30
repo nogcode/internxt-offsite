@@ -8,8 +8,8 @@ import (
 	"time"
 	_ "time/tzdata" // Europe/Madrid without relying on the host zoneinfo
 
-	"github.com/NGarate/internxt-offsite/internal/config"
-	"github.com/NGarate/internxt-offsite/internal/exitcode"
+	"github.com/nogcode/internxt-offsite/internal/config"
+	"github.com/nogcode/internxt-offsite/internal/exitcode"
 )
 
 var madrid = func() *time.Location {

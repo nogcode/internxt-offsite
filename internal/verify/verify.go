@@ -24,11 +24,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/NGarate/internxt-offsite/internal/config"
-	"github.com/NGarate/internxt-offsite/internal/engine"
-	"github.com/NGarate/internxt-offsite/internal/exitcode"
-	"github.com/NGarate/internxt-offsite/internal/state"
-	"github.com/NGarate/internxt-offsite/internal/transport"
+	"github.com/nogcode/internxt-offsite/internal/config"
+	"github.com/nogcode/internxt-offsite/internal/engine"
+	"github.com/nogcode/internxt-offsite/internal/exitcode"
+	"github.com/nogcode/internxt-offsite/internal/state"
+	"github.com/nogcode/internxt-offsite/internal/transport"
 )
 
 // ErrMismatch means a remote file's sha256 is not its name: corruption or

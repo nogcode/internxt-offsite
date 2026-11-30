@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NGarate/internxt-offsite/internal/config"
-	"github.com/NGarate/internxt-offsite/internal/engine"
+	"github.com/nogcode/internxt-offsite/internal/config"
+	"github.com/nogcode/internxt-offsite/internal/engine"
 )
 
 // runCLI runs the built internxt-offsite binary against one base_dir.
@@ -98,7 +98,7 @@ func runSetup(t *testing.T) (*runCLI, string, string, string) {
 	dir := t.TempDir()
 	base, src := filepath.Join(dir, "base"), filepath.Join(dir, "src")
 	bin := filepath.Join(dir, "internxt-offsite")
-	if out, err := exec.Command("go", "build", "-o", bin, "github.com/NGarate/internxt-offsite/cmd/internxt-offsite").CombinedOutput(); err != nil {
+	if out, err := exec.Command("go", "build", "-o", bin, "github.com/nogcode/internxt-offsite/cmd/internxt-offsite").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
 	}
 	// a copy, not a symlink: doctor and install refuse tool binaries that resolve outside base_dir

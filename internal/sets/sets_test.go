@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NGarate/internxt-offsite/internal/config"
-	"github.com/NGarate/internxt-offsite/internal/state"
+	"github.com/nogcode/internxt-offsite/internal/config"
+	"github.com/nogcode/internxt-offsite/internal/state"
 )
 
 func must(t *testing.T, err error) {

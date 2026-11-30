@@ -20,9 +20,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/NGarate/internxt-offsite/internal/config"
-	"github.com/NGarate/internxt-offsite/internal/exitcode"
-	"github.com/NGarate/internxt-offsite/internal/hooks"
+	"github.com/nogcode/internxt-offsite/internal/config"
+	"github.com/nogcode/internxt-offsite/internal/exitcode"
+	"github.com/nogcode/internxt-offsite/internal/hooks"
 )
 
 const fakeRclone = "#!/bin/sh\necho 'rclone v1.76.0'\n"

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/NGarate/internxt-offsite/internal/config"
-	"github.com/NGarate/internxt-offsite/internal/exitcode"
+	"github.com/nogcode/internxt-offsite/internal/config"
+	"github.com/nogcode/internxt-offsite/internal/exitcode"
 )
 
 func TestForgetForceNeedsTerminal(t *testing.T) {

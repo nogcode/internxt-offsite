@@ -11,11 +11,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/NGarate/internxt-offsite/internal/config"
-	"github.com/NGarate/internxt-offsite/internal/exitcode"
-	"github.com/NGarate/internxt-offsite/internal/notify"
-	"github.com/NGarate/internxt-offsite/internal/schedule"
-	"github.com/NGarate/internxt-offsite/internal/sets"
+	"github.com/nogcode/internxt-offsite/internal/config"
+	"github.com/nogcode/internxt-offsite/internal/exitcode"
+	"github.com/nogcode/internxt-offsite/internal/notify"
+	"github.com/nogcode/internxt-offsite/internal/schedule"
+	"github.com/nogcode/internxt-offsite/internal/sets"
 )
 
 // tickAction is a scheduled action's Healthchecks check and body.

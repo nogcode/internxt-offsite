@@ -5,7 +5,7 @@ import (
 	"io"
 	"regexp"
 
-	"github.com/NGarate/internxt-offsite/internal/config"
+	"github.com/nogcode/internxt-offsite/internal/config"
 )
 
 // repackRE is a restic size: bytes, or a number with a k/m/g/t suffix.

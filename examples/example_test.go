@@ -4,7 +4,7 @@ package examples_test
 import (
 	"testing"
 
-	"github.com/NGarate/internxt-offsite/internal/config"
+	"github.com/nogcode/internxt-offsite/internal/config"
 )
 
 func TestExampleConfigLoads(t *testing.T) {

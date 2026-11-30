@@ -3,7 +3,7 @@ package main
 import (
 	"os"
 
-	"github.com/NGarate/internxt-offsite/internal/wizard"
+	"github.com/nogcode/internxt-offsite/internal/wizard"
 )
 
 func cmdConfig(path string, args []string) error {

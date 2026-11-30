@@ -8,10 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/NGarate/internxt-offsite/internal/config"
-	"github.com/NGarate/internxt-offsite/internal/notify"
-	"github.com/NGarate/internxt-offsite/internal/state"
-	"github.com/NGarate/internxt-offsite/internal/transport"
+	"github.com/nogcode/internxt-offsite/internal/config"
+	"github.com/nogcode/internxt-offsite/internal/notify"
+	"github.com/nogcode/internxt-offsite/internal/state"
+	"github.com/nogcode/internxt-offsite/internal/transport"
 )
 
 // env is what one action (run, verify, maintenance) gets from its command or from tick.

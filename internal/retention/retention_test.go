@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/NGarate/internxt-offsite/internal/config"
-	"github.com/NGarate/internxt-offsite/internal/engine"
-	"github.com/NGarate/internxt-offsite/internal/exitcode"
+	"github.com/nogcode/internxt-offsite/internal/config"
+	"github.com/nogcode/internxt-offsite/internal/engine"
+	"github.com/nogcode/internxt-offsite/internal/exitcode"
 )
 
 // fake returns an Engine running testdata/fake-restic and its scratch dir;

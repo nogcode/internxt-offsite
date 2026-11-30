@@ -20,7 +20,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/NGarate/internxt-offsite/internal/snapshot"
+	"github.com/nogcode/internxt-offsite/internal/snapshot"
 )
 
 // Plan is a set's tranche ladder, computed once so later tranches stay put

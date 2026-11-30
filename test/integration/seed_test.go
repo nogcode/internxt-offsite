@@ -19,10 +19,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NGarate/internxt-offsite/internal/config"
-	"github.com/NGarate/internxt-offsite/internal/engine"
-	"github.com/NGarate/internxt-offsite/internal/schedule"
-	"github.com/NGarate/internxt-offsite/internal/seed"
+	"github.com/nogcode/internxt-offsite/internal/config"
+	"github.com/nogcode/internxt-offsite/internal/engine"
+	"github.com/nogcode/internxt-offsite/internal/schedule"
+	"github.com/nogcode/internxt-offsite/internal/seed"
 )
 
 // seedConfig is one set of 4 directories of 6 MiB with 8 MiB tranches

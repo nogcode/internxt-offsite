@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"github.com/NGarate/internxt-offsite/internal/config"
+	"github.com/nogcode/internxt-offsite/internal/config"
 )
 
 // The Healthchecks checks. Each has its own ping URL in the secrets file.

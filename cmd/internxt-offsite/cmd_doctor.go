@@ -13,13 +13,13 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/NGarate/internxt-offsite/internal/config"
-	"github.com/NGarate/internxt-offsite/internal/engine"
-	"github.com/NGarate/internxt-offsite/internal/exitcode"
-	"github.com/NGarate/internxt-offsite/internal/hooks"
-	"github.com/NGarate/internxt-offsite/internal/notify"
-	"github.com/NGarate/internxt-offsite/internal/snapshot"
-	"github.com/NGarate/internxt-offsite/internal/transport"
+	"github.com/nogcode/internxt-offsite/internal/config"
+	"github.com/nogcode/internxt-offsite/internal/engine"
+	"github.com/nogcode/internxt-offsite/internal/exitcode"
+	"github.com/nogcode/internxt-offsite/internal/hooks"
+	"github.com/nogcode/internxt-offsite/internal/notify"
+	"github.com/nogcode/internxt-offsite/internal/snapshot"
+	"github.com/nogcode/internxt-offsite/internal/transport"
 )
 
 // pinned host binaries under <base_dir>/bin

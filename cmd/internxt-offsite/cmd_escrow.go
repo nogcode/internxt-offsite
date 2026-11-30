@@ -8,9 +8,9 @@ import (
 
 	"filippo.io/age"
 
-	"github.com/NGarate/internxt-offsite/internal/config"
-	"github.com/NGarate/internxt-offsite/internal/escrow"
-	"github.com/NGarate/internxt-offsite/internal/schedule"
+	"github.com/nogcode/internxt-offsite/internal/config"
+	"github.com/nogcode/internxt-offsite/internal/escrow"
+	"github.com/nogcode/internxt-offsite/internal/schedule"
 )
 
 const escrowUsage = "usage: escrow export [-o kit.tar.age] | escrow test [-i identity-file] [kit.tar.age]"

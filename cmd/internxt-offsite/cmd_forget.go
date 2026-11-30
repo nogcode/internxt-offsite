@@ -11,14 +11,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/NGarate/internxt-offsite/internal/config"
-	"github.com/NGarate/internxt-offsite/internal/engine"
-	"github.com/NGarate/internxt-offsite/internal/exitcode"
-	"github.com/NGarate/internxt-offsite/internal/retention"
-	"github.com/NGarate/internxt-offsite/internal/seed"
-	"github.com/NGarate/internxt-offsite/internal/sets"
-	"github.com/NGarate/internxt-offsite/internal/tripwire"
-	"github.com/NGarate/internxt-offsite/internal/verify"
+	"github.com/nogcode/internxt-offsite/internal/config"
+	"github.com/nogcode/internxt-offsite/internal/engine"
+	"github.com/nogcode/internxt-offsite/internal/exitcode"
+	"github.com/nogcode/internxt-offsite/internal/retention"
+	"github.com/nogcode/internxt-offsite/internal/seed"
+	"github.com/nogcode/internxt-offsite/internal/sets"
+	"github.com/nogcode/internxt-offsite/internal/tripwire"
+	"github.com/nogcode/internxt-offsite/internal/verify"
 )
 
 func cmdForget(c *config.Config, args []string) error {

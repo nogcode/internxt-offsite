@@ -20,8 +20,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/NGarate/internxt-offsite/internal/config"
-	"github.com/NGarate/internxt-offsite/internal/hooks"
+	"github.com/nogcode/internxt-offsite/internal/config"
+	"github.com/nogcode/internxt-offsite/internal/hooks"
 )
 
 // toolSums are the sha256 of the release archives of wantVersions; scripts/dev-tools.sh
