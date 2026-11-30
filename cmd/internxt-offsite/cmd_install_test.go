@@ -119,6 +119,13 @@ func TestInstall(t *testing.T) {
 	if err := os.Mkdir(base, 0o700); err != nil { // an existing dir: MkdirAll alone would keep its mode
 		t.Fatal(err)
 	}
+	logs := filepath.Join(base, "logs")
+	if err := os.Mkdir(logs, 0o755); err != nil { // an older install's world-readable logs/
+		t.Fatal(err)
+	}
+	if err := os.Chmod(logs, 0o755); err != nil { // bypass umask
+		t.Fatal(err)
+	}
 	ctx := context.Background()
 	var out bytes.Buffer
 	if err := install(ctx, base, runtime.GOARCH, &out); err != nil {
@@ -128,6 +135,9 @@ func TestInstall(t *testing.T) {
 		if fi, err := os.Stat(filepath.Join(base, d.name)); err != nil || !fi.IsDir() || fi.Mode().Perm() != d.mode {
 			t.Errorf("%s: %v %v", d.name, fi, err)
 		}
+	}
+	if fi, err := os.Stat(logs); err != nil || fi.Mode().Perm() != 0o700 { // reports and tick.log name paths and sets
+		t.Errorf("logs: %v %v", fi, err)
 	}
 	for name, want := range map[string]struct {
 		mode fs.FileMode

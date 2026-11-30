@@ -47,13 +47,14 @@ var toolBase = map[string]string{
 const maxDownload = 256 << 20
 
 // installDirs are the base_dir layout and modes; cache, tmp and restore hold
-// repo data or restored plaintext, so they stay 0700 like ensureDirs and drill make them.
+// repo data or restored plaintext, so they stay 0700 like ensureDirs and drill make them;
+// logs name backed-up paths and sets.
 var installDirs = []struct {
 	name string
 	mode fs.FileMode
 }{
-	{".", 0o755}, {"bin", 0o755}, {"etc", 0o755}, {"etc/hooks", 0o755}, {"logs", 0o755}, {"escrow", 0o755},
-	{"secrets", 0o700}, {"state", 0o700},
+	{".", 0o755}, {"bin", 0o755}, {"etc", 0o755}, {"etc/hooks", 0o755}, {"escrow", 0o755},
+	{"secrets", 0o700}, {"state", 0o700}, {"logs", 0o700},
 	{"cache", 0o700}, {"tmp", 0o700}, {"restore", 0o700},
 }
 

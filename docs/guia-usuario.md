@@ -47,8 +47,8 @@ si antes pasa `sha256sum -c SHA256SUMS --ignore-missing`.
 
 `install` es idempotente:
 
-- crea `bin/`, `etc/`, `etc/hooks/`, `logs/`, `escrow/` (0755) y `secrets/`, `state/`,
-  `cache/`, `tmp/`, `restore/` (0700); copia su binario a `bin/`;
+- crea `bin/`, `etc/`, `etc/hooks/`, `escrow/` (0755) y `secrets/`, `state/`, `logs/`,
+  `cache/`, `tmp/`, `restore/` (0700), y corrige el modo de los que ya existen; copia su binario a `bin/`;
 - descarga restic y rclone y comprueba su sha256 antes de instalar nada;
 - escribe un `etc/config.toml` inicial si no existe (sin sets ni destinatarios); uno existente se conserva;
 - falla si `bin/internxt-offsite`, `bin/restic`, `bin/rclone`, `etc/config.toml` o sus
