@@ -1,6 +1,6 @@
 # internxt-offsite
 
-Off-site backup of a NAS to an Internxt Drive account.
+Off-site backup of a NAS to an Internxt Drive account. Not affiliated with Internxt.
 
 The tool is data-agnostic: it backs up the paths listed in its configuration with
 [restic](https://restic.net), which talks to Internxt through
@@ -8,6 +8,34 @@ The tool is data-agnostic: it backs up the paths listed in its configuration wit
 `internxt` backend. No docker. It compensates for Internxt's limits in code: read-back
 verification of every uploaded pack, resumable seeding in tranches, rate-limit aware
 scheduling, a deletion tripwire and dead-man alerts.
+
+## Status
+
+Beta: used by its author on one NAS. Commands, configuration keys and
+output may still change between releases. Do a test restore yourself before you rely on
+it (`drill`, and `docs/runbook-dr.md`).
+
+## Requirements
+
+- Linux, x86_64 or arm64, and root.
+- Btrfs only for sets with `snapshot = "btrfs"`; other sets back up the live files.
+- An Internxt account whose plan includes rclone access.
+- restic 0.19.1 and rclone 1.76.0: `install` downloads them from their upstream
+  releases and checks their sha256. They are not redistributed here.
+
+## Install from a release
+
+Download `internxt-offsite-linux-amd64` (or `-arm64`) and `SHA256SUMS` from the
+[releases page](https://github.com/nogcode/internxt-offsite/releases), then, as root:
+
+```sh
+sha256sum -c SHA256SUMS --ignore-missing
+chmod +x internxt-offsite-linux-amd64
+./internxt-offsite-linux-amd64 install --base-dir /srv/internxt-offsite
+```
+
+`install` copies itself to `/srv/internxt-offsite/bin/internxt-offsite`, whatever its
+own file name. The user guide (section 2) goes on with secrets, login and the first run.
 
 ## Layout
 
@@ -45,12 +73,7 @@ Dependabot bumps them and the Go modules weekly, 7 days after each upstream rele
 
 Push a `vX.Y.Z` tag of a commit on `main`. `.github/workflows/release.yml` runs the whole CI,
 builds both binaries without any cache, checks that each reports the tag (`go version -m`),
-and publishes them with `SHA256SUMS`. To check a download:
-
-```sh
-gh release download vX.Y.Z --repo NGarate/internxt-offsite
-sha256sum -c SHA256SUMS --ignore-missing
-```
+and publishes them with `SHA256SUMS`.
 
 ## Docs
 
