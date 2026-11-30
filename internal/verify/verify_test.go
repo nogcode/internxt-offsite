@@ -37,14 +37,14 @@ func TestSubset(t *testing.T) {
 		{time.Unix(604800*300, 0), 256, 45}, // 300 % 256 + 1
 	}
 	for _, tt := range tests {
-		if got := Subset(tt.now, tt.t); got != tt.want {
-			t.Errorf("Subset(%v, %d) = %d, want %d", tt.now, tt.t, got, tt.want)
+		if got := subset(tt.now, tt.t); got != tt.want {
+			t.Errorf("subset(%v, %d) = %d, want %d", tt.now, tt.t, got, tt.want)
 		}
 	}
 	// every subset comes up once per cycle
 	seen := map[int]bool{}
 	for i := range 52 {
-		seen[Subset(day0.Add(time.Duration(i)*week), 52)] = true
+		seen[subset(day0.Add(time.Duration(i)*week), 52)] = true
 	}
 	if len(seen) != 52 {
 		t.Errorf("one cycle covers %d subsets, want 52", len(seen))
@@ -118,7 +118,7 @@ func ent(repo string, n, t int, at time.Time, ok bool) entry {
 
 func TestNext(t *testing.T) {
 	now := day0.Add(3 * week)
-	this := Subset(now, 52)
+	this := subset(now, 52)
 	tests := []struct {
 		name string
 		es   []entry
@@ -201,7 +201,7 @@ func TestRotateCursor(t *testing.T) {
 	ctx := context.Background()
 	r := fakeRepo(t, "1")
 	now := day0
-	n := Subset(now, 4)
+	n := subset(now, 4)
 	label, err := r.Rotate(ctx, now)
 	if err == nil || label != strconv.Itoa(n)+"/4" {
 		t.Fatalf("failing check: %q, %v", label, err)
@@ -235,11 +235,11 @@ func TestRotateCursor(t *testing.T) {
 
 	// no subset passed in more than T weeks
 	r = fakeRepo(t, "1")
-	if _, err := r.Rotate(ctx, now); errors.Is(err, ErrCoverage) {
+	if _, err := r.Rotate(ctx, now); errors.Is(err, errCoverage) {
 		t.Fatalf("first failure: %v", err)
 	}
-	if _, err := r.Rotate(ctx, now.Add(5*week)); !errors.Is(err, ErrCoverage) {
-		t.Errorf("coverage past T: %v, want ErrCoverage", err)
+	if _, err := r.Rotate(ctx, now.Add(5*week)); !errors.Is(err, errCoverage) {
+		t.Errorf("coverage past T: %v, want errCoverage", err)
 	}
 }
 
@@ -254,7 +254,7 @@ func TestRotateArgs(t *testing.T) {
 	if _, err := r.Rotate(ctx, day0); err != nil {
 		t.Fatal(err)
 	}
-	if a := args(); !slices.Equal(a[len(a)-3:], []string{"check", "--read-data-subset", strconv.Itoa(Subset(day0, 4)) + "/4"}) {
+	if a := args(); !slices.Equal(a[len(a)-3:], []string{"check", "--read-data-subset", strconv.Itoa(subset(day0, 4)) + "/4"}) {
 		t.Errorf("subset args = %q", a)
 	}
 	r.Verify.FullRead = []string{"main"}
@@ -413,7 +413,7 @@ func TestGreen(t *testing.T) {
 		{"subset passed", func() { _, _ = r.Rotate(ctx, day0) }, ""},
 		{"check failed", func() { exit("1"); _ = r.Check(ctx) }, "the last structural check failed"},
 		{"check passed again", func() { exit("0"); _ = r.Check(ctx) }, ""},
-		{"subset failed", func() { exit("1"); _, _ = r.Rotate(ctx, day0.Add(week)) }, "the last read-data subset " + strconv.Itoa(Subset(day0, 4)%4+1) + "/4 failed"},
+		{"subset failed", func() { exit("1"); _, _ = r.Rotate(ctx, day0.Add(week)) }, "the last read-data subset " + strconv.Itoa(subset(day0, 4)%4+1) + "/4 failed"},
 		{"subset passed again", func() { exit("0"); _, _ = r.Rotate(ctx, day0.Add(2*week)) }, ""},
 		{"other repo failed", other, ""},
 	}

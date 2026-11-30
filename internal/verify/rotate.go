@@ -15,11 +15,11 @@ import (
 	"github.com/nogcode/internxt-offsite/internal/exitcode"
 )
 
-// ErrCoverage means a data subset has gone more than T weeks without a pass.
-var ErrCoverage = errors.New("rotation: a subset has gone more than T weeks without a pass")
+// errCoverage means a data subset has gone more than T weeks without a pass.
+var errCoverage = errors.New("rotation: a subset has gone more than T weeks without a pass")
 
-// Subset returns this week's subset n of T: a week counter since the epoch that never wraps.
-func Subset(now time.Time, t int) int {
+// subset returns this week's subset n of T: a week counter since the epoch that never wraps.
+func subset(now time.Time, t int) int {
 	return int(now.Unix()/int64(week/time.Second)%int64(t)) + 1
 }
 
@@ -94,7 +94,7 @@ func next(es []entry, repo string, t int, now time.Time) int {
 			return e.n%t + 1
 		}
 	}
-	return Subset(now, t)
+	return subset(now, t)
 }
 
 // coverageWeeks is the most whole weeks any subset 1..t of repo has gone
@@ -140,7 +140,7 @@ func (r *Repo) CoverageWeeks(now time.Time) (int, error) {
 // else --read-data-subset n/T with n from next. Never --with-cache: restic
 // would read the tree packs from its cache instead of from Internxt. It logs
 // the attempt to state/verify-subsets.tsv and returns the "n/T" it checked.
-// ErrCoverage joins the result when the coverage age exceeds T weeks.
+// errCoverage joins the result when the coverage age exceeds T weeks.
 func (r *Repo) Rotate(ctx context.Context, now time.Time) (string, error) {
 	t := r.T()
 	es, err := readEntries(r.subsetsPath())
@@ -173,7 +173,7 @@ func (r *Repo) Rotate(ctx context.Context, now time.Time) (string, error) {
 	es = append(es, entry{repo: r.Name, n: n, t: t, at: now.UTC().Truncate(time.Second), ok: checkErr == nil})
 	if w := coverageWeeks(es, r.Name, t, now); w > t {
 		checkErr = errors.Join(checkErr, &exitcode.Error{Code: exitcode.Fail,
-			Err: fmt.Errorf("repo %s: %w (%d weeks, T = %d)", r.Name, ErrCoverage, w, t)})
+			Err: fmt.Errorf("repo %s: %w (%d weeks, T = %d)", r.Name, errCoverage, w, t)})
 	}
 	return label, checkErr
 }

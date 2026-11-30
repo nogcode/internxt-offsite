@@ -135,7 +135,7 @@ func TestIntegration(t *testing.T) {
 	randFile(t, c0, 10)
 	_ = os.Chtimes(c0, fi.ModTime(), fi.ModTime())
 	_ = os.Chtimes(filepath.Join(src, "a.bin"), time.Now(), time.Now())
-	if d, err := r.Drill(ctx, c.Sets); !errors.Is(err, ErrDrill) || len(d) != 1 || d[0].Compared != 2 || d[0].Skipped != 1 || len(d[0].Mismatches) != 1 {
+	if d, err := r.Drill(ctx, c.Sets); !errors.Is(err, errDrill) || len(d) != 1 || d[0].Compared != 2 || d[0].Skipped != 1 || len(d[0].Mismatches) != 1 {
 		t.Fatalf("drill after change = %+v, %v", d, err)
 	}
 
@@ -153,7 +153,7 @@ func TestIntegration(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(esc, "config"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.CompareEscrow(ctx); !errors.Is(err, ErrEscrow) || !strings.Contains(err.Error(), "config (differs)") {
+	if _, err := r.CompareEscrow(ctx); !errors.Is(err, errEscrow) || !strings.Contains(err.Error(), "config (differs)") {
 		t.Fatalf("escrow differs: %v", err)
 	}
 
@@ -192,8 +192,8 @@ func TestIntegration(t *testing.T) {
 	}
 	before, _ := os.ReadFile(r.verifiedPath())
 	res, err = r.ReadBack(ctx, false, time.Now().Add(5*week))
-	if !errors.Is(err, ErrMismatch) || !Critical(err) || exitcode.Code(err) != exitcode.Fail || !errors.Is(err, ErrLag) {
-		t.Fatalf("corrupt packs: %v, want critical ErrMismatch and ErrLag", err)
+	if !errors.Is(err, errMismatch) || !Critical(err) || exitcode.Code(err) != exitcode.Fail || !errors.Is(err, errLag) {
+		t.Fatalf("corrupt packs: %v, want critical errMismatch and errLag", err)
 	}
 	if len(res.Mismatches) != len(todo) || res.Unverified != len(todo) {
 		t.Fatalf("result = %+v, want %d mismatches", res, len(todo))

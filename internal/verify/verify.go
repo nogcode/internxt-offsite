@@ -32,15 +32,15 @@ import (
 	"github.com/nogcode/internxt-offsite/internal/transport"
 )
 
-// ErrMismatch means a remote file's sha256 is not its name: corruption or
+// errMismatch means a remote file's sha256 is not its name: corruption or
 // truncation on the remote. It is critical; the file is never deleted here.
-var ErrMismatch = errors.New("read-back: sha256 differs from the file name")
+var errMismatch = errors.New("read-back: sha256 differs from the file name")
 
-// ErrLag means packs stayed unverified longer than verify.seed_lag_weeks.
-var ErrLag = errors.New("read-back: packs unverified longer than verify.seed_lag_weeks")
+// errLag means packs stayed unverified longer than verify.seed_lag_weeks.
+var errLag = errors.New("read-back: packs unverified longer than verify.seed_lag_weeks")
 
 // Critical reports whether err must be notified as critical (a read-back mismatch).
-func Critical(err error) bool { return errors.Is(err, ErrMismatch) }
+func Critical(err error) bool { return errors.Is(err, errMismatch) }
 
 const week = 7 * 24 * time.Hour
 
@@ -206,8 +206,8 @@ type ReadBackResult struct {
 // ReadBack downloads every unverified pack, or during the seed the oldest
 // ones up to the daily budget, plus every index and snapshot file not read
 // back before, and checks sha256 == name. Verified IDs are appended to the state files at once.
-// It keeps going past a mismatch and then returns ErrMismatch (exit 1,
-// Critical); ErrLag joins it when a pack is unverified past seed_lag_weeks.
+// It keeps going past a mismatch and then returns errMismatch (exit 1,
+// Critical); errLag joins it when a pack is unverified past seed_lag_weeks.
 // shortcut: the seed budget applies per call; the daily run calls it once a day.
 func (r *Repo) ReadBack(ctx context.Context, seed bool, now time.Time) (*ReadBackResult, error) {
 	packs, unverified, err := r.unverified(ctx)
@@ -304,7 +304,7 @@ func (r *Repo) ReadBack(ctx context.Context, seed bool, now time.Time) (*ReadBac
 	errs := []error{readErr}
 	if len(res.Mismatches) > 0 {
 		errs = append(errs, &exitcode.Error{Code: exitcode.Fail,
-			Err: fmt.Errorf("repo %s: %w: %s", r.Name, ErrMismatch, strings.Join(res.Mismatches, ", "))})
+			Err: fmt.Errorf("repo %s: %w: %s", r.Name, errMismatch, strings.Join(res.Mismatches, ", "))})
 	}
 	lagged := 0
 	for _, p := range unverified {
@@ -321,7 +321,7 @@ func (r *Repo) ReadBack(ctx context.Context, seed bool, now time.Time) (*ReadBac
 	}
 	if lagged > 0 {
 		errs = append(errs, &exitcode.Error{Code: exitcode.Fail,
-			Err: fmt.Errorf("repo %s: %w: %d pack(s), oldest uploaded %s", r.Name, ErrLag, lagged, res.Oldest.Format(time.DateOnly))})
+			Err: fmt.Errorf("repo %s: %w: %d pack(s), oldest uploaded %s", r.Name, errLag, lagged, res.Oldest.Format(time.DateOnly))})
 	}
 	return res, errors.Join(errs...)
 }

@@ -21,11 +21,11 @@ import (
 	"github.com/nogcode/internxt-offsite/internal/snapshot"
 )
 
-// ErrDrill means a restored file differs from its unchanged source file.
-var ErrDrill = errors.New("drill: restored content differs from the source")
+// errDrill means a restored file differs from its unchanged source file.
+var errDrill = errors.New("drill: restored content differs from the source")
 
-// ErrEscrow means the remote config or keys differ from the escrow copy.
-var ErrEscrow = errors.New("drill: repo config or keys differ from the escrow copy")
+// errEscrow means the remote config or keys differ from the escrow copy.
+var errEscrow = errors.New("drill: repo config or keys differ from the escrow copy")
 
 // DrillResult is the drill of one set.
 type DrillResult struct {
@@ -76,7 +76,7 @@ func (r *Repo) Drill(ctx context.Context, sets []config.Set) ([]DrillResult, err
 		res = append(res, *d)
 		if len(d.Mismatches) > 0 {
 			errs = append(errs, &exitcode.Error{Code: exitcode.Fail,
-				Err: fmt.Errorf("set %s: %w: %s", s.Name, ErrDrill, strings.Join(d.Mismatches, ", "))})
+				Err: fmt.Errorf("set %s: %w: %s", s.Name, errDrill, strings.Join(d.Mismatches, ", "))})
 		}
 	}
 	return res, errors.Join(errs...)
@@ -315,7 +315,7 @@ func (r *Repo) CompareEscrow(ctx context.Context) (bool, error) {
 	}
 	if len(diffs) > 0 {
 		return true, &exitcode.Error{Code: exitcode.Fail,
-			Err: fmt.Errorf("repo %s: %w: %s", r.Name, ErrEscrow, strings.Join(diffs, ", "))}
+			Err: fmt.Errorf("repo %s: %w: %s", r.Name, errEscrow, strings.Join(diffs, ", "))}
 	}
 	return true, nil
 }
