@@ -16,6 +16,7 @@ import (
 	"hash"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -220,7 +221,8 @@ func (r *Repo) ReadBack(ctx context.Context, seed bool, now time.Time) (*ReadBac
 		if err != nil {
 			return nil, fmt.Errorf("verify.seed_daily_gb: %w", err)
 		}
-		todo = pick(unverified, cmp.Or(perDay, avgUpload(packs, now)))
+		// auto with nothing uploaded for a week averages 0: read the whole backlog, not one pack per run
+		todo = pick(unverified, cmp.Or(perDay, avgUpload(packs, now), math.MaxInt64))
 	}
 	f, err := openAppend(r.verifiedPath())
 	if err != nil {

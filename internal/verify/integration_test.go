@@ -250,3 +250,15 @@ func TestRotateReadsRemote(t *testing.T) {
 		t.Fatalf("rotate %s passed over a tree pack corrupted on the remote", label)
 	}
 }
+
+// TestAutoBudgetIdleWeek: with seed_daily_gb = "auto" and nothing uploaded for
+// a week the average is 0; the read-back then reads the whole backlog.
+func TestAutoBudgetIdleWeek(t *testing.T) {
+	r, e, c, _ := setup(t)
+	randFile(t, filepath.Join(c.Sets[0].Paths[0], "a.bin"), 1<<20)
+	backup(t, e, c.Sets[0].Paths[0])
+	res, err := r.ReadBack(context.Background(), true, time.Now().Add(8*24*time.Hour))
+	if err != nil || res.Packs < 2 || res.Unverified != 0 {
+		t.Fatalf("read-back = %+v, %v; want every pack read", res, err)
+	}
+}
