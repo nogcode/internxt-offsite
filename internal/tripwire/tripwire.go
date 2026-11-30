@@ -62,6 +62,7 @@ type block struct {
 	BlockDeletes bool              `json:"block_deletes"`
 	Time         time.Time         `json:"time,omitzero"`     // of the newest reason; an ack must be newer
 	Reasons      map[string]string `json:"reasons,omitempty"` // by key
+	Sizes        map[string]int64  `json:"sizes,omitempty"`   // largest loss alerted, by key: a larger one alerts again
 	Acked        []string          `json:"acked,omitempty"`   // snapshot keys a human accepted: not reported again
 }
 
@@ -165,6 +166,7 @@ type audit struct {
 	last, next baseline
 	acked      []string
 	hits       map[string]string
+	sizes      map[string]int64
 	alerts     []string
 	incomplete error
 	lastDelete time.Time // the tool's newest forget or prune in any repo
@@ -189,7 +191,7 @@ func Audit(ctx context.Context, d Deps) (Result, error) {
 	if d.Now != nil {
 		now = d.Now
 	}
-	a := &audit{Deps: d, now: now().UTC(), acked: b.Acked, hits: map[string]string{}}
+	a := &audit{Deps: d, now: now().UTC(), acked: b.Acked, hits: map[string]string{}, sizes: map[string]int64{}}
 	if err := state.Read(lastPath(base), &a.last); err != nil {
 		return Result{}, err
 	}
@@ -206,10 +208,13 @@ func Audit(ctx context.Context, d Deps) (Result, error) {
 	if b.Reasons == nil {
 		b.Reasons = map[string]string{}
 	}
+	if b.Sizes == nil {
+		b.Sizes = map[string]int64{}
+	}
 	for _, k := range slices.Sorted(maps.Keys(a.hits)) {
-		if _, ok := b.Reasons[k]; !ok {
+		if a.sizes[k] > b.Sizes[k] {
 			res.Hits = append(res.Hits, a.hits[k])
-			b.BlockDeletes, b.Time = true, a.now
+			b.BlockDeletes, b.Time, b.Sizes[k] = true, a.now, a.sizes[k]
 		}
 		b.Reasons[k] = a.hits[k]
 	}
@@ -223,11 +228,11 @@ func Audit(ctx context.Context, d Deps) (Result, error) {
 	return res, nil
 }
 
-func (a *audit) hit(key, reason string) {
+func (a *audit) hit(key, reason string, size int64) {
 	if ackable(key) && slices.Contains(a.acked, key) {
 		return
 	}
-	a.hits[key] = reason
+	a.hits[key], a.sizes[key] = reason, size
 }
 
 func (a *audit) alert(format string, args ...any) {
@@ -263,7 +268,7 @@ func (a *audit) repo(ctx context.Context, repo string) error {
 	case old.PacksTime.IsZero() || n >= old.Packs || rec.LastPrune.After(old.PacksTime):
 		next.Packs, next.PacksTime = n, a.now
 	case (old.Packs-n)*100 > old.Packs*dropPct:
-		a.hit("packs:"+repo, fmt.Sprintf("repo %s: pack count dropped from %d to %d outside a prune", repo, old.Packs, n))
+		a.hit("packs:"+repo, fmt.Sprintf("repo %s: pack count dropped from %d to %d outside a prune", repo, old.Packs, n), int64(old.Packs-n))
 	} // a smaller drop keeps the old baseline, so repeated small drops add up
 	a.next.Repos[repo] = next
 	return nil
@@ -287,7 +292,7 @@ func (a *audit) snapshots(repo string, snaps []engine.Snapshot, old map[string][
 		}
 		cur[k] = append(cur[k], s.ID)
 		if why := a.foreign(s, sets); len(why) > 0 {
-			a.hit("snapshot:"+repo+"/"+s.ID, fmt.Sprintf("repo %s: snapshot %s not made by this tool: %s", repo, short(s.ID), strings.Join(why, "; ")))
+			a.hit("snapshot:"+repo+"/"+s.ID, fmt.Sprintf("repo %s: snapshot %s not made by this tool: %s", repo, short(s.ID), strings.Join(why, "; ")), 1)
 		}
 	}
 	for set, ids := range old {
@@ -298,7 +303,7 @@ func (a *audit) snapshots(repo string, snaps []engine.Snapshot, old map[string][
 			}
 		}
 		if gone > 0 {
-			a.hit("snapshots:"+repo+"/"+set, fmt.Sprintf("repo %s: %d of %d recorded snapshots of set %q disappeared outside the tool's forget", repo, gone, len(ids), set))
+			a.hit("snapshots:"+repo+"/"+set, fmt.Sprintf("repo %s: %d of %d recorded snapshots of set %q disappeared outside the tool's forget", repo, gone, len(ids), set), int64(gone))
 			cur[set] = ids // keep the baseline until acknowledged
 		}
 	}
@@ -377,7 +382,7 @@ func (a *audit) usage(ctx context.Context) {
 	case old.UsedTime.IsZero() || u.Used >= old.Used || a.now.Before(a.lastDelete.Add(usedLag)):
 		a.next.Used, a.next.UsedTime = u.Used, a.now
 	case old.Used-u.Used > max(old.Used*dropPct/100, usedDropMin):
-		a.hit("used", fmt.Sprintf("used space dropped from %.1f to %.1f GiB outside a prune", gib(old.Used), gib(u.Used)))
+		a.hit("used", fmt.Sprintf("used space dropped from %.1f to %.1f GiB outside a prune", gib(old.Used), gib(u.Used)), old.Used-u.Used)
 	}
 }
 

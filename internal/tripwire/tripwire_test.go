@@ -249,6 +249,69 @@ func TestUsage(t *testing.T) {
 	}
 }
 
+// A reason that grows alerts again and moves the block's time, so an ack
+// given for the smaller loss no longer clears it; an unchanged one is silent.
+func TestSnapshotsGoneGrows(t *testing.T) {
+	f := newFake(t)
+	base := f.c.General.BaseDir
+	id4 := strings.Repeat("4", 64)
+	f.snaps = []engine.Snapshot{f.snap(id1), f.snap(id2), f.snap(id3), f.snap(id4)}
+	f.audit(t)
+	f.now = f.now.Add(time.Hour)
+	t1 := f.now
+	f.snaps = f.snaps[1:]
+	if res := f.audit(t); len(res.Hits) != 1 || !strings.Contains(res.Hits[0], "1 of 4") {
+		t.Fatalf("T1 hits = %q, want 1 of 4", res.Hits)
+	}
+	f.now = f.now.Add(time.Hour)
+	f.snaps = nil
+	if res := f.audit(t); len(res.Hits) != 1 || !strings.Contains(res.Hits[0], "4 of 4") {
+		t.Fatalf("T2 hits = %q, want 4 of 4", res.Hits)
+	}
+	var b block
+	if err := state.Read(blockPath(base), &b); err != nil || !b.Time.Equal(f.now) {
+		t.Fatalf("block time = %v, %v; want T2 %v", b.Time, err, f.now)
+	}
+	// an ack from between the audits that T2's audit did not apply yet
+	ack := t1.Add(30 * time.Minute)
+	if err := os.WriteFile(ackPath(base), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(ackPath(base), ack, ack); err != nil {
+		t.Fatal(err)
+	}
+	if blocked, _ := Blocked(base); !blocked {
+		t.Fatal("an ack older than the grown reason cleared the block")
+	}
+	f.now = f.now.Add(time.Hour)
+	if res := f.audit(t); !res.Blocked || len(res.Hits) != 0 {
+		t.Fatalf("T3 unchanged: %+v, want blocked without hits", res)
+	}
+}
+
+// The used baseline stays put while blocked: the same drop is silent, a larger one alerts again.
+func TestUsageDropGrows(t *testing.T) {
+	const gib = int64(1) << 30
+	f := newFake(t)
+	f.used = 1024 * gib
+	f.audit(t)
+	for _, tt := range []struct {
+		used int64
+		hits int
+	}{{960 * gib, 1}, {960 * gib, 0}, {900 * gib, 1}} {
+		f.now, f.used = f.now.Add(time.Hour), tt.used
+		res := f.audit(t)
+		var last baseline
+		if err := state.Read(lastPath(f.c.General.BaseDir), &last); err != nil {
+			t.Fatal(err)
+		}
+		if !res.Blocked || len(res.Hits) != tt.hits || last.Used != 1024*gib {
+			t.Fatalf("used %d GiB: blocked %v, hits %q, base %d GiB; want blocked, %d hits, base 1024 GiB",
+				tt.used/gib, res.Blocked, res.Hits, last.Used/gib, tt.hits)
+		}
+	}
+}
+
 // A failed listing is never "all present": the audit is incomplete and keeps
 // the baseline, so what disappeared meanwhile is still found afterwards.
 func TestListingFails(t *testing.T) {
