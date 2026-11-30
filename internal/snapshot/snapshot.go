@@ -43,9 +43,9 @@ type Mapping struct {
 }
 
 // Plan maps each path of set to its fixed snapshot location without creating
-// anything. It fails when a path is not on Btrfs, its subvolume has nested
-// subvolumes or other filesystems are mounted below it, which a snapshot would
-// show as empty directories.
+// anything. It fails when a path is not on Btrfs, or nested subvolumes or
+// other filesystems lie below it, which a snapshot would show as empty
+// directories.
 func (b *Btrfs) Plan(ctx context.Context, set string, paths []string) ([]Mapping, error) {
 	mounts, err := os.ReadFile(cmp.Or(b.MountInfo, "/proc/self/mountinfo"))
 	if err != nil {
@@ -57,7 +57,7 @@ func (b *Btrfs) Plan(ctx context.Context, set string, paths []string) ([]Mapping
 		if err != nil {
 			return nil, fmt.Errorf("snapshot %s: %w", p, err)
 		}
-		mnt, fstype, below := mountOf(string(mounts), src)
+		mnt, root, fstype, below := mountOf(string(mounts), src)
 		if fstype != "btrfs" {
 			return nil, fmt.Errorf("snapshot %s: on %q filesystem at %s, not btrfs", p, fstype, mnt)
 		}
@@ -69,6 +69,7 @@ func (b *Btrfs) Plan(ctx context.Context, set string, paths []string) ([]Mapping
 		if err != nil {
 			return nil, err
 		}
+		nested = slices.DeleteFunc(nested, func(n string) bool { return outside(n, root, mnt, src) })
 		if len(nested) > 0 {
 			return nil, fmt.Errorf("snapshot %s: subvolume %s has nested subvolumes %s; a snapshot would back them up empty: make each its own set path on a separate subvolume or a plain directory",
 				p, subvol, strings.Join(nested, ", "))
@@ -148,8 +149,6 @@ func (b *Btrfs) run(ctx context.Context, args ...string) error {
 }
 
 // nested lists the subvolumes directly below subvol, ignoring this tool's snapshots.
-// shortcut: for a set path below its subvolume root, nested subvolumes outside
-// the path fail it too; filter by path if a share layout needs that.
 func (b *Btrfs) nested(ctx context.Context, subvol string) ([]string, error) {
 	var stderr strings.Builder
 	cmd := exec.CommandContext(ctx, cmp.Or(b.Bin, "btrfs"), "subvolume", "list", "-o", subvol) //nolint:gosec // fixed binary
@@ -159,6 +158,21 @@ func (b *Btrfs) nested(ctx context.Context, subvol string) ([]string, error) {
 		return nil, fmt.Errorf("btrfs subvolume list -o %s: %w: %s", subvol, err, strings.TrimSpace(stderr.String()))
 	}
 	return parseList(string(out)), nil
+}
+
+// outside reports whether the nested subvolume btrfs lists as listed, a path
+// from the top of the filesystem, is found on disk outside src: a volume's
+// root subvolume holds system subvolumes that are in no snapshot of a folder
+// beside them. root is what mnt shows of the filesystem. One that cannot be
+// placed counts as below src.
+func outside(listed, root, mnt, src string) bool {
+	rel, err := filepath.Rel(root, "/"+listed)
+	if err != nil || !filepath.IsLocal(rel) {
+		return false
+	}
+	p := filepath.Join(mnt, rel)
+	var st syscall.Stat_t
+	return syscall.Stat(p, &st) == nil && st.Ino == subvolRootIno && !within(p, src)
 }
 
 // parseList extracts the paths from "ID 257 gen 9 top level 5 path a/b" lines.
@@ -173,9 +187,9 @@ func parseList(out string) []string {
 	return paths
 }
 
-// mountOf returns the mount point and filesystem type holding path, and the
-// mount points below path, from mountinfo text.
-func mountOf(mountinfo, path string) (mnt, fstype string, below []string) {
+// mountOf returns the mount point holding path, the root of that mount within
+// its filesystem and its type, and the mount points below path, from mountinfo text.
+func mountOf(mountinfo, path string) (mnt, root, fstype string, below []string) {
 	sc := bufio.NewScanner(strings.NewReader(mountinfo))
 	for sc.Scan() {
 		pre, post, ok := strings.Cut(sc.Text(), " - ")
@@ -186,12 +200,12 @@ func mountOf(mountinfo, path string) (mnt, fstype string, below []string) {
 		mp := unescape.Replace(f[4])
 		// later lines mount over earlier ones at the same point
 		if within(path, mp) && len(mp) >= len(mnt) {
-			mnt, fstype, below = mp, g[0], nil // a mount here hides the earlier ones below it
+			mnt, root, fstype, below = mp, unescape.Replace(f[3]), g[0], nil // a mount here hides the earlier ones below it
 		} else if within(mp, path) {
 			below = append(below, mp)
 		}
 	}
-	return mnt, fstype, below
+	return mnt, root, fstype, below
 }
 
 var unescape = strings.NewReplacer(`\040`, " ", `\011`, "\t", `\012`, "\n", `\134`, `\`)

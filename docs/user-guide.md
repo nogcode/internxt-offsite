@@ -507,7 +507,7 @@ YubiKey, the Internxt credentials and any Linux are enough.
 - [ ] Each compose project in its own folder, with `compose.yaml`, `.env` and **bind mounts** inside. No named volumes (`docker volume ls`).
 - [ ] Images pinned to a version (no `:latest`).
 - [ ] The docker data-root (`docker info -f '{{.DockerRootDir}}'`) outside every set path.
-- [ ] `btrfs subvolume list -o <path>` empty on every set path, or each subvolume as its own path (nested subvolumes are rejected).
+- [ ] No subvolume nested below a set path, or each one as its own path: those are rejected. `btrfs subvolume list -o <path>` lists the ones of the whole subvolume; the ones beside the path do not count.
 - [ ] No other file system mounted below a path of a btrfs set (`findmnt -rno TARGET | grep '^<path>/'` empty): the snapshot does not cross mounts, so the set is rejected.
 - [ ] Sets: `services` (pre_hook `docker compose stop`, post_hook `start`, repo `crit`) and `clouds` (no hooks, at the end of the seed).
 - [ ] If the future NAS may be ARM: `pg_dump`/`mysqldump` in the pre_hook for the important databases.

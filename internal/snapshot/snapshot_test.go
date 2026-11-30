@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -29,9 +30,12 @@ garbage
 		{"/", "/", "ext4", "/vol1,/vol 2,/vol1/tmpfs,/vol1,/vol1/share/usb"},
 	}
 	for _, tt := range tests {
-		if mnt, fs, below := mountOf(info, tt.path); mnt != tt.mnt || fs != tt.fstype || strings.Join(below, ",") != tt.below {
-			t.Errorf("mountOf(%q) = %q %q %q, want %q %q %q", tt.path, mnt, fs, below, tt.mnt, tt.fstype, tt.below)
+		if mnt, root, fs, below := mountOf(info, tt.path); mnt != tt.mnt || root != "/" || fs != tt.fstype || strings.Join(below, ",") != tt.below {
+			t.Errorf("mountOf(%q) = %q %q %q %q, want %q / %q %q", tt.path, mnt, root, fs, below, tt.mnt, tt.fstype, tt.below)
 		}
+	}
+	if _, root, _, _ := mountOf("30 22 0:30 /@vol /vol1 rw - btrfs /dev/md1 rw\n", "/vol1/share"); root != "/@vol" {
+		t.Errorf("root of a subvolume mount = %q, want /@vol", root)
 	}
 }
 
@@ -187,5 +191,44 @@ func TestPlanMountsBelow(t *testing.T) {
 	}
 	if _, err := f.b.Plan(ctx, "s", []string{filepath.Join(f.share, "sub")}); err != nil {
 		t.Errorf("mount beside: %v", err)
+	}
+}
+
+// Only a nested subvolume below the set path refuses it: one beside the path,
+// in the same subvolume, is in no snapshot of it. One that cannot be placed
+// on disk refuses too.
+func TestPlanNestedOutsidePath(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	sub := filepath.Join(f.share, "sub")
+	must(t, os.Mkdir(filepath.Join(f.share, "other"), 0o700))
+	for _, p := range []string{"other/out", "sub/in"} {
+		if out, err := exec.Command(f.b.Bin, "subvolume", "create", filepath.Join(f.share, p)).CombinedOutput(); err != nil {
+			t.Fatalf("create: %v %s", err, out)
+		}
+	}
+	// btrfs lists paths from the top of the filesystem; the mount shows it from /@
+	must(t, os.WriteFile(f.b.MountInfo, []byte("30 1 0:30 /@ "+f.vol+" rw - btrfs /dev/x rw\n"), 0o600))
+	tests := []struct {
+		name, path, list string
+		refused          string // "" when Plan accepts
+	}{
+		{"beside the path", sub, "@/share/other/out", ""},
+		{"below the subvolume root", f.share, "@/share/other/out", "nested subvolumes @/share/other/out;"},
+		{"one below the path", sub, "@/share/other/out @/share/sub/in", "nested subvolumes @/share/sub/in;"},
+		{"outside what the mount shows", sub, "elsewhere/share/other/out", "nested subvolumes elsewhere/share/other/out;"},
+		{"not on disk", sub, "@/share/other/gone", "nested subvolumes @/share/other/gone;"},
+		{"a plain directory there", sub, "@/share/other", "nested subvolumes @/share/other;"},
+	}
+	for _, tt := range tests {
+		var list string
+		for i, p := range strings.Fields(tt.list) {
+			list += "ID " + strconv.Itoa(300+i) + " gen 1 top level 256 path " + p + "\n"
+		}
+		must(t, os.WriteFile(f.list, []byte(list), 0o600))
+		_, err := f.b.Plan(ctx, "s", []string{tt.path})
+		if (err == nil) != (tt.refused == "") || err != nil && !strings.Contains(err.Error(), tt.refused) {
+			t.Errorf("%s: err = %v, want %q", tt.name, err, tt.refused)
+		}
 	}
 }

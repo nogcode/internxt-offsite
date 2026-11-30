@@ -16,7 +16,7 @@ against a local remote (§3).
 
 Not tested: real Internxt errors (wrong 2FA, expired session, 402, account full 420)
 and, on the NAS, the task scheduler task, Healthchecks, `docker compose up -d` on
-restored data, and a set that is a plain folder of a subvolume with nested subvolumes (§3).
+restored data, and a set that is a plain folder of a subvolume with nested subvolumes beside it (§3).
 
 ## 1. Automatic tests (laptop, without touching Internxt)
 
@@ -181,6 +181,6 @@ Pending:
    and run `docker compose up -d`. If the container cannot read its data, fix the
    SMACK label before taking the runbook as good.
 2. The task scheduler task (guide §5) and Healthchecks (guide §6).
-3. A set whose path is a plain folder of a subvolume with nested system subvolumes:
-   today `doctor` rejects it as "nested subvolumes". Check each path with
-   `stat -c '%i %n' <path>`: 256 means it is a subvolume of its own.
+3. A set whose path is a plain folder of a subvolume with nested system subvolumes beside it
+   (`stat -c '%i %n' <path>` is not 256): `doctor` must accept it, and reject it only when a
+   subvolume lies below the path. Covered by a unit test on a real Btrfs, not yet run on the NAS.
