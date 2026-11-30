@@ -2,7 +2,7 @@
 //
 // A snapshot must live on the source's filesystem, and base_dir may be on
 // another volume, so snapshots go to <mount point>/.offsite-snap/<set>/<i>
-// (ADR-002), not to <base_dir>/snap. The location is fixed per set path
+// not to <base_dir>/snap. The location is fixed per set path
 // because restic finds the parent snapshot by host and paths.
 package snapshot
 

@@ -80,8 +80,6 @@ and publishes them with `SHA256SUMS`.
 - [docs/guia-usuario.md](docs/guia-usuario.md): install, Internxt login, first run, alerts, exit codes, retention, escrow.
 - [docs/runbook-dr.md](docs/runbook-dr.md): restore on another machine with the escrow kit.
 - [docs/pruebas-manuales.md](docs/pruebas-manuales.md): end-to-end tests by hand before production (laptop, then NAS).
-- Design records (outside this repository): ADR-002 "Internxt-only Off-site Backup" and
-  ADR-003 "Transporte nativo", which replaces ADR-002's transport.
 
 ## Rules for this repository
 

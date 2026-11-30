@@ -24,7 +24,7 @@ const (
 
 const (
 	retryDelay         = 30 * time.Minute
-	maxAborts          = 3 // transport aborts or restic exit 1 per scheduled slot before giving up (ADR-002 exit table)
+	maxAborts          = 3 // transport aborts or restic exit 1 per scheduled slot before giving up
 	maintenanceCatchUp = 7 * 24 * time.Hour
 	windowMargin       = time.Hour // seed tranches stop 1 h before the next run (04:30 -> 03:30)
 	futureSlack        = 24 * time.Hour
@@ -128,7 +128,7 @@ func slotPassed(sched cron.Schedule, firstWeek bool, last, now time.Time) bool {
 
 // Record stores a finished attempt of a (from Due) with its exit code and plans
 // the retry: after exitcode.Transport, or when fatal (a set hit restic exit 1,
-// which run reports as exitcode.Partial; ADR-002 exit table), one retry 30 min later with one connection
+// which run reports as exitcode.Partial), one retry 30 min later with one connection
 // less (min 1), until 3 aborts in the slot; after exitcode.Locked one retry 30
 // min later. Anything else, exitcode.Partial included, waits for the next slot.
 func Record(st State, a Action, start, finish time.Time, code int, fatal bool) {

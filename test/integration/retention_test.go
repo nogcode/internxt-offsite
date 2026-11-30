@@ -162,7 +162,7 @@ func TestTripwireCLI(t *testing.T) {
 	runExpect(t, "drill with every file over drill_bytes", code, out, 1, "FAIL  drill set crit: nothing compared: 0 skipped; check drill_bytes and the source")
 }
 
-// TestDeleteGates is DAT-05 and DAT-08 through the CLI: forget waits for a
+// TestDeleteGates checks the delete gates through the CLI: forget waits for a
 // green structural check and read-data subset, and a repacking prune reads
 // back what it wrote (the packs it replaced are gone for good).
 func TestDeleteGates(t *testing.T) {

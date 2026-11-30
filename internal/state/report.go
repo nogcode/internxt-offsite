@@ -21,7 +21,7 @@ func ReportDir(baseDir string) string { return filepath.Join(baseDir, "logs", "r
 
 // Report is one action's local record. It names sets and carries error text,
 // so it never leaves the NAS.
-// shortcut: no 429/503 counts from rclone's log (ADR-002 §6 run report); add them with a 429/503 threshold alert.
+// shortcut: no 429/503 counts from rclone's log in the run report; add them with a 429/503 threshold alert.
 type Report struct {
 	Action   string        `json:"action"` // run, tick, verify, forget, prune, drill
 	Start    time.Time     `json:"start"`

@@ -6,7 +6,7 @@
 *.age
 rclone.conf
 
-# Private research and reports live in the Obsidian vault, not in git
+# Private notes and reports, kept out of git
 research_notes/
 reports/
 PLAN.md

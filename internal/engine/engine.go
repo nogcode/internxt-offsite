@@ -129,12 +129,12 @@ var authRE = regexp.MustCompile(`(?m)^rclone: .*(?:` + transport.AuthPattern + `
 // fullRE is a full Internxt account refusing an upload (Internxt's server code; not seen live).
 var fullRE = regexp.MustCompile(`(?m)^rclone: .*(?:Max space used|\bstatus 420\b)`)
 
-// exitError maps a restic exit code (ADR-002 exit table) to an error carrying the process exit code.
+// exitError maps a restic exit code to an error carrying the process exit code.
 func (e *Engine) exitError(op string, code int, interrupted bool, stderr string) error {
 	coded := func(c int, msg string) error {
 		return &exitcode.Error{Code: c, Err: fmt.Errorf("restic %s: %s\n%s", op, msg, stderr)}
 	}
-	// DAT-04: a corrupt repo is never auth or transport, and restic --json error
+	// a corrupt repo is never auth or transport, and restic --json error
 	// items carry file paths, which must not classify; rclone DEBUG lines (-vv)
 	// log retries that later succeeded
 	var msgs strings.Builder

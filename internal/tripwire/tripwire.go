@@ -1,6 +1,6 @@
 // Package tripwire audits the repos at the start of every run and blocks
 // forget and prune (BLOCK_DELETES) until a human acknowledges it by touching
-// <base_dir>/state/tripwire.ack (ADR-002 §10). It never blocks backups.
+// <base_dir>/state/tripwire.ack. It never blocks backups.
 //
 // rclone deletes for good, so the audit looks for what is already gone: the
 // primary check is that every recorded snapshot and the pack count are still

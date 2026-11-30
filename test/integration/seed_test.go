@@ -128,7 +128,7 @@ func seedTick(t *testing.T, x *runCLI, marker string, at func()) (int, string) {
 }
 
 // seedDropCut deletes the packs a stopped upload left cut short under remote. Internxt
-// keeps no partial upload (plan §1, DAT-07); rclone's local backend writes in place and
+// keeps no partial upload; rclone's local backend writes in place and
 // leaves them under their final name, which the next read-back would report as corrupt.
 func seedDropCut(t *testing.T, remote string) {
 	t.Helper()

@@ -51,7 +51,7 @@ type Remote struct {
 	Rclone  string        // rclone binary
 	Conf    string        // RCLONE_CONFIG; rclone rewrites its token in it
 	Env     []string      // the complete child environment
-	Timeout time.Duration // per rclone call (REL-02)
+	Timeout time.Duration // per rclone call
 	Type    string        // the [inxt] type CheckConf wants
 }
 

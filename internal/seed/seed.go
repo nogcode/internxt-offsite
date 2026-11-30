@@ -234,7 +234,7 @@ func (s Store) Observe(sum *engine.Summary, d time.Duration) error {
 // remaining left in the window: only if it fits. A tranche longer than any
 // window (an oversized flat directory) starts while at least target remains,
 // so it still advances: the cut keeps every pack indexed before the last
-// index save (ADR-002 §11).
+// index save.
 func Admit(estimate, remaining, target time.Duration) bool {
 	return estimate <= remaining || remaining >= target
 }

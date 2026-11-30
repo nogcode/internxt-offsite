@@ -1,4 +1,4 @@
-// Package escrow builds the age-encrypted key escrow kit (ADR-002 §13) and
+// Package escrow builds the age-encrypted key escrow kit and
 // tests that an identity opens it. Plaintext only ever lives in memory.
 package escrow
 

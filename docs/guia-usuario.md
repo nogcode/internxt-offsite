@@ -1,7 +1,7 @@
 # internxt-offsite: guía de usuario
 
 Copia off-site del NAS en Internxt: restic → `rclone serve restic --stdio --append-only` →
-backend nativo `internxt` de rclone. Decisión y pruebas: ADR-003 "Transporte nativo" (vault).
+backend nativo `internxt` de rclone.
 Pruebas de punta a punta antes de producción: `docs/pruebas-manuales.md`.
 
 ## Convenciones
@@ -277,7 +277,7 @@ Exit 14 si el último fallo fue de login; 10 en otro caso.
 
 | Check | Periodo / gracia | Ping | Alerta si |
 |---|---|---|---|
-| `daily` | 1 d / 6 h (ADR-002: 30 h durante el seed) | inicio y resultado de `run` desde `tick` | resultado distinto de 0, o no llega ping |
+| `daily` | 1 d / 6 h (30 h durante el seed: su `run` dura casi un día) | inicio y resultado de `run` desde `tick` | resultado distinto de 0, o no llega ping |
 | `seed` | 1 d (sugerido) / 4 d | cada tramo; tras el seed, cada backup que crea snapshot | 4 días sin ping |
 | `verify` | 7 d / 2 d | inicio y resultado de la verificación semanal | error de check o de read-back, subconjunto atrasado |
 | `monthly` | 31 d / 7 d | inicio y resultado de `maintenance` | forget, prune o drill con error, o no ejecutado |
@@ -489,7 +489,7 @@ verificar y el tripwire. Los informes viven en `logs/runs/` (200 últimos).
 |---|---|
 | Diario | nada; atender una alerta de `daily` |
 | Semanal | `status`; ningún check en rojo |
-| Mensual | check `monthly` en verde; entrar en la web de Internxt (ADR-002 §10) |
+| Mensual | check `monthly` en verde; entrar en la web de Internxt |
 | Trimestral | aviso de espacio sin uso (sección 10) |
 | Anual | ensayo de DR en una máquina distinta del NAS (`docs/runbook-dr.md`, sección 9) |
 

@@ -22,7 +22,7 @@ import (
 	"github.com/NGarate/internxt-offsite/internal/transport"
 )
 
-// pinned host binaries under <base_dir>/bin (plan §1)
+// pinned host binaries under <base_dir>/bin
 var wantVersions = map[string]string{"restic": "0.19.1", "rclone": "1.76.0"}
 
 func cmdDoctor(c *config.Config, args []string) error {

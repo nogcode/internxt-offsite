@@ -34,7 +34,7 @@ yearly = 2
 [verify]
 seed_daily_gb = "auto"  # seed read-back budget per day: "auto" (7-day average upload) or GB
 seed_lag_weeks = 4      # alert when a pack stays unverified longer
-subset_t = 52           # weekly check --read-data-subset n/T; pick clamp(ceil(repo_bytes / (rate * 21600)), 52, 256) (ADR-002 §9); changing T restarts the cycle
+subset_t = 52           # weekly check --read-data-subset n/T; pick clamp(ceil(repo_bytes / (rate * 21600)), 52, 256); changing T restarts the cycle
 full_read = ["crit"]    # repos read in full (--read-data) every week instead
 drill_files = 20        # random files restored per set by drill
 drill_bytes = 2147483648  # cap on their total size per set (2 GiB)

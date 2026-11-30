@@ -1,5 +1,5 @@
 // Package seed splits a set's first upload into tranches that each fit one
-// window, and keeps the per-set seed state (ADR-002 §11).
+// window, and keeps the per-set seed state.
 //
 // A tranche is a group of directories. Tranche k+1 is admitted by backing up
 // the same restic path arguments with an exclude file listing every directory

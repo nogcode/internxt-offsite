@@ -6,7 +6,7 @@ import (
 	"strconv"
 )
 
-// Verify tunes read-back, the weekly rotation and the drill (ADR-002 §9).
+// Verify tunes read-back, the weekly rotation and the drill.
 type Verify struct {
 	SeedDailyGB  string   `toml:"seed_daily_gb"`       // "auto" (7-day average upload) or GB (1e9 bytes) per day
 	SeedLagWeeks int      `toml:"seed_lag_weeks"`      // alert when a pack stays unverified longer

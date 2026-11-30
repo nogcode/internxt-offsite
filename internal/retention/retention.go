@@ -1,5 +1,5 @@
 // Package retention forgets snapshots by policy and prunes delete-only. It is
-// the only user of the engine's mutating profile (ADR-002 §8).
+// the only user of the engine's mutating profile.
 package retention
 
 import (
@@ -21,7 +21,7 @@ import (
 // MaxRemovePct is the share of a set's kept snapshots one forget may lose unconfirmed.
 const MaxRemovePct = 25
 
-// KeepTag: a snapshot tagged pre-upgrade by hand is always kept (ADR-002 §8).
+// KeepTag: a snapshot tagged pre-upgrade by hand is always kept.
 const KeepTag = "pre-upgrade"
 
 // HighUnusedPct is the unused space above which the quarterly report asks for

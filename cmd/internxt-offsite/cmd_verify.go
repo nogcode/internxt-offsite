@@ -111,8 +111,8 @@ func verifyRepo(ctx context.Context, e *env, k *checks, note func(string, string
 }
 
 // readBack reads back what reached repo r: the budgeted seed sweep until every
-// tranche landed and one read-back left nothing unverified (ADR-002 §9
-// seed-complete), then every unverified pack. seeded is whether every tranche landed.
+// tranche landed and one read-back left nothing unverified (seed-complete),
+// then every unverified pack. seeded is whether every tranche landed.
 func readBack(ctx context.Context, c *config.Config, r *verify.Repo, now time.Time) (rb *verify.ReadBackResult, seeded bool, err error) {
 	if seeded, err = setsSeeded(c, r.Name); err != nil {
 		return nil, false, err

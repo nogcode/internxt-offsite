@@ -125,7 +125,7 @@ func tick(ctx context.Context, c *config.Config, w io.Writer, now time.Time) err
 }
 
 // sundayVerify runs, inside the seed run before its tranches, the verify that
-// falls due before the seed window ends (ADR-002 §6 step 5): after the run it
+// falls due before the seed window ends: after the run it
 // would hold the lock across the next run's slot. It is recorded as started at
 // the window end, so the slot it covered is not due again.
 func sundayVerify(ctx context.Context, c *config.Config, st schedule.State, now time.Time, do func(context.Context, schedule.Action, time.Time) int) {

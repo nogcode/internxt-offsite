@@ -9,7 +9,7 @@ import (
 	"github.com/NGarate/internxt-offsite/internal/config"
 )
 
-// The checks of ADR-002 section 10. Each has its own ping URL in the secrets file.
+// The Healthchecks checks. Each has its own ping URL in the secrets file.
 const (
 	CheckDaily    = "daily"
 	CheckVerify   = "verify"

@@ -93,7 +93,7 @@ type runState struct {
 	fails  []string
 }
 
-// runAction is the daily run (ADR-002 §6): preflight, unlock, tripwire audit,
+// runAction is the daily run: preflight, unlock, tripwire audit,
 // incrementals in set order (crit first), then seed tranches while they fit
 // the window, then read-back and, once seeded, the structural check.
 func runAction(ctx context.Context, e *env, selected []config.Set) int {
@@ -101,7 +101,7 @@ func runAction(ctx context.Context, e *env, selected []config.Set) int {
 	x := &runState{env: e, r: &sets.Runner{BaseDir: base}, store: seed.Store{BaseDir: base}}
 	defer func() { x.report.Error = strings.Join(x.fails, "\n") }()
 
-	// before the remote (ADR-002 preflight): a remote failure must not hide the drift alert
+	// before the remote: a remote failure must not hide the drift alert
 	drift, err := sets.Drift(e.c)
 	for _, d := range drift {
 		x.fail(exitcode.Partial, "drift", fmt.Errorf("%s is not covered by any set or drift_ignore", d))
@@ -162,7 +162,7 @@ func (x *runState) backups(ctx context.Context, selected []config.Set) error {
 			seeds = append(seeds, runJob{set: s, seed: true})
 		}
 	}
-	// ADR-002 §6: read-back before the seed extension, which runs until the window end
+	// read-back before the seed extension, which runs until the window end
 	if err := x.jobs(ctx, incr, seeds); err != nil {
 		return err
 	}
@@ -211,7 +211,7 @@ func rest(a, b []runJob, failed string) []config.Set {
 	return out
 }
 
-// Quota gate thresholds (ADR-002 §6), % of the plan.
+// Quota gate thresholds, % of the plan.
 const (
 	quotaNoTranches = 85
 	quotaFirstRepo  = 95
@@ -283,7 +283,7 @@ func (x *runState) job(ctx context.Context, j runJob) error {
 }
 
 // tranches sizes and plans the set on its first seed, then backs up tranche
-// K+1, K+2, ... while each estimate fits the window (ADR-002 §11).
+// K+1, K+2, ... while each estimate fits the window.
 func (x *runState) tranches(ctx context.Context, eng *engine.Engine, s config.Set, p *sets.Prepared) error {
 	target := time.Duration(x.c.Seed.TrancheTarget)
 	wctx, cancel := context.WithDeadline(ctx, x.window) // the SIGINT backstop at window end
@@ -476,7 +476,7 @@ func (x *runState) verify(ctx context.Context, selected []config.Set) error {
 		}
 		x.note("OK", "repo "+repo+" read-back", fmt.Sprintf("%d packs and %d index/snapshot files match, %d packs unverified", rb.Packs, rb.Meta, rb.Unverified))
 		if !seeded {
-			continue // ADR-002 §6: the structural check starts once the seed is complete
+			continue // the structural check starts once the seed is complete
 		}
 		if err := r.Check(ctx); err != nil {
 			x.fail(exitcode.Code(err), "repo "+repo+" check", err)

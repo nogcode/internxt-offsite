@@ -139,7 +139,7 @@ rs -r rclone:inxt:<remote> restore latest:<vol>/.offsite-snap/<set>/<n>/<proyect
   set (`path …: not found`). Con el NAS en marcha, en la ventana de la sección 9.
 - Si se corta, repite el mismo comando: reanuda y omite lo que ya está bien.
 - Cada `restore … --verify` debe terminar con 0.
-- Anota la duración y los MB/s en el vault (RTO).
+- Anota la duración y los MB/s (RTO).
 
 ## 7. `config` o `keys` dañados
 
@@ -199,6 +199,6 @@ Un check fallido bloquea `forget`/`prune` hasta el siguiente en verde. No se pie
 - [ ] ACLs POSIX de las carpetas compartidas: `getfattr -d -m 'system.posix_acl' <fichero>` en el NAS y en lo restaurado.
       Si no se restauran, anótalo en esta sección.
 - [ ] `versions.txt` coincide con `sha256sum <BASE>/bin/{restic,rclone}` del NAS; si no, `escrow export` nuevo.
-- [ ] Apunta en el vault la fecha, la duración, los MB/s y los problemas, y actualiza este
+- [ ] Apunta la fecha, la duración, los MB/s y los problemas, y actualiza este
       runbook y `RUNBOOK.txt` (`internal/escrow`).
 - [ ] Limpieza: `rm -rf "$K" ~/yk-id.txt "$D"` (el `rclone.conf` con `shred -u` antes). Si la máquina no es tuya, destruye la VM o el disco.

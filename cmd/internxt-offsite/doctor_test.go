@@ -242,7 +242,7 @@ func TestNotifyChecks(t *testing.T) {
 	}
 }
 
-// doctor on an empty base runs no binary; the notify line proves notifyChecks is wired in (OBS-01).
+// doctor on an empty base runs no binary; the notify line proves notifyChecks is wired in.
 func TestDoctorReportsNotify(t *testing.T) {
 	c := &config.Config{General: config.General{BaseDir: t.TempDir()}, Notify: config.Notify{Type: "healthchecks", URLFile: "secrets/hc.url"}}
 	var b bytes.Buffer

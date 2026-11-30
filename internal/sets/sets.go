@@ -127,7 +127,7 @@ func (r *Runner) prepare(ctx context.Context, p *Prepared, ms []snapshot.Mapping
 		}
 		p.cleanup = cleanup
 		// The snapshot froze the sources: release what pre stopped now, not after
-		// an hours-long upload (ADR-002: "stop for seconds, snapshot, start").
+		// an hours-long upload: stop for seconds, snapshot, start.
 		// Uncancellable: post is marked done, so a SIGTERM must not kill it half way.
 		p.err = r.post(context.WithoutCancel(ctx), p, nil)
 	}

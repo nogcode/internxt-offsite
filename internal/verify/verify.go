@@ -1,6 +1,6 @@
 // Package verify proves what reached Internxt: read-back of every uploaded
 // file (sha256 == name), restic's structural check, the weekly data-subset
-// rotation and the restore drill (ADR-002 §9). Nothing here deletes remote data.
+// rotation and the restore drill. Nothing here deletes remote data.
 package verify
 
 import (
@@ -144,7 +144,7 @@ func (r *Repo) verifiedPath() string {
 	return filepath.Join(r.StateDir, "verified-packs-"+r.Name+".txt")
 }
 
-// metaPath lists the index and snapshot IDs already read back: only new ones are read (ADR-002 §9).
+// metaPath lists the index and snapshot IDs already read back: only new ones are read.
 func (r *Repo) metaPath() string {
 	return filepath.Join(r.StateDir, "verified-meta-"+r.Name+".txt")
 }

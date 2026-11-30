@@ -115,7 +115,7 @@ func (h *Healthchecks) try(ctx context.Context, u, body string) (retry bool, err
 }
 
 // pingURL returns the URL for check. A check the file does not name is not
-// pinged: falling back to daily would turn a red daily check green (ADR-002 §10).
+// pinged: falling back to daily would turn a red daily check green.
 func (h *Healthchecks) pingURL(check string) (string, error) {
 	if !slices.Contains(checks, check) {
 		return "", fmt.Errorf("unknown check %q", check)
