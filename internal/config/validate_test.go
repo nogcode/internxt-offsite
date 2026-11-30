@@ -112,6 +112,12 @@ func TestValidate(t *testing.T) {
 		{"hc url inline", func(c *Config) {
 			c.Notify.Type, c.Notify.URLFile = "healthchecks", "secrets/https://hc-ping.com/uuid"
 		}, "notify.url_file: looks like an inline secret"},
+		{"self-hosted hc url inline", func(c *Config) {
+			c.Notify.Type, c.Notify.URLFile = "healthchecks", "secrets/https://hc.example.org/ping/uuid"
+		}, "notify.url_file: looks like an inline secret"},
+		{"self-hosted hc url redacted", func(c *Config) { c.Schedule.Run = "https://hc.example.org/ping/LEAKED x" }, "schedule.run: invalid cron"},
+		{"ping without slashes", func(c *Config) { c.Sets[0].PreHook = "etc/hooks/ping.sh" }, ""},
+		{"path through a ping dir", func(c *Config) { c.Sets[0].Paths = []string{"/srv/ping/x"} }, ""},
 		{"hc url as url file", func(c *Config) {
 			c.Notify.Type, c.Notify.URLFile = "healthchecks", "https://hc-ping.com/LEAKED"
 		}, "notify.url_file: must be a file under secrets/"},

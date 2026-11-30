@@ -24,7 +24,7 @@ var (
 	reservedTags = []string{"seed-partial", "seed-complete", "pre-upgrade"}
 	rateRE       = regexp.MustCompile(`^(?i:off|\d+(\.\d+)?[bkmgtp]?)$`)
 	hhmmRE       = regexp.MustCompile(`^([01]\d|2[0-3]):[0-5]\d$`)
-	secretRE     = regexp.MustCompile(`(?i)\S*(hc-ping\.com|AGE-SECRET-KEY-|://[^/@\s]*:[^/@\s]*@)\S*`)
+	secretRE     = regexp.MustCompile(`(?i)\S*(hc-ping\.com|://\S*/ping/|AGE-SECRET-KEY-|://[^/@\s]*:[^/@\s]*@)\S*`) // /ping/ only in a URL: a set path may cross a dir named ping
 	ageRE        = regexp.MustCompile(`^age1(yubikey1)?[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+$`)
 )
 
