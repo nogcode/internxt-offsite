@@ -128,28 +128,29 @@ func TestRetries(t *testing.T) {
 	}
 }
 
+// hang is a transport whose requests never get an answer: each one ends when its context does.
+type hang struct{ attempts atomic.Int32 }
+
+func (h *hang) RoundTrip(r *http.Request) (*http.Response, error) {
+	h.attempts.Add(1)
+	<-r.Context().Done()
+	return nil, r.Context().Err()
+}
+
+// TestTimeout: an attempt that hangs is cut by the per-attempt timeout and retried.
+// No server and no handshake: only that timeout decides how many attempts there are.
 func TestTimeout(t *testing.T) {
-	var attempts atomic.Int32
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		_, _ = io.ReadAll(r.Body) // lets net/http notice the client hanging up
-		attempts.Add(1)
-		select {
-		case <-r.Context().Done():
-		case <-time.After(5 * time.Second):
-		}
-	}))
-	defer srv.Close()
-	h := hcFor(t, srv, "daily BASE/d\n")
-	h.timeout = 200 * time.Millisecond // room for the TLS handshake
-	start := time.Now()
-	if err := h.Finish(context.Background(), CheckDaily, "rid", 1); err == nil {
+	tr := &hang{}
+	h := &Healthchecks{urls: map[string]string{CheckDaily: "https://hc.invalid/d"}, client: &http.Client{Transport: tr},
+		timeout: 20 * time.Millisecond, retries: pingRetries, backoff: time.Millisecond}
+	// without the per-attempt timeout the first attempt would hang until this context ends: 1 attempt
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := h.Finish(ctx, CheckDaily, "rid", 1); err == nil {
 		t.Fatal("want timeout error")
 	}
-	if n := attempts.Load(); n != 4 {
+	if n := tr.attempts.Load(); n != 4 {
 		t.Errorf("%d attempts, want 4 (1 + 3 retries)", n)
-	}
-	if d := time.Since(start); d > 2*time.Second {
-		t.Errorf("gave up after %v; the per-attempt timeout did not apply", d)
 	}
 }
 
