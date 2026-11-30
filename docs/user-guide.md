@@ -195,7 +195,8 @@ $BASE/bin/internxt-offsite init main
 - Wait for the 04:30 `tick` (task from section 5), or start it by hand (no daily ping, same window until 03:30).
   Without `nohup`, closing the terminal or losing ssh stops the `run` like Ctrl-C (post_hook, Btrfs snapshot deleted, report, no restic lock left),
   but what was uploaded since the last index save (up to about 10 min; all of it if the tranche had run for less) stays orphaned until the next prune.
-  To keep it running after you disconnect, use `nohup` (or tmux/screen) and output to a file, not to a pipe:
+  To keep it running after you disconnect, use `nohup` (or tmux/screen) and output to a file, not to a pipe
+  (if the reader of a pipe dies, the run goes on and writes its report, but the rest of its output is lost):
 
 ```sh
 nohup $BASE/bin/internxt-offsite run > "$BASE/logs/first-run.txt" 2>&1 &

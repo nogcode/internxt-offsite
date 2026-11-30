@@ -357,3 +357,33 @@ func TestRunHangup(t *testing.T) {
 		t.Fatalf("hooks.log after SIGHUP under nohup = %q", log)
 	}
 }
+
+// TestRunDeadPipe: with its output in a pipe nobody reads any more (run | tee,
+// and the terminal died) the run is not killed by SIGPIPE: it ends by itself
+// and leaves its report.
+func TestRunDeadPipe(t *testing.T) {
+	x, base, _, _ := runSetup(t)
+	for _, r := range []string{"crit", "main"} {
+		code, out := x.run("init", r)
+		runExpect(t, "init "+r, code, out, 0, "initialised")
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := x.cmd(x.cfg, "run", "crit", "main") // the fixture's third set is empty and fails
+	cmd.Stdout, cmd.Stderr = w, w
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = w.Close(), r.Close() // the reader is gone: the first line the run prints hits a dead pipe
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("run with a dead output pipe: %v, want exit 0", err)
+	}
+	if reports, _ := os.ReadDir(filepath.Join(base, "logs", "runs")); len(reports) != 1 {
+		t.Fatalf("run left %d reports, want 1", len(reports))
+	}
+	if log := runHooksLog(t, base); !strings.Contains(log, "post ok") {
+		t.Fatalf("hooks.log = %q, want the sets backed up", log)
+	}
+}

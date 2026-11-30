@@ -56,6 +56,10 @@ var commands = map[string]func(c *config.Config, args []string) error{
 }
 
 func main() {
+	// A dead output pipe (run | tee, and the terminal died) must not kill the tool
+	// before its cleanup and report: with SIGPIPE caught, writes fail with EPIPE.
+	// Caught, not ignored: an ignored signal would be inherited by the hooks.
+	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
 	os.Exit(run(os.Args[1:], os.Stderr))
 }
 
