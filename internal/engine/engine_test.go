@@ -108,6 +108,7 @@ func TestProfiles(t *testing.T) {
 		{func() error { return e.Init(ctx) }, []string{"init", "--repository-version", "2"}, false},
 		{func() error { return e.Unlock(ctx) }, []string{"unlock"}, false},
 		{func() error { _, err := e.Forget(ctx, "--keep-daily", "14"); return err }, []string{"forget", "--keep-daily", "14"}, true},
+		{func() error { _, err := e.Forget(ctx, "--dry-run", "--json"); return err }, []string{"forget", "--dry-run", "--json"}, false},
 		{func() error { _, err := e.Prune(ctx); return err }, []string{"prune"}, true},
 		{func() error { _, err := e.Prune(ctx, "--dry-run"); return err }, []string{"prune", "--dry-run"}, false},
 		{func() error { _, err := e.Check(ctx, "--read-data-subset", "1%"); return err }, []string{"check", "--read-data-subset", "1%"}, false},

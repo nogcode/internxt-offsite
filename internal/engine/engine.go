@@ -330,9 +330,10 @@ func (e *Engine) Unlock(ctx context.Context) error {
 	return e.run(ctx, false, io.Discard, "unlock")
 }
 
-// Forget runs restic forget with args under the mutating profile.
+// Forget runs restic forget with args under the mutating profile; a --dry-run
+// deletes only its own lock, so it goes through append-only, like Prune.
 func (e *Engine) Forget(ctx context.Context, args ...string) ([]byte, error) {
-	return e.output(ctx, true, append([]string{"forget"}, args...)...)
+	return e.output(ctx, !slices.Contains(args, "--dry-run"), append([]string{"forget"}, args...)...)
 }
 
 // Prune runs restic prune with args under the mutating profile; a --dry-run

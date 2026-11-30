@@ -323,7 +323,7 @@ seed https://hc-ping.com/<uuid>
 ## 8. Qué protege los datos
 
 - **Append-only diario.** `run`, `verify` y `drill` usan `--append-only`: restic no
-  puede borrar packs ni snapshots (`forget` recibe `403 Forbidden`). Solo `forget` y `prune` borran.
+  puede borrar packs ni snapshots (`forget` recibe `403 Forbidden`). Solo `forget` y `prune` borran; sus `--dry-run` también van por append-only.
 - **Los borrados son permanentes.** rclone borra sin papelera; la de Internxt (30 días)
   solo cubre lo borrado desde la web.
 - **Tripwire.** Audita cada `run`, `forget` y `prune` y bloquea los borrados si algo no encaja. Nunca bloquea los backups.
