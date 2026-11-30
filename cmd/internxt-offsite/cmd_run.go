@@ -260,7 +260,7 @@ func (x *runState) job(ctx context.Context, j runJob) error {
 			o := backupOpts(j.set, p)
 			var sd *state.Seed
 			if j.k < j.n { // tranches 1..k only, so later tranches still wait for their window
-				ex, err := x.store.Excludes(j.set.Name, j.k)
+				ex, err := x.store.Excludes(j.set.Name, j.k, p.Paths)
 				if err != nil {
 					return err
 				}
@@ -343,7 +343,7 @@ func (x *runState) tranches(ctx context.Context, eng *engine.Engine, s config.Se
 			x.closed = true
 			return nil
 		}
-		ex, err := x.store.Excludes(s.Name, k)
+		ex, err := x.store.Excludes(s.Name, k, p.Paths)
 		if err != nil {
 			return err
 		}

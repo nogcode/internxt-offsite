@@ -229,7 +229,8 @@ nohup $BASE/bin/internxt-offsite run > "$BASE/logs/primer-run.txt" 2>&1 &
 ### 4.6 Durante y al final del seed
 
 - [ ] No actualices el sistema del NAS (lo reinicia).
-- [ ] No cambies las rutas de un set: el plan de tramos se niega (`built for paths ...; delete ... to replan`).
+- [ ] No cambies las rutas de un set: incremental y tramos se niegan (`built for paths ...; delete ... to replan`)
+  hasta que borres ese `.plan`; la siguiente ejecución aún falla la incremental (`no plan`) y vuelve a sembrar desde el tramo 1 (lo ya subido no se repite).
 - [ ] No ejecutes `forget` ni `prune`: se rechazan hasta el seed completo.
 - [ ] `status` cada semana: cuota, tramos, presupuesto huérfano.
 - [ ] Con el seed completo, ejecuta `verify` una vez antes del primer domingo mensual (10.1).

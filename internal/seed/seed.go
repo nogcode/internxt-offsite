@@ -99,9 +99,8 @@ func (s Store) Plan(ctx context.Context, set string, paths []string, target time
 		return nil, err
 	}
 	if p.Tranches != nil {
-		if !slices.Equal(p.Paths, paths) {
-			return nil, fmt.Errorf("seed plan %s: built for paths %q, set now has %q; delete %s to replan",
-				set, p.Paths, paths, s.planPath(set))
+		if err := s.stale(set, p, paths); err != nil {
+			return nil, err
 		}
 		// a crash between writing the plan and recording N would otherwise make every Commit fail
 		return &p, s.update(set, func(st *State) error { st.N = p.N(); return nil })
@@ -121,16 +120,29 @@ func (s Store) Plan(ctx context.Context, set string, paths []string, target time
 	return np, s.update(set, func(st *State) error { st.K, st.N = 0, np.N(); return nil })
 }
 
-// Excludes writes the exclude file for a backup of tranches 1..k of set,
-// state/seed/<set>.exclude, and returns its path. Pass it besides the set's
-// own exclude file. k = State.K is the daily incremental, K+1 the next tranche.
-func (s Store) Excludes(set string, k int) (string, error) {
+// stale is the error for a stored plan built for other paths than the set's.
+func (s Store) stale(set string, p Plan, paths []string) error {
+	if slices.Equal(p.Paths, paths) {
+		return nil
+	}
+	return fmt.Errorf("seed plan %s: built for paths %q, set now has %q; delete %s to replan",
+		set, p.Paths, paths, s.planPath(set))
+}
+
+// Excludes writes the exclude file for a backup of paths, tranches 1..k of
+// set, state/seed/<set>.exclude, and returns its path. Pass it besides the
+// set's own exclude file. k = State.K is the daily incremental, K+1 the next
+// tranche. A plan for other paths is an error: a new path would go up whole.
+func (s Store) Excludes(set string, k int, paths []string) (string, error) {
 	var p Plan
 	if err := state.Read(s.planPath(set), &p); err != nil {
 		return "", err
 	}
 	if p.Tranches == nil {
 		return "", fmt.Errorf("seed excludes %s: no plan", set)
+	}
+	if err := s.stale(set, p, paths); err != nil {
+		return "", err
 	}
 	dirs, err := p.Excludes(k)
 	if err != nil {

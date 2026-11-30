@@ -56,7 +56,7 @@ func TestSeedLifecycle(t *testing.T) {
 	s := Store{BaseDir: t.TempDir()}
 	ctx := context.Background()
 
-	if _, err := s.Excludes("photos", 1); err == nil {
+	if _, err := s.Excludes("photos", 1, []string{src}); err == nil {
 		t.Error("Excludes before plan: want error")
 	}
 	if ok, err := s.Complete("photos"); ok || err != nil {
@@ -87,6 +87,10 @@ func TestSeedLifecycle(t *testing.T) {
 	if _, err := s.Plan(ctx, "photos", []string{src, "/other"}, time.Hour, 1); err == nil || !strings.Contains(err.Error(), "replan") {
 		t.Errorf("changed paths: %v", err)
 	}
+	// the incremental too: /other is in no tranche, so it would go up whole
+	if _, err := s.Excludes("photos", 1, []string{src, "/other"}); err == nil || !strings.Contains(err.Error(), "replan") {
+		t.Errorf("Excludes for changed paths: %v", err)
+	}
 	// crash after the plan file, before N was recorded: the stored plan restores N
 	must(t, os.Remove(filepath.Join(s.BaseDir, "state", "seed", "photos.json")))
 	if _, err := s.Plan(ctx, "photos", []string{src}, time.Hour, 1); err != nil {
@@ -96,7 +100,7 @@ func TestSeedLifecycle(t *testing.T) {
 		t.Errorf("state after plan without N = %+v", st)
 	}
 
-	path, err := s.Excludes("photos", 1)
+	path, err := s.Excludes("photos", 1, []string{src})
 	must(t, err)
 	if Tag(1, 4) != TagPartial {
 		t.Errorf("tranche 1 tag %s", Tag(1, 4))
@@ -128,7 +132,7 @@ func TestSeedLifecycle(t *testing.T) {
 	if ok, err := s.Complete("photos"); !ok || err != nil {
 		t.Errorf("Complete = %v %v", ok, err)
 	}
-	path, err = s.Excludes("photos", 4)
+	path, err = s.Excludes("photos", 4, []string{src})
 	must(t, err)
 	if data, _ := os.ReadFile(path); strings.Count(string(data), "\n") != 1 {
 		t.Errorf("complete excludes:\n%s", data)

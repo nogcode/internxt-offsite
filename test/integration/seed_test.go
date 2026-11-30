@@ -265,3 +265,45 @@ func TestSeedQuota(t *testing.T) {
 		t.Fatalf("seed state %+v, want k 1", st)
 	}
 }
+
+// TestSeedNewPath: a path added to a half-seeded set is not in its tranche
+// plan; the incremental refuses instead of uploading it whole outside the
+// seed window, until the owner deletes the plan and a run replans.
+func TestSeedNewPath(t *testing.T) {
+	x, base, src, _ := runSetup(t)
+	runWrite(t, x.cfg, seedConfig(base, src), 0o600)
+	data, more := filepath.Join(src, "seed", "data"), filepath.Join(src, "seed", "more")
+	for i := range 4 {
+		engWriteTree(t, filepath.Join(data, fmt.Sprintf("d%d", i)), map[string]int{"a": 2 << 20, "b": 2 << 20, "c": 2 << 20})
+	}
+	code, out := x.run("init", "main")
+	runExpect(t, "init", code, out, 0)
+	about := func(used int) string { return fmt.Sprintf("out\n{\"total\":%d,\"used\":%d}\n", 100<<20, used<<20) }
+	engFault(t, base, "about", about(70))
+	seedSchedule(t, base)
+	code, out = seedTick(t, x, "tranche 1/4 started", func() { engFault(t, base, "about", about(80)) }) // tranche 2 waits
+	runExpect(t, "tick", code, out, 0, "tranche 1/4")
+	if st := seedState(t, base); st.K != 1 || st.N != 4 {
+		t.Fatalf("seed state %+v, want k 1 of 4", st)
+	}
+	engFault(t, base, "about", "")
+
+	engWriteTree(t, more, map[string]int{"m": 6 << 20})
+	runWrite(t, x.cfg, strings.Replace(seedConfig(base, src), fmt.Sprintf("paths = [%q]", data), fmt.Sprintf("paths = [%q, %q]", data, more), 1), 0o600)
+	code, out = x.run("run")
+	runExpect(t, "run with a new path", code, out, 3, "FAIL  set big: seed plan big: built for paths", "to replan")
+	if strings.Contains(out, "OK    set big: snapshot") {
+		t.Fatalf("the incremental backed up a path outside the plan\n%s", out)
+	}
+
+	// the way forward the message names
+	if err := os.Remove(filepath.Join(base, "state", "seed", "big.plan")); err != nil {
+		t.Fatal(err)
+	}
+	x.run("run") // the incremental still fails (no plan, k from the old one) and the seed replans
+	if st := seedState(t, base); st.K != st.N || st.N == 0 {
+		t.Fatalf("seed state after the replan %+v, want a complete new plan", st)
+	}
+	code, out = x.run("run")
+	runExpect(t, "run after the seed", code, out, 0, "OK    set big: snapshot")
+}
