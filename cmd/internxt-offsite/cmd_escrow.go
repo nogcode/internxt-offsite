@@ -5,8 +5,6 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"os/signal"
-	"syscall"
 
 	"filippo.io/age"
 
@@ -27,7 +25,7 @@ func cmdEscrow(c *config.Config, args []string) error {
 	if err := fs.Parse(args[1:]); err != nil {
 		return usageError(escrowUsage)
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signalContext()
 	defer stop()
 	if args[0] == "export" {
 		if fs.NArg() != 0 || *idFile != "" {

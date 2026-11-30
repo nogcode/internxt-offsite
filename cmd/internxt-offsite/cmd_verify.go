@@ -6,10 +6,8 @@ import (
 	"fmt"
 	"maps"
 	"os"
-	"os/signal"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/NGarate/internxt-offsite/internal/config"
@@ -34,7 +32,7 @@ func manualAction(c *config.Config, name string, fn func(context.Context, *env) 
 		return err
 	}
 	defer lock.Close()
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signalContext()
 	defer stop()
 	e, err := newEnv(c, os.Stdout)
 	if err != nil {

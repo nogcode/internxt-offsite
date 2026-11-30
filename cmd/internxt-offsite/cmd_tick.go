@@ -8,10 +8,8 @@ import (
 	"io"
 	"maps"
 	"os"
-	"os/signal"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/NGarate/internxt-offsite/internal/config"
@@ -56,7 +54,7 @@ func cmdTick(c *config.Config, args []string) error {
 		return err
 	}
 	defer lock.Close()
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signalContext()
 	defer stop()
 	return tick(ctx, c, os.Stdout, time.Now())
 }

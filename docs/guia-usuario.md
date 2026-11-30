@@ -193,7 +193,9 @@ $BASE/bin/internxt-offsite init main
 
 - Medido en el NAS con packs de 64 MiB: 16-17 MB/s (8,5 TB en unos 6 días). Los repos nuevos usan 128 MiB, ~1,6x más rápido en el banco del 2026-11-28; apunta la velocidad real de tu seed.
 - Espera al `tick` de las 04:30 (tarea de la sección 5), o lánzalo a mano (sin ping diario, misma ventana hasta las 03:30).
-  Usa `nohup`: SIGHUP mata el proceso y deja un tramo a medias.
+  Sin `nohup`, cerrar el terminal o perder ssh para el `run` como Ctrl-C (post_hook, snapshot Btrfs borrado, informe, sin lock de restic),
+  pero lo subido desde el último guardado del índice (hasta unos 10 min; todo si el tramo llevaba menos) queda huérfano hasta el próximo prune.
+  Para que siga tras desconectarte, `nohup` (o tmux/screen) y salida a un fichero, no a una tubería:
 
 ```sh
 nohup $BASE/bin/internxt-offsite run > "$BASE/logs/primer-run.txt" 2>&1 &

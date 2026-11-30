@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -287,4 +288,72 @@ func runWaitFor(t *testing.T, path, want string) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	t.Fatalf("%s never contained %q", path, want)
+}
+
+// TestRunHangup: a closed terminal (SIGHUP) stops a run like Ctrl-C; under nohup the run goes on.
+func TestRunHangup(t *testing.T) {
+	if signal.Ignored(syscall.SIGHUP) {
+		t.Skip("SIGHUP is ignored in this test process (nohup): the default case cannot be shown")
+	}
+	x, base, src, remote := runSetup(t)
+	for _, r := range []string{"crit", "main"} {
+		code, out := x.run("init", r)
+		runExpect(t, "init "+r, code, out, 0, "initialised")
+	}
+	engWriteTree(t, filepath.Join(src, "main"), map[string]int{"big.bin": 1 << 20})
+	slowCfg := filepath.Join(base, "etc", "slow.toml")
+	runWrite(t, slowCfg, runConfig(base, src, "1M"), 0o600) // about 2 s of upload
+	locks := filepath.Join(remote, "offsite", "restic-main", "locks")
+	runs := filepath.Join(base, "logs", "runs")
+	hangup := func(wrapper string) (int, string) {
+		t.Helper()
+		before, _ := os.ReadDir(runs)
+		cmd := exec.Command(wrapper, x.bin, "-c", slowCfg, "run", "main")
+		cmd.Env = x.env
+		var out strings.Builder
+		cmd.Stdout, cmd.Stderr = &out, &out
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		runWaitFor(t, filepath.Join(base, "state", "hooks.log"), "pre")
+		for i := 0; ; i++ { // restic backup has started: it holds a lock until it exits
+			if l, _ := os.ReadDir(locks); len(l) > 0 {
+				break
+			}
+			if i == 300 {
+				t.Fatalf("restic never took its lock\n%s", out.String())
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		_ = cmd.Process.Signal(syscall.SIGHUP)
+		code := 0
+		if err := cmd.Wait(); err != nil {
+			code = -1
+			if ee := (*exec.ExitError)(nil); errors.As(err, &ee) {
+				code = ee.ExitCode() // -1 when the signal killed it
+			}
+		}
+		t.Logf("SIGHUP run under %s -> exit %d\n%s", wrapper, code, out.String())
+		if code < 0 {
+			t.Fatalf("SIGHUP run under %s: killed by the signal, want an exit code\n%s", wrapper, runHooksLog(t, base))
+		}
+		if after, _ := os.ReadDir(runs); len(after) != len(before)+1 {
+			t.Fatalf("SIGHUP run left %d new run reports, want 1", len(after)-len(before))
+		}
+		if l, _ := os.ReadDir(locks); len(l) != 0 {
+			t.Fatalf("SIGHUP run left %d restic locks", len(l))
+		}
+		return code, out.String()
+	}
+
+	code, out := hangup("env") // SIGHUP keeps the disposition of the test process: default
+	runExpect(t, "SIGHUP run", code, out, 1, "restic interrupted")
+	if log := runHooksLog(t, base); log != "pre\npost fail\n" {
+		t.Fatalf("hooks.log after SIGHUP = %q", log)
+	}
+	code, out = hangup("nohup")
+	runExpect(t, "SIGHUP run under nohup", code, out, 0, "OK    set main: snapshot")
+	if log := runHooksLog(t, base); log != "pre\npost ok\n" {
+		t.Fatalf("hooks.log after SIGHUP under nohup = %q", log)
+	}
 }

@@ -9,7 +9,6 @@ import (
 	"maps"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -32,7 +31,7 @@ func cmdDoctor(c *config.Config, args []string) error {
 	if len(args) > 0 {
 		return usageError("usage: doctor")
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signalContext()
 	defer stop()
 	return doctor(ctx, c, os.Stdout)
 }

@@ -15,11 +15,9 @@ import (
 	"maps"
 	"net/http"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"runtime"
 	"slices"
-	"syscall"
 	"time"
 
 	"github.com/NGarate/internxt-offsite/internal/config"
@@ -76,7 +74,7 @@ func cmdInstall(args []string) error {
 	if _, ok := toolSums["restic"][*arch]; !ok {
 		return usageError("install: --arch must be amd64 or arm64, got %q", *arch)
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signalContext()
 	defer stop()
 	return install(ctx, *base, *arch, os.Stdout)
 }

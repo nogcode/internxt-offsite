@@ -8,11 +8,9 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/NGarate/internxt-offsite/internal/config"
@@ -58,7 +56,7 @@ func cmdRun(c *config.Config, args []string) error {
 		return err
 	}
 	defer lock.Close()
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signalContext()
 	defer stop()
 	e, err := newEnv(c, os.Stdout)
 	if err != nil {

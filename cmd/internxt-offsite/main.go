@@ -2,12 +2,15 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 
 	"github.com/NGarate/internxt-offsite/internal/config"
 	"github.com/NGarate/internxt-offsite/internal/exitcode"
@@ -118,4 +121,14 @@ func defaultConfig() string {
 
 func usageError(format string, args ...any) error {
 	return &exitcode.Error{Code: exitcode.Usage, Err: fmt.Errorf(format+" (see -h)", args...)}
+}
+
+// signalContext is cancelled by SIGINT, SIGTERM and a hangup (closed terminal, lost ssh),
+// so deferred cleanup runs; a SIGHUP ignored at start (nohup) stays ignored, which Notify would undo.
+func signalContext() (context.Context, context.CancelFunc) {
+	sigs := []os.Signal{os.Interrupt, syscall.SIGTERM}
+	if !signal.Ignored(syscall.SIGHUP) {
+		sigs = append(sigs, syscall.SIGHUP)
+	}
+	return signal.NotifyContext(context.Background(), sigs...)
 }
