@@ -300,7 +300,7 @@ seed https://hc-ping.com/<uuid>
 | Código | Significado | Qué hacer |
 |---|---|---|
 | 0 | OK | nada |
-| 1 | Error: forget o prune rechazados, `CRIT` en read-back o check, drill o escrow con diferencias, contraseña de restic incorrecta, repo sin inicializar | `status`; líneas completas en `logs/tick.log`; secciones 9 y 10 |
+| 1 | Error: forget o prune rechazados, `CRIT` en read-back o check, drill con diferencias o sin nada comparado, escrow con diferencias, contraseña de restic incorrecta, repo sin inicializar | `status`; líneas completas en `logs/tick.log`; secciones 9 y 10 |
 | 2 | Uso o configuración inválida | `config`; `-h`; `forget --force` sin terminal (10.2) |
 | 3 | Parcial: algún set falló (fuente ilegible, drift, sanity, hook, restic 3) | línea `FAIL` del set; corrige y `run <set>` |
 | 10 | Transporte: red, 429 o 5xx tras los reintentos, watchdog | `tick` reintenta; si se repiten los 429, `bandwidth.connections = 2` |
@@ -361,6 +361,7 @@ en `logs/tick.log`; `/13` en el check `tripwire`; `FAIL  tripwire: deletes block
 - `verify.full_read` lista los repos que se leen enteros cada semana.
 - `drill` funciona a mano en cualquier momento; restaura con `--exclude-xattr 'security.*'` (las etiquetas SMACK que ponen algunos NAS hacen fallar restic sin él).
 - Sin kit exportado: `no escrow copy to compare: run escrow export`.
+- `FAIL  drill set X: nothing compared: N skipped; ...`: ningún fichero de la muestra se pudo comparar (todos mayores que `verify.drill_bytes`, cambiados desde el snapshot u origen vacío); la restauración queda sin probar.
 
 ## 10. Retención
 

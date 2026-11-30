@@ -149,7 +149,15 @@ func TestTripwireCLI(t *testing.T) {
 	code, out = x.run("prune")
 	runExpect(t, "prune", code, out, 0, "OK    prune repo crit")
 	code, out = x.run("drill")
-	runExpect(t, "drill", code, out, 0, "OK    drill set crit:", "WARN  escrow crit")
+	runExpect(t, "drill", code, out, 0, "OK    drill set crit: snapshot ", ": 2 files equal the source, 0 skipped", "WARN  escrow crit")
+	// every file over drill_bytes: nothing is compared, which is no proof of a restore
+	b, err = os.ReadFile(x.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runWrite(t, x.cfg, strings.Replace(string(b), "subset_t = 2", "subset_t = 2\ndrill_bytes = 100", 1), 0o600)
+	code, out = x.run("drill")
+	runExpect(t, "drill with every file over drill_bytes", code, out, 1, "FAIL  drill set crit: nothing compared: 0 skipped; check drill_bytes and the source")
 }
 
 // TestDeleteGates is DAT-05 and DAT-08 through the CLI: forget waits for a

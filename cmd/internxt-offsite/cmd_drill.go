@@ -30,7 +30,11 @@ func drillAction(ctx context.Context, e *env) int {
 		}
 		res, err := r.Drill(ctx, e.c.Sets)
 		for _, d := range res {
-			if len(d.Mismatches) == 0 {
+			switch {
+			case len(d.Mismatches) > 0: // reported through err below
+			case d.Compared == 0:
+				k.report("drill set "+d.Set, "", fmt.Errorf("nothing compared: %d skipped; check drill_bytes and the source", d.Skipped))
+			default:
 				k.report("drill set "+d.Set, fmt.Sprintf("snapshot %s: %d files equal the source, %d skipped (changed or not in the snapshot)", d.Snapshot[:min(8, len(d.Snapshot))], d.Compared, d.Skipped), nil)
 			}
 		}
