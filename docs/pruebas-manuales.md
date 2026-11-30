@@ -11,8 +11,12 @@ El bloque 2 entero (2.1-2.8) pasó el 2026-11-28 en el portátil contra Internxt
 El test en vivo (2.7) pasó el 2026-11-27 en el NAS bajo `inxt:probe/` (133 s) y el
 2026-11-28 en el portátil bajo `inxt:dev/` (130 s, commit `9cc8803`).
 
+El bloque 3 (btrfs, hooks, señales, SMACK) se ensayó el 2026-11-30 en un NAS con Btrfs
+contra un remote local (§3).
+
 No ensayado: los errores reales de Internxt (2FA mal, sesión caducada, 402, cuenta llena 420)
-y todo lo que solo existe en el NAS (btrfs, hooks, programador de tareas, SMACK).
+y, en el NAS, la tarea del programador, Healthchecks, `docker compose up -d` sobre datos
+restaurados y un set que es una carpeta normal de un subvolumen con subvolúmenes anidados (§3).
 
 ## 1. Pruebas automáticas (portátil, sin tocar Internxt)
 
@@ -145,10 +149,38 @@ El borrado en Internxt es definitivo. Con el `RCLONE_CONFIG` exportado en 2.6:
 
 ## 3. NAS (como root)
 
-1. `docs/guia-usuario.md` §2 a §4 con un set pequeño y los repos bajo `probe/`:
-   `install`, `restic.pw`, login, `doctor`, `init`, `run`.
-2. SMACK: restaura un proyecto compose a una carpeta nueva con el comando de
-   `docs/runbook-dr.md` §6 y haz `docker compose up -d`. Los ficheros restaurados
-   toman la etiqueta SMACK del proceso que restaura; si el contenedor no puede leer
-   sus datos, hay que corregir la etiqueta antes de dar el runbook por bueno.
-3. Solo después: la tarea del programador (guía §5) y Healthchecks (guía §6).
+Ensayado el 2026-11-30 en un NAS con Btrfs (btrfs-progs 5.16.2, binario del commit `46bf53e`)
+en una instalación desechable cuyo remote `inxt` era un alias local (sin Internxt); todo se
+borró al acabar. Cada comando, con el `PATH` del programador:
+`env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`.
+
+| Prueba | Resultado |
+|---|---|
+| `install`, `doctor`, `init`, `run` (seed de un tramo) e incremental | OK; `btrfs` estaba en `/usr/bin`; la config por defecto junto al binario vale sin `-c` |
+| Snapshot | de solo lectura en `<vol>/.offsite-snap/<set>/0`; restic respalda `…/0/<subruta>`; se borra al acabar. Quedan los directorios vacíos `<vol>/.offsite-snap/<set>/` (a propósito) |
+| Hooks | entorno de la guía §2.4 (`SNAPSHOT_PATH` dentro del snapshot, `PATH` fijo); `post_hook` corre justo tras el snapshot y ve su contenido |
+| `pre_hook` con exit distinto de 0 | set sin respaldar, `post_hook` con `HOOK_RESULT=fail`, exit 3 |
+| Hook con escritura de grupo | no se ejecuta, exit 3 |
+| tmpfs montado bajo la ruta de un set | `doctor` FAIL y `run` exit 3 con `mounts below it at …`; OK tras desmontarlo |
+| Subvolumen anidado | `doctor` FAIL; OK tras borrarlo |
+| SIGTERM a mitad del backup | borra el snapshot, exit 1 |
+| SIGKILL a mitad del backup | el snapshot queda; el `run` siguiente lo borra y respalda bien |
+| SMACK: `restore … --exclude-xattr 'security.*' --verify` (runbook §6) | exit 0 y el fichero igual al origen; sin la opción restic falla (`xattr.LSet … security.SMACK64: operation not permitted`) |
+
+- SIGHUP también dejaba el snapshot con ese binario; ahora se trata como SIGINT salvo que
+  estuviera ignorada al arrancar (p. ej. con `nohup`).
+- Con el remote local, cada subida cortada dejó un pack truncado con su nombre final y la
+  relectura lo marcó (`CRIT … do not match their sha256 name`): es cosa del backend local de
+  rclone; con Internxt una subida cortada no deja fichero (comprobado antes en la cuenta real).
+- Los ficheros restaurados toman la etiqueta SMACK del directorio de destino (transmute), no la
+  del proceso que restaura.
+
+Pendiente:
+
+1. Restaurar un proyecto compose a una carpeta nueva con el comando de `docs/runbook-dr.md` §6
+   y hacer `docker compose up -d`. Si el contenedor no puede leer sus datos, hay que corregir la
+   etiqueta SMACK antes de dar el runbook por bueno.
+2. La tarea del programador (guía §5) y Healthchecks (guía §6).
+3. Un set cuya ruta es una carpeta normal de un subvolumen con subvolúmenes de sistema anidados:
+   hoy `doctor` lo rechaza como "nested subvolumes". Comprueba cada ruta con
+   `stat -c '%i %n' <ruta>`: 256 es que es un subvolumen propio.
