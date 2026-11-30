@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/NGarate/internxt-offsite/internal/exitcode"
@@ -73,9 +75,53 @@ func TestDefaultConfigPath(t *testing.T) {
 	if got := run([]string{"status"}, io.Discard); got != exitcode.Fail {
 		t.Errorf("env config: got %d, want %d (config should load)", got, exitcode.Fail)
 	}
+	// a config and rclone planted in the working directory are never used
+	marker := plantTree(t, dir)
 	t.Setenv("INTERNXT_OFFSITE_CONFIG", "")
-	t.Chdir(dir) // no etc/config.toml here
+	t.Chdir(dir)
 	if got := run([]string{"status"}, io.Discard); got != exitcode.Usage {
 		t.Errorf("default path: got %d, want %d", got, exitcode.Usage)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("the planted rclone ran")
+	}
+}
+
+// plantTree writes base/etc/config.toml with base_dir = base and a group-writable
+// base/bin/rclone that creates the returned marker file if it ever runs.
+func plantTree(t *testing.T, base string) string {
+	t.Helper()
+	for _, d := range []string{"etc", "bin"} {
+		if err := os.MkdirAll(filepath.Join(base, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := strings.ReplaceAll(minimal, "/srv/internxt-offsite", base)
+	if err := os.WriteFile(filepath.Join(base, "etc", "config.toml"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rclone := filepath.Join(base, "bin", "rclone")
+	if err := os.WriteFile(rclone, []byte("#!/bin/sh\n: >\"$0.ran\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(rclone, 0o775); err != nil { // bypass umask
+		t.Fatal(err)
+	}
+	return rclone + ".ran"
+}
+
+// run and tick refuse a tree that fails checkTree before executing rclone.
+func TestRunRefusesUntrustedTree(t *testing.T) {
+	for _, cmd := range []string{"tick", "run"} {
+		base := t.TempDir()
+		marker := plantTree(t, base)
+		var stderr bytes.Buffer
+		got := run([]string{"-c", filepath.Join(base, "etc", "config.toml"), cmd}, &stderr)
+		if got != exitcode.Fail || !strings.Contains(stderr.String(), "writable by group or others") {
+			t.Errorf("%s: exit %d, %q", cmd, got, stderr.String())
+		}
+		if _, err := os.Stat(marker); err == nil {
+			t.Errorf("%s: the untrusted rclone ran", cmd)
+		}
 	}
 }

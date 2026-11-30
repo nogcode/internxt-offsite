@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 
 	"github.com/NGarate/internxt-offsite/internal/config"
 	"github.com/NGarate/internxt-offsite/internal/exitcode"
@@ -32,7 +33,8 @@ commands:
   escrow export [-o file] | test [-i identity] [kit]
                          build the encrypted kit or test decrypting it
 
-The config path defaults to $INTERNXT_OFFSITE_CONFIG, else etc/config.toml.
+The config path defaults to $INTERNXT_OFFSITE_CONFIG, else ../etc/config.toml next to
+the binary (bin/internxt-offsite under base_dir), never the working directory.
 `
 
 // commands run with a loaded, valid config; "config" and "install" are
@@ -60,7 +62,7 @@ func run(args []string, stderr io.Writer) int {
 	fs.Usage = func() { fmt.Fprint(stderr, usage) }
 	def := os.Getenv("INTERNXT_OFFSITE_CONFIG")
 	if def == "" {
-		def = "etc/config.toml"
+		def = defaultConfig()
 	}
 	path := fs.String("c", def, "config path")
 	if err := fs.Parse(args); err != nil {
@@ -81,11 +83,14 @@ func dispatch(path string, args []string) error {
 		return usageError("missing command")
 	}
 	name, args := args[0], args[1:]
-	switch name {
-	case "config":
-		return cmdConfig(path, args)
-	case "install":
+	if name == "install" {
 		return cmdInstall(args)
+	}
+	if path == "" {
+		return usageError("no config path: use -c or INTERNXT_OFFSITE_CONFIG")
+	}
+	if name == "config" {
+		return cmdConfig(path, args)
 	}
 	cmd, ok := commands[name]
 	if !ok {
@@ -96,6 +101,19 @@ func dispatch(path string, args []string) error {
 		return &exitcode.Error{Code: exitcode.Usage, Err: err}
 	}
 	return cmd(c, args)
+}
+
+// defaultConfig is <base_dir>/etc/config.toml for the real binary at
+// <base_dir>/bin/internxt-offsite, or "" when the binary cannot be located.
+func defaultConfig() string {
+	exe, err := os.Executable()
+	if err == nil {
+		exe, err = filepath.EvalSymlinks(exe)
+	}
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(exe), "..", "etc", "config.toml")
 }
 
 func usageError(format string, args ...any) error {

@@ -62,7 +62,13 @@ func doctor(ctx context.Context, c *config.Config, w io.Writer) error {
 	k := &checks{w: w}
 	base := c.General.BaseDir
 	k.report("config", fmt.Sprintf("valid, %d sets, %d repos", len(c.Sets), len(c.Repos)), nil)
+	// binVersion and the remote and repo checks execute bin/: nothing runs from an untrusted tree
+	treeOK := k.report("base_dir", "tool files and their dirs writable by root only", checkTree(base))
 	for _, name := range slices.Sorted(maps.Keys(wantVersions)) {
+		if !treeOK {
+			k.note("SKIP", name, "base_dir failed")
+			continue
+		}
 		v, err := binVersion(ctx, filepath.Join(base, "bin", name), wantVersions[name])
 		k.report(name, v, err)
 	}
@@ -71,10 +77,14 @@ func doctor(ctx context.Context, c *config.Config, w io.Writer) error {
 	if warn != "" {
 		k.note("WARN", "secrets", warn)
 	}
-	k.report("base_dir", "tool files and their dirs writable by root only", checkTree(base))
 	notifyChecks(k, c)
 
-	loginOK := remoteChecks(ctx, k, newRemote(c))
+	loginOK := false
+	if treeOK {
+		loginOK = remoteChecks(ctx, k, newRemote(c))
+	} else {
+		k.note("SKIP", "login", "base_dir failed")
+	}
 	for _, name := range slices.Sorted(maps.Keys(c.Repos)) {
 		if !loginOK {
 			k.note("SKIP", "repo "+name, "login failed")

@@ -43,6 +43,9 @@ func cmdTick(c *config.Config, args []string) error {
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
 		return usageError("usage: tick")
 	}
+	if err := checkTree(c.General.BaseDir); err != nil { // before restic or rclone runs: a writable one is root code execution
+		return fmt.Errorf("base_dir: %w", err)
+	}
 	// the run lock is shared with run and the manual actions: no overlap, and a busy lock just waits for the next tick
 	lock, err := schedule.Acquire(c.General.BaseDir)
 	if exitcode.Code(err) == exitcode.Locked {

@@ -251,3 +251,18 @@ func TestDoctorReportsNotify(t *testing.T) {
 		t.Errorf("no notify line:\n%s", b.String())
 	}
 }
+
+// doctor runs nothing from a base_dir that fails checkTree.
+func TestDoctorUntrustedTree(t *testing.T) {
+	base := t.TempDir()
+	marker := plantTree(t, base)
+	c := &config.Config{General: config.General{BaseDir: base}, Repos: map[string]config.Repo{"main": {}}}
+	var b bytes.Buffer
+	_ = doctor(context.Background(), c, &b)
+	if !strings.Contains(b.String(), "FAIL  base_dir: ") {
+		t.Errorf("no base_dir FAIL:\n%s", b.String())
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Errorf("the untrusted rclone ran:\n%s", b.String())
+	}
+}

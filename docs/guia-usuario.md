@@ -8,7 +8,10 @@ Pruebas de punta a punta antes de producción: `docs/pruebas-manuales.md`.
 
 - `BASE` es el `base_dir` de la configuración (en los ejemplos, `/srv/internxt-offsite`).
 - Todo se ejecuta como root por SSH. rclone no está en el `PATH` del NAS: usa `$BASE/bin/rclone`.
-- `-c RUTA` equivale a `INTERNXT_OFFSITE_CONFIG` y va antes del comando:
+- `-c RUTA` equivale a `INTERNXT_OFFSITE_CONFIG` y va antes del comando. Sin ninguno de los dos,
+  la config sale del binario real, con symlinks resueltos: `$BASE/bin/internxt-offsite` lee
+  `$BASE/etc/config.toml`, nunca la del directorio actual. Con `go run` o un binario fuera de
+  `$BASE/bin` hace falta `-c`:
 
 ```sh
 export BASE=/srv/internxt-offsite
@@ -167,7 +170,7 @@ archivos o bytes que `min_files`/`min_bytes`, o encoge más de `max_shrink_pct` 
 |---|---|
 | `config`, `restic`, `rclone` | config válida; versiones 0.19.1 y 1.76.0 |
 | `secrets` | `secrets/` 0700, ficheros de root no más abiertos que 0600; exige `restic.pw` y el fichero de URLs |
-| `base_dir` | binarios, `etc/config.toml` y sus directorios solo escribibles por root |
+| `base_dir` | binarios, `etc/config.toml` y sus directorios solo escribibles por root. Si falla, `restic`, `rclone` y `login` salen `SKIP ... base_dir failed` (no ejecuta nada de `bin/`), y `run` y `tick` se niegan con exit 1 |
 | `notify` | `OK    notify: healthchecks url_file valid`, y `WARN  notify: no <check> ping URL in url_file: that check is never pinged` por cada check sin URL. Un fichero que falta, con otro modo, una URL no https o sin `daily` da `FAIL` |
 | `rclone conf` | `OK    rclone conf: mode 0600, [inxt] type = internxt`. Si falla, `login` y `quota` salen `SKIP ... rclone conf failed` |
 | `login` | `OK    login: inxt: lists`. Si falla: exit 14 (login rechazado) o 10 (red), y `SKIP  repo <r>: login failed` |
