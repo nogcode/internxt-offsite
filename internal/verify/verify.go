@@ -168,6 +168,15 @@ func (r *Repo) Swept() (bool, error) {
 
 func (r *Repo) MarkSwept() error { return state.WriteFile(r.sweptPath(), nil) }
 
+// ClearSwept removes the mark, if any: a set added to a swept repo seeds again,
+// and its backlog must go through the budgeted sweep too.
+func (r *Repo) ClearSwept() error {
+	if err := os.Remove(r.sweptPath()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
 // unverified returns the packs not in state/verified-packs-<repo>.txt, oldest first.
 func (r *Repo) unverified(ctx context.Context) ([]Pack, []Pack, error) {
 	packs, err := r.Packs(ctx)

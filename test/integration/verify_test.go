@@ -191,3 +191,52 @@ func vfyReadBack(t *testing.T, v vfy) {
 	})
 	runWrite(t, filepath.Join(v.base, "state", "verified-packs-crit.txt"), ids.String(), 0o600)
 }
+
+// TestVerifyNewSetInSweptRepo: a set added to a repo with the swept mark seeds
+// again, so the mark goes and the read-back keeps its budget even after the
+// new seed lands, until one read-back leaves nothing unverified.
+func TestVerifyNewSetInSweptRepo(t *testing.T) {
+	t.Parallel()
+	v := vfySetup(t)
+	x, base := v.runCLI, v.base
+	mark := filepath.Join(base, "state", "read-back-swept-crit")
+	src := filepath.Dir(v.c.Sets[0].Paths[0])
+	runWrite(t, filepath.Join(src, "new", "f"), "new set", 0o600)
+	cfg, err := os.ReadFile(x.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the config ends in [verify]: a budget of one pack per read-back, then the new set
+	runWrite(t, x.cfg, string(cfg)+"seed_daily_gb = \"0.000000001\"\n[[set]]\nname = \"new\"\nrepo = \"crit\"\npaths = [\""+src+"/new\"]\n", 0o600)
+	c, err := config.Load(x.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vfyBackup(t, c, vfySet(t, c, "new"), "nas")
+	swept := func() bool {
+		_, err := os.Stat(mark)
+		return err == nil
+	}
+
+	for range 2 { // the second run clears a mark already gone
+		code, out := x.run("verify")
+		runExpect(t, "verify while new seeds", code, out, 0, "OK    repo crit read-back: 1 packs")
+		if swept() {
+			t.Fatal("swept mark kept while set new seeds")
+		}
+	}
+	runWrite(t, filepath.Join(base, "state", "seed", "new.json"), `{"k":1,"n":1}`, 0o600)
+	for i := 0; ; i++ {
+		code, out := x.run("verify")
+		runExpect(t, "verify after new seeded", code, out, 0, "OK    repo crit read-back: 1 packs")
+		if strings.Contains(out, " 0 packs unverified") {
+			if !swept() {
+				t.Fatal("no swept mark after a read-back left nothing unverified")
+			}
+			break
+		}
+		if swept() || i > 10 {
+			t.Fatalf("run %d: swept mark with packs unverified, or the sweep never ends", i)
+		}
+	}
+}

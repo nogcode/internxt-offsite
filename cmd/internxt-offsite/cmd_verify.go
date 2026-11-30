@@ -123,9 +123,12 @@ func readBack(ctx context.Context, c *config.Config, r *verify.Repo, now time.Ti
 	}
 	swept := false
 	if seeded {
-		if swept, err = r.Swept(); err != nil {
-			return nil, seeded, err
-		}
+		swept, err = r.Swept()
+	} else {
+		err = r.ClearSwept()
+	}
+	if err != nil {
+		return nil, seeded, err
 	}
 	rb, err = r.ReadBack(ctx, !swept, now)
 	if err == nil && seeded && !swept && rb.Unverified == 0 {
