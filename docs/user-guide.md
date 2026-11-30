@@ -21,9 +21,9 @@ $BASE/bin/internxt-offsite status
 
 ## 1. Requirements
 
-- [ ] NAS or Linux x86_64 server with Btrfs, SSH as root.
+- [ ] NAS or Linux server, x86_64 or arm64, SSH as root. Btrfs only for sets with `snapshot = "btrfs"`.
 - [ ] `btrfs-progs` in the scheduler's `PATH` (section 5) for sets with `snapshot = "btrfs"`.
-- [ ] `internxt-offsite` linux/amd64 binary. `install` downloads `restic` 0.19.1 and
+- [ ] `internxt-offsite` binary for linux/amd64 or linux/arm64. `install` downloads `restic` 0.19.1 and
       `rclone` 1.76.0 with their sha256 checked; without network, copy them yourself to `BASE/bin/`.
 - [ ] Docker is **not** a requirement of the tool: only your services and the hooks that call it use it.
 - [ ] Internxt account whose plan includes rclone access, and 2FA. The email, the
@@ -378,7 +378,7 @@ in `logs/tick.log`; `/13` on the `tripwire` check; `FAIL  tripwire: deletes bloc
 - Nothing is deleted during the seed. `forget` never deletes a snapshot with the `pre-upgrade` tag (you set it).
 - `maintenance` (first Sunday, 07:00): `forget` per set, `prune` of unused packs only
   (`--max-repack-size 0`) and `drill`. After each `prune` the unused space is printed; above
-  15 % (`WARN unused space`), a `prune --max-repack-size 20G` by hand (10.3).
+  15 % (`WARN  unused space`), a `prune --max-repack-size 20G` by hand (10.3).
 
 ### 10.1 Check and subset green
 
