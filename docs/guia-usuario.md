@@ -345,7 +345,9 @@ en `logs/tick.log`; `/13` en el check `tripwire`; `FAIL  tripwire: deletes block
 1. Investiga la causa. No reconozcas sin entenderla.
 2. `touch $BASE/state/tripwire.ack` (solo vale si es posterior al último motivo).
 3. La siguiente auditoría quita el bloqueo y toma el estado actual como nuevo normal.
-4. `status` debe mostrar `tripwire: deletes allowed`.
+4. El siguiente `run` o `tick` lo aplica (también `forget` o `prune`). Hasta entonces `status`
+   muestra `tripwire: deletes BLOCKED; ack pending: the next run or tick applies it`; después,
+   `tripwire: deletes allowed`.
 
 ## 9. Verificación y simulacro
 

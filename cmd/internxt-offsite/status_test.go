@@ -13,6 +13,7 @@ import (
 	"github.com/NGarate/internxt-offsite/internal/exitcode"
 	"github.com/NGarate/internxt-offsite/internal/state"
 	"github.com/NGarate/internxt-offsite/internal/transport"
+	"github.com/NGarate/internxt-offsite/internal/tripwire"
 )
 
 func TestStatus(t *testing.T) {
@@ -115,5 +116,49 @@ func TestStatusAfterFailedReadBack(t *testing.T) {
 				t.Errorf("status lacks %q:\n%s", want, out.String())
 			}
 		})
+	}
+}
+
+// status runs without the run lock: a pending ack is shown, never applied, so
+// a concurrent audit's tripwire.json and last.json are left alone.
+func TestStatusLeavesAckPending(t *testing.T) {
+	base := t.TempDir()
+	c := config.Default()
+	c.General.BaseDir = base
+	t0 := time.Date(2026, 10, 1, 4, 30, 0, 0, time.UTC)
+	files := map[string]string{
+		"tripwire.json": `{"block_deletes":true,"time":"2026-10-01T04:30:00Z","reasons":{"x":"repo crit: snapshot 1234 not made by this tool"}}`,
+		"last.json":     `{"used_bytes":1}`,
+		"tripwire.ack":  "",
+	}
+	for f, s := range files {
+		if err := state.WriteFile(filepath.Join(state.Dir(base), f), []byte(s)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ack := filepath.Join(state.Dir(base), "tripwire.ack")
+	if err := os.Chtimes(ack, t0.Add(time.Hour), t0.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	if err := status(context.Background(), c, &b); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"tripwire: deletes BLOCKED; ack pending: the next run or tick applies it", "snapshot 1234 not made by this tool"} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("status lacks %q:\n%s", want, b.String())
+		}
+	}
+	for f, s := range files {
+		if got, err := os.ReadFile(filepath.Join(state.Dir(base), f)); err != nil || string(got) != s {
+			t.Errorf("status changed %s: %q, %v", f, got, err)
+		}
+	}
+	// the locked path still applies it
+	if blocked, _ := tripwire.Blocked(base); blocked {
+		t.Error("ack not applied under the lock")
+	}
+	if _, err := os.Stat(ack); !os.IsNotExist(err) {
+		t.Errorf("ack not consumed: %v", err)
 	}
 }

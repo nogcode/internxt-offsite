@@ -399,4 +399,7 @@ func TestBlockedUnreadable(t *testing.T) {
 	if b, r := Blocked(base); !b || len(r) != 1 {
 		t.Fatalf("corrupt state must block: %v %q", b, r)
 	}
+	if b, r, _ := Peek(base); !b || len(r) != 1 {
+		t.Fatalf("corrupt state must read as blocked: %v %q", b, r)
+	}
 }

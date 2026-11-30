@@ -129,8 +129,12 @@ func status(ctx context.Context, c *config.Config, w io.Writer) error {
 		fmt.Fprintln(w, "  unverified packs: unknown, no read-back yet")
 	}
 
-	if blocked, reasons := tripwire.Blocked(base); blocked {
-		fmt.Fprintf(w, "tripwire: deletes BLOCKED; touch %s once investigated\n", filepath.Join(state.Dir(base), "tripwire.ack"))
+	if blocked, reasons, pending := tripwire.Peek(base); blocked {
+		if pending {
+			fmt.Fprintln(w, "tripwire: deletes BLOCKED; ack pending: the next run or tick applies it")
+		} else {
+			fmt.Fprintf(w, "tripwire: deletes BLOCKED; touch %s once investigated\n", filepath.Join(state.Dir(base), "tripwire.ack"))
+		}
 		for _, r := range reasons {
 			fmt.Fprintf(w, "  %s\n", r)
 		}

@@ -131,6 +131,8 @@ func TestTripwireCLI(t *testing.T) {
 	runExpect(t, "status while blocked", code, out, 0, "tripwire: deletes BLOCKED", "disappeared outside the tool's forget")
 
 	runWrite(t, ack, "", 0o600)
+	code, out = x.run("status") // without the run lock it only reads: the ack waits for the next audit
+	runExpect(t, "status after ack", code, out, 0, "tripwire: deletes BLOCKED; ack pending: the next run or tick applies it")
 	vfyBackup(t, c, crit, "nas")
 	vfyBackup(t, c, crit, "nas")
 	vfyReadBack(t, v)

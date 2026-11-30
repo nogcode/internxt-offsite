@@ -87,7 +87,8 @@ func ackPath(base string) string   { return filepath.Join(state.Dir(base), "trip
 func ackable(key string) bool { return strings.HasPrefix(key, "snapshot:") }
 
 // Blocked reports whether deletes are blocked and why, first clearing a block
-// that tripwire.ack acknowledges. Unreadable state blocks.
+// that tripwire.ack acknowledges. Unreadable state blocks. The caller holds
+// the run lock: the ack rewrites tripwire.json and removes last.json.
 func Blocked(baseDir string) (bool, []string) {
 	var b block
 	err := state.Read(blockPath(baseDir), &b)
@@ -100,20 +101,40 @@ func Blocked(baseDir string) (bool, []string) {
 	return b.BlockDeletes, sorted(b.Reasons)
 }
 
-// clearIfAcked lifts the block when tripwire.ack is newer than its newest reason.
-func clearIfAcked(base string, b *block) error {
+// Peek is Blocked without the lock: it only reads, and ackPending reports an
+// ack that the next locked caller applies. Unreadable state blocks.
+func Peek(baseDir string) (blocked bool, reasons []string, ackPending bool) {
+	var b block
+	if err := state.Read(blockPath(baseDir), &b); err != nil {
+		return true, []string{"tripwire state: " + err.Error()}, false
+	}
+	ackPending, err := ackNewer(baseDir, &b)
+	reasons = sorted(b.Reasons)
+	if err != nil {
+		reasons = append(reasons, err.Error())
+	}
+	return b.BlockDeletes, reasons, ackPending
+}
+
+// ackNewer reports whether a block is set and tripwire.ack is newer than its newest reason.
+func ackNewer(base string, b *block) (bool, error) {
 	if !b.BlockDeletes {
-		return nil
+		return false, nil
 	}
 	fi, err := os.Stat(ackPath(base))
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return fmt.Errorf("tripwire ack: %w", err)
+		return false, fmt.Errorf("tripwire ack: %w", err)
 	}
-	if !fi.ModTime().After(b.Time) {
-		return nil
+	return fi.ModTime().After(b.Time), nil
+}
+
+// clearIfAcked lifts the block when tripwire.ack is newer than its newest reason.
+func clearIfAcked(base string, b *block) error {
+	if ok, err := ackNewer(base, b); !ok {
+		return err
 	}
 	// the acknowledged state is the new normal: the next audit re-adopts every baseline
 	if err := os.Remove(lastPath(base)); err != nil && !errors.Is(err, fs.ErrNotExist) {
