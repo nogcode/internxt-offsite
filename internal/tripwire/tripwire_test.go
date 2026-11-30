@@ -3,6 +3,7 @@ package tripwire
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -246,6 +247,43 @@ func TestUsage(t *testing.T) {
 				t.Fatalf("blocked = %v, alerts %q; want %v, %v", res.Blocked, res.Alerts, tt.block, tt.alert)
 			}
 		})
+	}
+}
+
+// A prune or forget record dated past now+futureSlack excuses no loss and is
+// warned about; one within the slack, or in the past, still excuses it.
+func TestFutureRecords(t *testing.T) {
+	const gib = int64(1) << 30
+	losses := map[string]func(t *testing.T, f *fake, at time.Time){
+		"pack drop": func(t *testing.T, f *fake, at time.Time) { f.prunedAt(t, at); f.packs = 50 },
+		"vanished snapshot": func(t *testing.T, f *fake, at time.Time) {
+			p := filepath.Join(state.Dir(f.c.General.BaseDir), "retention-main.json")
+			r := retention.Record{Forgot: map[string]retention.Forgot{"photos": {Time: at, IDs: []string{id2}}}}
+			if err := state.Write(p, r); err != nil {
+				t.Fatal(err)
+			}
+			f.snaps = f.snaps[:1]
+		},
+		"used drop": func(t *testing.T, f *fake, at time.Time) { f.prunedAt(t, at); f.used = 500 * gib },
+	}
+	for _, ahead := range []time.Duration{-time.Minute, 30 * time.Minute, 30 * 24 * time.Hour} {
+		future := ahead > futureSlack
+		for name, loss := range losses {
+			t.Run(fmt.Sprintf("%s %v ahead", name, ahead), func(t *testing.T) {
+				f := newFake(t)
+				f.snaps, f.used = []engine.Snapshot{f.snap(id1), f.snap(id2)}, 1024*gib
+				f.audit(t)
+				f.now = f.now.Add(time.Hour)
+				loss(t, f, f.now.Add(ahead))
+				res := f.audit(t)
+				if res.Blocked != future || len(res.Hits) != len(res.Alerts) || future != (len(res.Alerts) == 1) {
+					t.Fatalf("blocked %v, hits %q, alerts %q; want blocked %v with one hit and one alert", res.Blocked, res.Hits, res.Alerts, future)
+				}
+				if future && !strings.Contains(res.Alerts[0], "in the future, ignored") {
+					t.Errorf("alert = %q", res.Alerts[0])
+				}
+			})
+		}
 	}
 }
 

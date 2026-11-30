@@ -343,6 +343,8 @@ en `logs/tick.log`; `/13` en el check `tripwire`; `FAIL  tripwire: deletes block
 
 - Una sonda que falla avisa (`WARN  tripwire: ... probe failed`). Si falla un listado
   de snapshots o packs, `forget` y `prune` se niegan: `FAIL  tripwire: audit incomplete: ...`.
+- Un registro propio de `prune` o `forget` fechado más de 1 h en el futuro no excusa nada y avisa
+  (`WARN  tripwire: repo R: prune record dated ..., in the future, ignored`).
 - Sin motivos: `OK    tripwire: recorded snapshots and packs still there, no foreign snapshots`.
 
 ### 8.2 Reconocer (ack)

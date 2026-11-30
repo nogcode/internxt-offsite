@@ -265,6 +265,17 @@ func (a *audit) repo(ctx context.Context, repo string) error {
 	if err != nil {
 		return fmt.Errorf("tripwire: repo %s: %w", repo, err)
 	}
+	// a future-dated record (clock jump, edited state) would excuse every later loss
+	if rec.LastPrune.After(a.now.Add(futureSlack)) {
+		a.alert("repo %s: prune record dated %s, in the future, ignored", repo, rec.LastPrune.UTC().Format(time.RFC3339))
+		rec.LastPrune = time.Time{}
+	}
+	for set, f := range rec.Forgot {
+		if f.Time.After(a.now.Add(futureSlack)) {
+			a.alert("repo %s: forget record of set %q dated %s, in the future, ignored", repo, set, f.Time.UTC().Format(time.RFC3339))
+			delete(rec.Forgot, set)
+		}
+	}
 	ts := []time.Time{a.lastDelete, rec.LastPrune}
 	for _, f := range rec.Forgot {
 		ts = append(ts, f.Time)
