@@ -13,7 +13,7 @@ scheduling, a deletion tripwire and dead-man alerts.
 
 Beta: used by its author on one NAS. Commands, configuration keys and
 output may still change between releases. Do a test restore yourself before you rely on
-it (`drill`, and `docs/runbook-dr.md`).
+it (`drill`, and `docs/dr-runbook.md`).
 
 ## Requirements
 
@@ -44,7 +44,7 @@ own file name. The user guide (section 2) goes on with secrets, login and the fi
 | `cmd/internxt-offsite/` | Command entry point, one file per subcommand |
 | `internal/` | Packages: config, wizard, engine (restic), transport (rclone remote), sets, snapshot, seed, verify, tripwire, retention, notify, escrow, state, schedule, hooks, exitcode |
 | `examples/` | Example config, checked by a test |
-| `docs/` | User guide, DR runbook and manual tests (Spanish) |
+| `docs/` | User guide, DR runbook and manual tests |
 | `test/integration/` | Integration tests against a local rclone remote |
 | `scripts/dev-tools.sh` | Installs the pinned restic 0.19.1 and rclone 1.76.0 into `.tools/bin` |
 
@@ -77,9 +77,9 @@ and publishes them with `SHA256SUMS`.
 
 ## Docs
 
-- [docs/guia-usuario.md](docs/guia-usuario.md): install, Internxt login, first run, alerts, exit codes, retention, escrow.
-- [docs/runbook-dr.md](docs/runbook-dr.md): restore on another machine with the escrow kit.
-- [docs/pruebas-manuales.md](docs/pruebas-manuales.md): end-to-end tests by hand before production (laptop, then NAS).
+- [docs/user-guide.md](docs/user-guide.md): install, Internxt login, first run, alerts, exit codes, retention, escrow.
+- [docs/dr-runbook.md](docs/dr-runbook.md): restore on another machine with the escrow kit.
+- [docs/manual-tests.md](docs/manual-tests.md): end-to-end tests by hand before production (laptop, then NAS).
 
 ## Rules for this repository
 

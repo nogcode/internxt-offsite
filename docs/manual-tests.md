@@ -1,0 +1,186 @@
+# internxt-offsite: manual tests
+
+How to test the tool end to end before putting it into production.
+Blocks 1 and 2 were run on 2026-11-27 (commit `4be07b1`) against a local
+remote; the outputs in the tables come from that run. Against real Internxt it is
+slower (3 requests per second).
+
+All of block 2 (2.1-2.8) passed on 2026-11-28 on the laptop against real Internxt
+(commit `9cc8803`): same outputs as the tables; `run` about 70 s, `verify` about 65 s.
+
+The live test (2.7) passed on 2026-11-27 on the NAS under `inxt:probe/` (133 s) and on
+2026-11-28 on the laptop under `inxt:dev/` (130 s, commit `9cc8803`).
+
+Block 3 (btrfs, hooks, signals, SMACK) was run on 2026-11-30 on a NAS with Btrfs
+against a local remote (§3).
+
+Not tested: real Internxt errors (wrong 2FA, expired session, 402, account full 420)
+and, on the NAS, the task scheduler task, Healthchecks, `docker compose up -d` on
+restored data, and a set that is a plain folder of a subvolume with nested subvolumes (§3).
+
+## 1. Automatic tests (laptop, without touching Internxt)
+
+```sh
+make test          # unit tests with -race
+make test-umask    # the same under umask 002 and 077
+make lint
+make integration   # about 4 min, simulated local remote
+```
+
+## 2. Manual test with the real account (laptop, about 20 min)
+
+Everything stays under `inxt:dev/ixo-test/`; it does not touch `offsite/`.
+
+### 2.1 Prepare
+
+```sh
+make build && bin/internxt-offsite install --base-dir ~/ixo-test
+ixo() { ~/ixo-test/bin/internxt-offsite -c ~/ixo-test/etc/config.toml "$@"; }
+mkdir -p ~/ixo-test-data/photos/sub
+echo hello > ~/ixo-test-data/photos/a.txt
+head -c 3000000 /dev/urandom > ~/ixo-test-data/photos/sub/b.bin
+(umask 077; openssl rand -base64 32 > ~/ixo-test/secrets/restic.pw)
+```
+
+`install` warns that you are not root (`WARN  install: not running as root`); on the
+laptop that is expected. Running `install` again updates the binary in `~/ixo-test/bin`.
+
+### 2.2 Test config
+
+Replace the one `install` writes, which points to `offsite/` and to Healthchecks:
+
+```sh
+cat > ~/ixo-test/etc/config.toml <<EOF
+[general]
+base_dir = "$HOME/ixo-test"
+drift_roots = ["$HOME/ixo-test-data"]
+
+[repos.crit]
+remote = "dev/ixo-test/restic-crit"
+
+[[set]]
+name = "photos"
+repo = "crit"
+order = 1
+paths = ["$HOME/ixo-test-data/photos"]
+
+[notify]
+type = "none"
+EOF
+chmod 600 ~/ixo-test/etc/config.toml
+```
+
+### 2.3 Login
+
+`ixo config`, `Internxt login` (arrow keys and Enter), and exit with `Quit without saving`:
+
+```text
+email> 
+password>                (not shown as you type)
+2FA code (blank if the account has none)> 
+  logging in...
+  login OK
+```
+
+If it fails, it prints a single line: `login failed: <reason>` or, if rclone exited without error, the error from the check (e.g. `rclone lsjson: ...`).
+
+### 2.4 Full flow
+
+One at a time:
+
+| Command | Expected output |
+|---|---|
+| `ixo doctor` | all `OK`, one `WARN` for not being root and `FAIL  repo crit: not initialised` (exit 1) |
+| `ixo init crit` | `OK    repo crit: initialised at rclone:inxt:dev/ixo-test/restic-crit` |
+| `ixo doctor` | `OK    repo crit: 0 snapshots`, exit 0 |
+| `ixo run` | `SEED  set photos: tranche 1/1 started` and `OK    set photos: snapshot ...` |
+| `ixo status` | `seed-complete (1/1)`, real quota, `tripwire: deletes allowed` |
+| `ixo verify` | `check: structure consistent` and `read-data n/52: passed` |
+| `ixo drill` | `2 files equal the source` and `WARN  escrow crit: no escrow copy to compare` |
+| `ixo run` and `ixo verify` again | `0 packs unverified` |
+| `ixo forget` | `OK    forget set photos: removed 0 of 2 snapshots` |
+| `ixo prune` | `pruned with --max-repack-size 0`, `unused space repo crit: 0.0%` |
+
+A `forget` without the second pass of `run` and `verify` is refused with
+`FAIL  seed: not complete: nothing is deleted until every set is seed-complete and every pack read back`.
+That is the brake, not a failure.
+
+### 2.5 Escrow without a YubiKey (optional)
+
+```sh
+(umask 077; go run filippo.io/age/cmd/age-keygen -o ~/ixo-test/id.txt)   # from the repo; prints the public key
+```
+
+| Step | Expected output |
+|---|---|
+| `ixo config`, `Escrow` › `recipients` › `+ add`, paste the `age1...` key, go back with `Esc` and `Save and quit` | config written |
+| `ixo escrow export` | `OK    escrow kit .../kit-YYYY-MM-DD.tar.age (1 recipients)` and its sha256 |
+| `ixo escrow test -i ~/ixo-test/id.txt` | one `OK` per member and `5 members match the manifest` |
+| `ixo drill` | `OK    escrow crit: config and keys equal the escrow copy` |
+
+### 2.6 Manual restore (as in `docs/dr-runbook.md` §5 and §6)
+
+```sh
+export RCLONE_CONFIG=~/ixo-test/secrets/rclone.conf RESTIC_PASSWORD_FILE=~/ixo-test/secrets/restic.pw
+A="serve restic --stdio --append-only --timeout 15m --contimeout 1m --low-level-retries 10 --tpslimit 3 --tpslimit-burst 3"
+rs() { ~/ixo-test/bin/restic --retry-lock 3h -r rclone:inxt:dev/ixo-test/restic-crit -o rclone.program=$HOME/ixo-test/bin/rclone -o rclone.connections=4 -o "rclone.args=$A" "$@"; }
+rs snapshots
+rs restore latest --tag photos --target ~/ixo-test/restore/manual --exclude-xattr 'security.*' --verify
+diff -r ~/ixo-test-data/photos ~/ixo-test/restore/manual$HOME/ixo-test-data/photos && echo SAME
+```
+
+### 2.7 Live test
+
+About 3 min. Creates and deletes its own folder `inxt:dev/ixo-live-<unix>-<pid>/`; if
+`inxt:dev/` did not exist, it is left created and empty.
+
+```sh
+make live                                                             # inxt remote from ~/.config/rclone/rclone.conf
+IXO_LIVE_RCLONE_CONFIG=$HOME/ixo-test/secrets/rclone.conf make live   # or the test's conf (2.3)
+```
+
+### 2.8 Clean up
+
+Deletion in Internxt is final. With the `RCLONE_CONFIG` exported in 2.6:
+
+```sh
+~/ixo-test/bin/rclone purge inxt:dev/ixo-test
+```
+
+## 3. NAS (as root)
+
+Run on 2026-11-30 on a NAS with Btrfs (btrfs-progs 5.16.2, binary from commit `46bf53e`)
+in a throwaway install whose `inxt` remote was a local alias (no Internxt); everything was
+deleted at the end. Each command ran with the task scheduler's `PATH`:
+`env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`.
+
+| Test | Result |
+|---|---|
+| `install`, `doctor`, `init`, `run` (one-tranche seed) and incremental | OK; `btrfs` was in `/usr/bin`; the default config next to the binary works without `-c` |
+| Snapshot | read-only at `<vol>/.offsite-snap/<set>/0`; restic backs up `…/0/<subpath>`; deleted at the end. The empty directories `<vol>/.offsite-snap/<set>/` remain (on purpose) |
+| Hooks | environment of guide §2.4 (`SNAPSHOT_PATH` inside the snapshot, fixed `PATH`); `post_hook` runs right after the snapshot and sees its contents |
+| `pre_hook` with a non-zero exit | set not backed up, `post_hook` with `HOOK_RESULT=fail`, exit 3 |
+| Group-writable hook | not run, exit 3 |
+| tmpfs mounted under a set's path | `doctor` FAIL and `run` exit 3 with `mounts below it at …`; OK after unmounting it |
+| Nested subvolume | `doctor` FAIL; OK after deleting it |
+| SIGTERM mid-backup | deletes the snapshot, exit 1 |
+| SIGKILL mid-backup | the snapshot stays; the next `run` deletes it and backs up fine |
+| SMACK: `restore … --exclude-xattr 'security.*' --verify` (runbook §6) | exit 0 and the file equal to the source; without the option restic fails (`xattr.LSet … security.SMACK64: operation not permitted`) |
+
+- SIGHUP also left the snapshot with that binary; it is now handled as SIGINT unless it
+  was ignored at start (e.g. with `nohup`).
+- With the local remote, each interrupted upload left a truncated pack under its final name and
+  the read-back flagged it (`CRIT … do not match their sha256 name`): this comes from rclone's
+  local backend; with Internxt an interrupted upload leaves no file (checked earlier on the real account).
+- Restored files take the SMACK label of the target directory (transmute), not the one
+  of the process that restores.
+
+Pending:
+
+1. Restore a compose project to a new folder with the command in `docs/dr-runbook.md` §6
+   and run `docker compose up -d`. If the container cannot read its data, fix the
+   SMACK label before taking the runbook as good.
+2. The task scheduler task (guide §5) and Healthchecks (guide §6).
+3. A set whose path is a plain folder of a subvolume with nested system subvolumes:
+   today `doctor` rejects it as "nested subvolumes". Check each path with
+   `stat -c '%i %n' <path>`: 256 means it is a subvolume of its own.

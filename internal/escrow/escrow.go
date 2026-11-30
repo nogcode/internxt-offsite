@@ -386,7 +386,7 @@ func LatestKit(baseDir string) (string, error) {
 	return slices.Max(kits), nil // ISO dates sort lexically
 }
 
-const runbook = `internxt-offsite disaster recovery (lost NAS). Long version: docs/runbook-dr.md
+const runbook = `internxt-offsite disaster recovery (lost NAS). Long version: docs/dr-runbook.md
 in the repo. This kit holds secrets/restic.pw, each repo's config and keys/*,
 and versions.txt (pins and "repo <name> = rclone:inxt:<remote>" lines). The
 Internxt email, password and 2FA or recovery codes are NOT in it: the owner
