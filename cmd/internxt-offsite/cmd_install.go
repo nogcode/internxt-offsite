@@ -70,6 +70,9 @@ func cmdInstall(args []string) error {
 	if !filepath.IsAbs(*base) || filepath.Clean(*base) != *base || *base == "/" {
 		return usageError("install: --base-dir must be an absolute clean path, got %q", *base)
 	}
+	if err := config.SplitSafe(*base); err != nil {
+		return usageError("install: --base-dir %v", err)
+	}
 	if _, ok := toolSums["restic"][*arch]; !ok {
 		return usageError("install: --arch must be amd64 or arm64, got %q", *arch)
 	}

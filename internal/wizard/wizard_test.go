@@ -50,7 +50,7 @@ func rep(k string, n int) string { return strings.Repeat(k, n) }
 
 var scratch = keys(
 	enter, // General
-	enter, "relative\n", "/srv/internxt-offsite\n",
+	enter, "relative\n", "/srv/my backup\n", "/srv/internxt-offsite\n",
 	down, enter, enter, "/srv\n", back, // drift roots: + add
 	back,
 	down, enter, // Repos: crit, main
@@ -78,7 +78,7 @@ func TestRun(t *testing.T) {
 		{
 			name:    "create from scratch",
 			input:   scratch,
-			wantOut: []string{"must be an absolute clean path", "name must match", `repo "main" exists`, `overlaps never-backed-up path "/etc"`, "must be 1..8", "Config written"},
+			wantOut: []string{"must be an absolute clean path", "restic would split", "name must match", `repo "main" exists`, `overlaps never-backed-up path "/etc"`, "must be 1..8", "Config written"},
 			check: func(t *testing.T, c *config.Config) {
 				s := c.Sets[0]
 				if s.Name != "data" || s.Repo != "main" || s.Order != 1 || s.Paths[0] != "/srv/data" || s.HookTimeout != config.DefaultHookTimeout {

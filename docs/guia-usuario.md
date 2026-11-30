@@ -55,6 +55,8 @@ si antes pasa `sha256sum -c SHA256SUMS --ignore-missing`.
   directorios hasta `BASE` no son de root o tienen escritura de grupo u otros (`tick` los ejecuta como root);
 - imprime los pasos siguientes.
 
+`BASE` es absoluto y sin espacios, comillas, `\` ni comas: restic parte en ellos la ruta de `bin/rclone`.
+
 El tool no respalda `BASE`. No pongas `BASE` dentro de una carpeta compartida del NAS (las ACL no se comprueban).
 
 ### 2.2 Secretos
@@ -144,7 +146,7 @@ vuelven. En el menú principal, `Esc` solo lleva el cursor a `Quit without savin
 
 | Clave | Valor de ejemplo | Nota |
 |---|---|---|
-| `general.base_dir` | `BASE` | absoluto; nunca se respalda |
+| `general.base_dir` | `BASE` | absoluto, sin espacios, comillas, `\` ni comas; nunca se respalda |
 | `general.drift_roots` | `["/srv"]` | cada entrada de primer nivel debe estar en un set, en la lista de nunca o en `drift_ignore` |
 | `repos.crit` / `repos.main` | `offsite/restic-crit` / `offsite/restic-main` | dos repos, una contraseña |
 | `bandwidth.timetable` | `"00:00,25M"` | cap; entradas `[Día-]HH:MM,RATE` (`Mon`…`Sun`) separadas por espacios, `M` = MiB/s, `subida:bajada` |

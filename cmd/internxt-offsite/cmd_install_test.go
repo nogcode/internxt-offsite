@@ -267,6 +267,8 @@ func TestInstallUsage(t *testing.T) {
 		{"install", "--base-dir", "rel/dir"},
 		{"install", "--base-dir", "/a/../b"},
 		{"install", "--base-dir", "/"},
+		{"install", "--base-dir", "/srv/my backup"},
+		{"install", "--base-dir", "/srv/a'b"},
 		{"install", "--base-dir", "/x", "--arch", "386"},
 		{"install", "--base-dir", "/x", "extra"},
 		{"install", "--bogus"},

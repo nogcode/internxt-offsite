@@ -1,7 +1,7 @@
 # Example config. Copy it, replace the <placeholders>, and keep secrets in files under secrets/.
 
 [general]
-base_dir = "/srv/internxt-offsite"  # absolute; the tool never backs this up
+base_dir = "/srv/internxt-offsite"  # absolute, no spaces, quotes, backslashes or commas; never backed up
 # Each top-level entry of a drift root must be in a set, on the never list or in drift_ignore;
 # any other is alerted and the run ends with exit 3.
 drift_roots = ["/srv"]

@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/pelletier/go-toml/v2/unstable"
 	"github.com/robfig/cron/v3"
@@ -73,6 +74,9 @@ func (c *Config) validate(file string, lines map[string]int) error {
 		never = append(never, base, filepath.Join(base, "secrets"))
 	} else {
 		v.add("general.base_dir", "must be an absolute clean path, got %q", base)
+	}
+	if err := SplitSafe(base); err != nil {
+		v.add("general.base_dir", "%v", err)
 	}
 
 	for _, f := range []struct {
@@ -245,6 +249,15 @@ func checkCron(expr string) error {
 }
 
 func isAbs(p string) bool { return filepath.IsAbs(p) && filepath.Clean(p) == p }
+
+// SplitSafe refuses a base_dir restic would mangle in -o rclone.program=<base_dir>/bin/rclone:
+// it reads -o as CSV (commas), then splits the value on Unicode spaces, quotes and backslashes.
+func SplitSafe(base string) error {
+	if strings.ContainsFunc(base, func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune(`"'\,`, r) }) {
+		return fmt.Errorf("must not contain whitespace, quotes, backslashes or commas: restic would split the rclone path on them, got %q", base)
+	}
+	return nil
+}
 
 // Within reports whether p is root or below it; "/" contains only itself here.
 func Within(p, root string) bool {
