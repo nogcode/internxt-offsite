@@ -241,7 +241,8 @@ func checkCron(expr string) error {
 	if len(f) != 5 {
 		return fmt.Errorf("want 5 fields, got %d", len(f))
 	}
-	if !strings.ContainsAny(f[2][:1], "*?") && !strings.ContainsAny(f[4][:1], "*?") {
+	unset := func(s string) bool { return s == "*" || s == "?" } // "*/2" restricts the field, so cron still ORs it
+	if !unset(f[2]) && !unset(f[4]) {
 		return errors.New("day-of-month and day-of-week both set; cron ORs them")
 	}
 	_, err := cron.ParseStandard(expr)
