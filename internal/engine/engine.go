@@ -208,6 +208,25 @@ func (l *Lines) Write(p []byte) (int, error) {
 	}
 }
 
+// Version checks bin is an executable file and returns the first line of its "version" output.
+func Version(ctx context.Context, bin string) (string, error) {
+	fi, err := os.Stat(bin) //nolint:gosec // path built from base_dir
+	if err != nil {
+		return "", err
+	}
+	if !fi.Mode().IsRegular() || fi.Mode().Perm()&0o111 == 0 {
+		return "", fmt.Errorf("%s is not an executable file", bin)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, bin, "version").Output() //nolint:gosec // fixed binary under base_dir
+	if err != nil {
+		return "", fmt.Errorf("%s version: %w", bin, err)
+	}
+	line, _, _ := strings.Cut(string(out), "\n")
+	return line, nil
+}
+
 // ShortID is the first 8 characters of a snapshot ID, as restic prints it.
 func ShortID(id string) string { return id[:min(8, len(id))] }
 

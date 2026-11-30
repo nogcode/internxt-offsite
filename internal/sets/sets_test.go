@@ -188,7 +188,7 @@ func TestPrepareFinish(t *testing.T) {
 	}
 	var last Stats
 	must(t, state.Read(filepath.Join(stateDir, "set-docs.json"), &last))
-	if last.Files != 2 || last.Bytes != 5 || last.Time.IsZero() {
+	if last.Files != 2 || last.Bytes != 5 {
 		t.Errorf("recorded stats = %+v", last)
 	}
 

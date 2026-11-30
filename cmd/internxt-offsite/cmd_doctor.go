@@ -8,12 +8,10 @@ import (
 	"io/fs"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/NGarate/internxt-offsite/internal/config"
 	"github.com/NGarate/internxt-offsite/internal/engine"
@@ -173,20 +171,11 @@ func percent(used, limit int64) int64 {
 
 // binVersion checks bin is an executable file whose "version" output names want.
 func binVersion(ctx context.Context, bin, want string) (string, error) {
-	fi, err := os.Stat(bin) //nolint:gosec // path built from base_dir
+	line, err := engine.Version(ctx, bin)
 	if err != nil {
 		return "", err
 	}
-	if !fi.Mode().IsRegular() || fi.Mode().Perm()&0o111 == 0 {
-		return "", fmt.Errorf("%s is not an executable file", bin)
-	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, bin, "version").Output() //nolint:gosec // fixed binary under base_dir
-	if err != nil {
-		return "", fmt.Errorf("%s version: %w", bin, err)
-	}
-	got := parseVersion(string(out))
+	got := parseVersion(line)
 	if got != want {
 		return "", fmt.Errorf("%s is version %q, want %s", bin, got, want)
 	}

@@ -324,6 +324,9 @@ func TestExportFailsEarly(t *testing.T) {
 		{"remote unreachable", func(c *config.Config) {
 			writeFile(t, filepath.Join(c.General.BaseDir, "bin/rclone"), "#!/bin/sh\n[ \"$1\" = version ] && exit 0\necho refused >&2; exit 1\n", 0o700)
 		}, "list keys"},
+		{"login rejected", func(c *config.Config) {
+			writeFile(t, filepath.Join(c.General.BaseDir, "bin/rclone"), "#!/bin/sh\n[ \"$1\" = version ] && exit 0\necho 'CRITICAL: refresh token: Unauthorized (status 401)' >&2; exit 1\n", 0o700)
+		}, `list keys: rclone lsf: Internxt login failed: run "`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -337,6 +340,24 @@ func TestExportFailsEarly(t *testing.T) {
 				t.Errorf("state/escrow exists after an early failure: %v", err)
 			}
 		})
+	}
+}
+
+// TestExportRcloneLimits: escrow's downloads carry the configured bandwidth and rate limits, as verify's do.
+func TestExportRcloneLimits(t *testing.T) {
+	c := fixture(t, newID(t).Recipient().String())
+	c.Bandwidth.Timetable = "00:00,1M"
+	bin := filepath.Join(c.General.BaseDir, "bin/rclone")
+	writeFile(t, bin, strings.Replace(fakeRclone, "case", `echo "$*" >>"$0.log"`+"\ncase", 1), 0o700)
+	export(t, c)
+	b, err := os.ReadFile(bin + ".log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for l := range strings.Lines(string(b)) {
+		if !strings.Contains(l, " --bwlimit 00:00,1M ") || !strings.Contains(l, " --tpslimit 3 ") {
+			t.Errorf("rclone %s", l)
+		}
 	}
 }
 

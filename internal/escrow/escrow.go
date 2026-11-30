@@ -25,7 +25,9 @@ import (
 	"filippo.io/age/plugin"
 
 	"github.com/NGarate/internxt-offsite/internal/config"
+	"github.com/NGarate/internxt-offsite/internal/engine"
 	"github.com/NGarate/internxt-offsite/internal/state"
+	"github.com/NGarate/internxt-offsite/internal/verify"
 )
 
 // Manifest is the last kit member: "<sha256>  <name>" lines (sha256sum format) for every other member.
@@ -79,7 +81,7 @@ func Export(ctx context.Context, c *config.Config, out string) (path, sum string
 	names := slices.Sorted(maps.Keys(c.Repos))
 	fetched := map[string][]file{}
 	for _, name := range names {
-		files, err := fetchRepo(ctx, b, name, c.Repos[name].Remote)
+		files, err := fetchRepo(ctx, c, name)
 		if err != nil {
 			return "", "", err
 		}
@@ -144,11 +146,10 @@ func versionsText(ctx context.Context, c *config.Config) ([]byte, error) {
 		if err != nil {
 			return nil, fmt.Errorf("escrow: %w", err)
 		}
-		out, err := exec.CommandContext(ctx, bin, "version").Output() //nolint:gosec // fixed binary under base_dir
+		line, err := engine.Version(ctx, bin)
 		if err != nil {
-			return nil, fmt.Errorf("escrow: %s version: %w", name, err)
+			return nil, fmt.Errorf("escrow: %w", err)
 		}
-		line, _, _ := strings.Cut(string(out), "\n")
 		fmt.Fprintf(&buf, "%s = %s (sha256 %x)\n", name, line, sha256.Sum256(data))
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.Repos)) {
@@ -160,15 +161,19 @@ func versionsText(ctx context.Context, c *config.Config) ([]byte, error) {
 var keyID = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // fetchRepo reads the repo's config and keys/* (already restic-encrypted)
-// read-only through rclone, as kit members repos/<repo>/<path>.
-func fetchRepo(ctx context.Context, baseDir, name, remote string) ([]file, error) {
-	root := "inxt:" + remote
-	ids, err := rclone(ctx, baseDir, "lsf", "--files-only", root+"/keys")
+// read-only through verify's rclone (its limits and login hint), as kit members repos/<repo>/<path>.
+func fetchRepo(ctx context.Context, c *config.Config, name string) ([]file, error) {
+	r, err := verify.New(c, name)
 	if err != nil {
+		return nil, fmt.Errorf("escrow: %w", err)
+	}
+	root := r.Remote
+	var ids bytes.Buffer
+	if err := r.Rclone(ctx, nil, &ids, "lsf", "--files-only", root+"/keys"); err != nil {
 		return nil, fmt.Errorf("escrow: repo %s: list keys: %w", name, err)
 	}
 	paths := []string{"config"}
-	for _, id := range strings.Fields(string(ids)) {
+	for _, id := range strings.Fields(ids.String()) {
 		if !keyID.MatchString(id) { // names become state paths
 			return nil, fmt.Errorf("escrow: repo %s: unexpected key file %q", name, id)
 		}
@@ -179,11 +184,11 @@ func fetchRepo(ctx context.Context, baseDir, name, remote string) ([]file, error
 	}
 	var files []file
 	for _, p := range paths {
-		data, err := rclone(ctx, baseDir, "cat", root+"/"+p)
-		if err != nil {
+		var data bytes.Buffer
+		if err := r.Rclone(ctx, nil, &data, "cat", root+"/"+p); err != nil {
 			return nil, fmt.Errorf("escrow: repo %s: cat %s: %w", name, p, err)
 		}
-		files = append(files, file{"repos/" + name + "/" + p, data})
+		files = append(files, file{"repos/" + name + "/" + p, data.Bytes()})
 	}
 	return files, nil
 }
@@ -201,23 +206,6 @@ func saveDrillCopy(baseDir, name string, files []file) error {
 		}
 	}
 	return nil
-}
-
-func rclone(ctx context.Context, baseDir string, args ...string) ([]byte, error) {
-	a := append(args, "--retries", "1", "--low-level-retries", "3", "--contimeout", "1m", "--timeout", "5m")
-	cmd := exec.CommandContext(ctx, filepath.Join(baseDir, "bin", "rclone"), a...) //nolint:gosec // fixed binary, argv built here
-	cmd.Env = []string{
-		"PATH=" + os.Getenv("PATH"),
-		"HOME=" + os.Getenv("HOME"),
-		"RCLONE_CONFIG=" + filepath.Join(baseDir, "secrets", "rclone.conf"),
-	}
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		return nil, fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
-	}
-	return out, nil
 }
 
 // archive returns the tar of members followed by the manifest.

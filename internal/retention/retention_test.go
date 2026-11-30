@@ -122,8 +122,8 @@ func TestForget(t *testing.T) {
 			if exitcode.Code(err) != tt.code || (err != nil && !strings.Contains(err.Error(), tt.errHas)) {
 				t.Fatalf("err = %v (code %d), want code %d containing %q", err, exitcode.Code(err), tt.code, tt.errHas)
 			}
-			if errors.Is(err, ErrUnverified) != (tt.name == "last subset failed") { // the monthly maintenance skips on it
-				t.Errorf("errors.Is(%v, ErrUnverified) wrong", err)
+			if errors.Is(err, errUnverified) != (tt.name == "last subset failed") { // only the verification refusal wraps it
+				t.Errorf("errors.Is(%v, errUnverified) wrong", err)
 			}
 			if got := calls(t, dir); !slices.Equal(got, tt.calls) {
 				t.Errorf("calls =\n%q\nwant\n%q", got, tt.calls)

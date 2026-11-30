@@ -309,7 +309,7 @@ func (r *Repo) CompareEscrow(ctx context.Context) (bool, error) {
 		}
 		delete(local, p)
 		var got bytes.Buffer
-		if err := r.rclone(ctx, nil, &got, "cat", r.Remote+"/"+p); err != nil {
+		if err := r.Rclone(ctx, nil, &got, "cat", r.Remote+"/"+p); err != nil {
 			return false, fmt.Errorf("escrow %s: %w", r.Name, err)
 		}
 		if !bytes.Equal(got.Bytes(), want) {

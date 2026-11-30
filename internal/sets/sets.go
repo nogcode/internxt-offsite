@@ -43,9 +43,8 @@ func Resolve(c *config.Config, names ...string) ([]config.Set, error) {
 
 // Stats is the pre-backup walk of a set's paths.
 type Stats struct {
-	Files int64     `json:"files"`
-	Bytes int64     `json:"bytes"`
-	Time  time.Time `json:"time,omitzero"` // of the backup that succeeded with these stats
+	Files int64 `json:"files"`
+	Bytes int64 `json:"bytes"`
 }
 
 // Runner prepares and finishes sets. Snap's zero value uses the system btrfs.
@@ -158,9 +157,7 @@ func (r *Runner) Finish(ctx context.Context, p *Prepared, backupErr error) error
 	}
 	errs = append(errs, p.cleanup())
 	if backupErr == nil {
-		st := p.Stats
-		st.Time = time.Now().UTC()
-		errs = append(errs, state.Write(r.statsPath(p.set.Name), st))
+		errs = append(errs, state.Write(r.statsPath(p.set.Name), p.Stats))
 	}
 	return errors.Join(errs...)
 }

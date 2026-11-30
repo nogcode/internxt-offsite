@@ -28,9 +28,9 @@ const KeepTag = "pre-upgrade"
 // one bounded "prune --max-repack-size 20G" by hand.
 const HighUnusedPct = 15
 
-// ErrUnverified refuses a repo's forget and prune until its last structural
+// errUnverified refuses a repo's forget and prune until its last structural
 // check and its last read-data subset passed: rclone deletes for good.
-var ErrUnverified = errors.New("nothing is deleted until a structural check and a read-data subset have passed")
+var errUnverified = errors.New("nothing is deleted until a structural check and a read-data subset have passed")
 
 // Guard is checked before every forget or prune.
 type Guard struct {
@@ -54,7 +54,7 @@ func (g Guard) check(repo string) error {
 		return &exitcode.Error{Code: exitcode.Tripwire, Err: errors.New("retention: deletes blocked by the tripwire; investigate, then acknowledge it")}
 	}
 	if err := g.Verified(repo); err != nil {
-		return fmt.Errorf("retention: repo %s refused: %w: %w", repo, ErrUnverified, err)
+		return fmt.Errorf("retention: repo %s refused: %w: %w", repo, errUnverified, err)
 	}
 	return nil
 }
