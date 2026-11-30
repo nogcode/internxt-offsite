@@ -43,8 +43,9 @@ type Mapping struct {
 }
 
 // Plan maps each path of set to its fixed snapshot location without creating
-// anything. It fails when a path is not on Btrfs or its subvolume has nested
-// subvolumes, which a snapshot would show as empty directories.
+// anything. It fails when a path is not on Btrfs, its subvolume has nested
+// subvolumes or other filesystems are mounted below it, which a snapshot would
+// show as empty directories.
 func (b *Btrfs) Plan(ctx context.Context, set string, paths []string) ([]Mapping, error) {
 	mounts, err := os.ReadFile(cmp.Or(b.MountInfo, "/proc/self/mountinfo"))
 	if err != nil {
@@ -56,7 +57,7 @@ func (b *Btrfs) Plan(ctx context.Context, set string, paths []string) ([]Mapping
 		if err != nil {
 			return nil, fmt.Errorf("snapshot %s: %w", p, err)
 		}
-		mnt, fstype := mountOf(string(mounts), src)
+		mnt, fstype, below := mountOf(string(mounts), src)
 		if fstype != "btrfs" {
 			return nil, fmt.Errorf("snapshot %s: on %q filesystem at %s, not btrfs", p, fstype, mnt)
 		}
@@ -71,6 +72,10 @@ func (b *Btrfs) Plan(ctx context.Context, set string, paths []string) ([]Mapping
 		if len(nested) > 0 {
 			return nil, fmt.Errorf("snapshot %s: subvolume %s has nested subvolumes %s; a snapshot would back them up empty: make each its own set path on a separate subvolume or a plain directory",
 				p, subvol, strings.Join(nested, ", "))
+		}
+		if len(below) > 0 {
+			return nil, fmt.Errorf("snapshot %s: mounts below it at %s; a snapshot would back them up empty: back each mount up in its own set",
+				p, strings.Join(below, ", "))
 		}
 		snap := filepath.Join(mnt, Dir, set, strconv.Itoa(i))
 		rel, _ := filepath.Rel(subvol, src) // src is below subvol
@@ -168,8 +173,9 @@ func parseList(out string) []string {
 	return paths
 }
 
-// mountOf returns the mount point and filesystem type holding path, from mountinfo text.
-func mountOf(mountinfo, path string) (mnt, fstype string) {
+// mountOf returns the mount point and filesystem type holding path, and the
+// mount points below path, from mountinfo text.
+func mountOf(mountinfo, path string) (mnt, fstype string, below []string) {
 	sc := bufio.NewScanner(strings.NewReader(mountinfo))
 	for sc.Scan() {
 		pre, post, ok := strings.Cut(sc.Text(), " - ")
@@ -180,10 +186,12 @@ func mountOf(mountinfo, path string) (mnt, fstype string) {
 		mp := unescape.Replace(f[4])
 		// later lines mount over earlier ones at the same point
 		if within(path, mp) && len(mp) >= len(mnt) {
-			mnt, fstype = mp, g[0]
+			mnt, fstype, below = mp, g[0], nil // a mount here hides the earlier ones below it
+		} else if within(mp, path) {
+			below = append(below, mp)
 		}
 	}
-	return mnt, fstype
+	return mnt, fstype, below
 }
 
 var unescape = strings.NewReplacer(`\040`, " ", `\011`, "\t", `\012`, "\n", `\134`, `\`)

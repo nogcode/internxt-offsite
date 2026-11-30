@@ -110,7 +110,7 @@ func doctor(ctx context.Context, c *config.Config, w io.Writer) error {
 		}
 		var b snapshot.Btrfs
 		_, err := b.Plan(ctx, s.Name, s.Paths)
-		k.report("btrfs set "+s.Name, "paths on btrfs, no nested subvolumes", err)
+		k.report("btrfs set "+s.Name, "paths on btrfs, no nested subvolumes or mounts below", err)
 	}
 
 	return codeErr("doctor", k.worst)

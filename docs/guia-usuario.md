@@ -176,7 +176,7 @@ archivos o bytes que `min_files`/`min_bytes`, o encoge más de `max_shrink_pct` 
 | `login` | `OK    login: inxt: lists`. Si falla: exit 14 (login rechazado) o 10 (red), y `SKIP  repo <r>: login failed` |
 | `quota` | `OK    quota: X GiB used of Y GiB (N%)` (`rclone about`) |
 | `repo <r>` | `N snapshots`; antes de `init`, `FAIL ... not initialised` y exit 1 |
-| `btrfs set <s>` | rutas en btrfs, sin subvolúmenes anidados |
+| `btrfs set <s>` | rutas en btrfs, sin subvolúmenes anidados ni montajes debajo |
 
 ### 4.2 Crear repos (una sola vez)
 
@@ -488,6 +488,7 @@ YubiKey, las credenciales de Internxt y cualquier Linux.
 - [ ] Imágenes fijadas a una versión (sin `:latest`).
 - [ ] El data-root de docker (`docker info -f '{{.DockerRootDir}}'`) fuera de cualquier ruta de un set.
 - [ ] `btrfs subvolume list -o <ruta>` vacío en cada ruta de un set, o cada subvolumen como ruta propia (se rechazan subvolúmenes anidados).
+- [ ] Ningún otro sistema de ficheros montado debajo de una ruta de un set btrfs (`findmnt -rno TARGET | grep '^<ruta>/'` vacío): el snapshot no cruza montajes, así que se rechaza el set.
 - [ ] Sets: `services` (pre_hook `docker compose stop`, post_hook `start`, repo `crit`) y `clouds` (sin hooks, al final del seed).
 - [ ] Si el NAS futuro puede ser ARM: `pg_dump`/`mysqldump` en el pre_hook para las bases de datos importantes.
 

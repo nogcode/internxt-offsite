@@ -16,18 +16,21 @@ func TestMountOf(t *testing.T) {
 31 22 0:31 / /vol\0402 rw shared:1 - btrfs /dev/md2 rw
 32 30 0:32 / /vol1/tmpfs rw - tmpfs tmpfs rw
 33 30 0:33 / /vol1 rw - xfs /dev/md3 rw
+34 33 8:17 / /vol1/share/usb rw - ext4 /dev/sdb1 rw
 garbage
 `
-	tests := []struct{ path, mnt, fstype string }{
-		{"/vol1/share/x", "/vol1", "xfs"}, // mounted over
-		{"/vol 2/share", "/vol 2", "btrfs"},
-		{"/vol1/tmpfs/a", "/vol1/tmpfs", "tmpfs"},
-		{"/vol1x", "/", "ext4"},
-		{"/", "/", "ext4"},
+	tests := []struct{ path, mnt, fstype, below string }{
+		{"/vol1/share/x", "/vol1", "xfs", ""}, // mounted over
+		{"/vol1/share", "/vol1", "xfs", "/vol1/share/usb"},
+		{"/vol1", "/vol1", "xfs", "/vol1/share/usb"}, // the xfs mount hides tmpfs
+		{"/vol 2/share", "/vol 2", "btrfs", ""},
+		{"/vol1/tmpfs/a", "/vol1/tmpfs", "tmpfs", ""},
+		{"/vol1x", "/", "ext4", ""},
+		{"/", "/", "ext4", "/vol1,/vol 2,/vol1/tmpfs,/vol1,/vol1/share/usb"},
 	}
 	for _, tt := range tests {
-		if mnt, fs := mountOf(info, tt.path); mnt != tt.mnt || fs != tt.fstype {
-			t.Errorf("mountOf(%q) = %q %q, want %q %q", tt.path, mnt, fs, tt.mnt, tt.fstype)
+		if mnt, fs, below := mountOf(info, tt.path); mnt != tt.mnt || fs != tt.fstype || strings.Join(below, ",") != tt.below {
+			t.Errorf("mountOf(%q) = %q %q %q, want %q %q %q", tt.path, mnt, fs, below, tt.mnt, tt.fstype, tt.below)
 		}
 	}
 }
@@ -167,5 +170,22 @@ func TestPlanRefuses(t *testing.T) {
 	}
 	if _, err := os.Stat(ms[0].Snap); err != nil {
 		t.Errorf("writable subvolume deleted: %v", err)
+	}
+}
+
+func TestPlanMountsBelow(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	usb := filepath.Join(f.share, "my usb")
+	must(t, os.Mkdir(usb, 0o700))
+	// the volume above the share and the share's own mount are fine; another filesystem below it is not
+	must(t, os.WriteFile(f.b.MountInfo, []byte("30 1 0:30 / "+f.vol+" rw - btrfs /dev/x rw\n"+
+		"31 30 0:30 /share "+f.share+" rw - btrfs /dev/x rw\n"+
+		"32 31 8:17 / "+strings.ReplaceAll(usb, " ", `\040`)+" rw - ext4 /dev/sdb1 rw\n"), 0o600))
+	if _, err := f.b.Plan(ctx, "s", []string{f.share}); err == nil || !strings.Contains(err.Error(), "mounts below it at "+usb) {
+		t.Errorf("mount below: err = %v", err)
+	}
+	if _, err := f.b.Plan(ctx, "s", []string{filepath.Join(f.share, "sub")}); err != nil {
+		t.Errorf("mount beside: %v", err)
 	}
 }
