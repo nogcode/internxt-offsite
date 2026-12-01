@@ -429,7 +429,7 @@ After the `CRIT`: `restic repair packs` with the profile that deletes (without `
 the ids of the `data/...` in the line; then `run` and `verify`.
 
 ```sh
-A="serve restic --stdio --timeout 15m --contimeout 1m --low-level-retries 10 --tpslimit 3 --tpslimit-burst 3"
+A="serve restic --stdio --timeout 15m --contimeout 1m --low-level-retries 10 --tpslimit 3 --tpslimit-burst 3 --internxt-upload-cutoff 256M"
 RCLONE_CONFIG=$BASE/secrets/rclone.conf RESTIC_PASSWORD_FILE=$BASE/secrets/restic.pw \
 RESTIC_CACHE_DIR=$BASE/cache TMPDIR=$BASE/tmp RESTIC_PACK_SIZE=128 \
   $BASE/bin/restic -r rclone:inxt:<remote> -o rclone.program=$BASE/bin/rclone \

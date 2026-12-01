@@ -79,7 +79,7 @@ func TestNew(t *testing.T) {
 
 func TestArgs(t *testing.T) {
 	e, _ := New(testConfig("/base"), "crit")
-	tail := ` --bwlimit ""00:00,25M 08:00,1M"" --timeout 15m --contimeout 1m --low-level-retries 10 --tpslimit 3 --tpslimit-burst 3"`
+	tail := ` --bwlimit ""00:00,25M 08:00,1M"" --timeout 15m --contimeout 1m --low-level-retries 10 --tpslimit 3 --tpslimit-burst 3 --internxt-upload-cutoff 256M"`
 	tests := []struct {
 		mutating bool
 		serve    string

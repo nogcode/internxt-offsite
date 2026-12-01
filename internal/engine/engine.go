@@ -91,6 +91,9 @@ func (e *Engine) args(mutating bool, sub ...string) []string {
 		serve += " --append-only"
 	}
 	serve += ` --bwlimit "` + e.BWLimit + `" --timeout 15m --contimeout 1m --low-level-retries 10 --tpslimit 3 --tpslimit-burst 3`
+	// a pack goes up in one request: rclone's default sends 100 MiB and over in parts, a path with an
+	// unconfirmed report of silent corruption (internxt/cli#313) and no faster (bench 2026-12-02)
+	serve += " --internxt-upload-cutoff 256M"
 	return append([]string{
 		"-r", e.Repo,
 		"-o", "rclone.program=" + e.Rclone,
