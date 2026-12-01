@@ -15,8 +15,8 @@ Block 3 (btrfs, hooks, signals, SMACK) was run on 2026-11-30 on a NAS with Btrfs
 against a local remote (§3).
 
 Not tested: real Internxt errors (wrong 2FA, expired session, 402, account full 420)
-and, on the NAS, the task scheduler task, Healthchecks, `docker compose up -d` on
-restored data, and a set that is a plain folder of a subvolume with nested subvolumes beside it (§3).
+and, on the NAS, the task scheduler task, Healthchecks and `docker compose up -d` on
+restored data (§3).
 
 ## 1. Automatic tests (laptop, without touching Internxt)
 
@@ -163,6 +163,7 @@ deleted at the end. Each command ran with the task scheduler's `PATH`:
 | Group-writable hook | not run, exit 3 |
 | tmpfs mounted under a set's path | `doctor` FAIL and `run` exit 3 with `mounts below it at …`; OK after unmounting it |
 | Nested subvolume | `doctor` FAIL; OK after deleting it |
+| Set on a plain folder of the volume's root subvolume, which holds system subvolumes (2026-12-01, commit `283bd30`) | `doctor` OK; still OK with a subvolume beside the path; FAIL naming only a subvolume below the path; OK after deleting both |
 | SIGTERM mid-backup | deletes the snapshot, exit 1 |
 | SIGKILL mid-backup | the snapshot stays; the next `run` deletes it and backs up fine |
 | SMACK: `restore … --exclude-xattr 'security.*' --verify` (runbook §6) | exit 0 and the file equal to the source; without the option restic fails (`xattr.LSet … security.SMACK64: operation not permitted`) |
@@ -181,6 +182,3 @@ Pending:
    and run `docker compose up -d`. If the container cannot read its data, fix the
    SMACK label before taking the runbook as good.
 2. The task scheduler task (guide §5) and Healthchecks (guide §6).
-3. A set whose path is a plain folder of a subvolume with nested system subvolumes beside it
-   (`stat -c '%i %n' <path>` is not 256): `doctor` must accept it, and reject it only when a
-   subvolume lies below the path. Covered by a unit test on a real Btrfs, not yet run on the NAS.
