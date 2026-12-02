@@ -19,12 +19,12 @@ the read-back of everything in the same `run` once nothing is left to upload); i
 `run` now ends with `0 packs unverified`. Not run again by hand since.
 
 Speeds, the upload path and a login during a run were measured against real Internxt on
-2026-12-01 and 2026-12-02 (§4).
+2026-12-01 and 2026-12-02 (§4). The seed order of 2026-12-02 was run on the NAS against real
+Internxt that same day, with 24 GiB in three short windows (§4.6).
 
-Not tested: the seed order of 2026-12-02 against real Internxt (only with the local remote of the
-integration tests), real Internxt errors (wrong 2FA, expired session, 402, account full 420)
-and, on the NAS, the task scheduler task, Healthchecks and `docker compose up -d` on
-restored data (§3).
+Not tested: a seed of real size over several days, real Internxt errors (wrong 2FA, expired
+session, 402, account full 420) and, on the NAS, the task scheduler task, Healthchecks and
+`docker compose up -d` on restored data (§3).
 
 ## 1. Automatic tests (laptop, without touching Internxt)
 
@@ -264,3 +264,35 @@ upload at the same speed that left room for a 20 h tranche on about 2 days of 7.
 With the order of 2026-12-02 (uploads first, a spot check, everything read back when nothing is
 left to upload), 10 TB at the capped 26 MB/s take about 5 days to upload and 5 more to read back,
 or under 2 days to read back with `25M:off`. These are sums from the measured speeds, not a real seed.
+
+### 4.6 The seed order, three runs in a row
+
+NAS, commit `2c8fee3`, one set of 24 files of 1 GiB of random data, `bandwidth.timetable = "6M:8M"`
+and `seed.tranche_target = "45m"`, which gives two tranches (15 and 9 GiB). Before each `run` the
+schedule was rewritten so that the window ended 38, 80 and 90 minutes later. `run` was started by
+hand, not by `tick`.
+
+| Run | Output | What it shows |
+|---|---|---|
+| 1, 38 min | `tranche 1/2 started, about 42m40s`, then `window ended in tranche 1/2; about 3774873600 bytes to upload again`; exit 0 at the second the window ended | A tranche that does not fit starts anyway and the end of the window cuts it. 91 packs (11.4 GiB) were up |
+| 2, 80 min | `read-back: 8 packs and 3 index/snapshot files match, 83 packs unverified; spot check, the rest waits for the seed uploads to end` | The spot check reads 8 packs before the uploads and does not wait for the rest |
+| | `tranche 1/2`: `4331325280 bytes added`; `tranche 2/2`: `9664676211 bytes added`; `status`: `seed-complete (2/2)` | The cut tranche went on from restic's last index save: only the 4 GiB that were missing went up |
+| | `read-back: 119 packs and 7 index/snapshot files match, 71 packs unverified; the window ended, the rest waits for the next run`; exit 0 | With nothing left to upload, the rest of the window reads back, and the end of the window cuts it without an error |
+| 3, 90 min | `0 bytes added`, `read-back: 71 packs and 1 index/snapshot files match, 0 packs unverified`, `check: structure consistent`; exit 0 after 27 min | The next run finishes the read-back and the structural check starts |
+| `verify` | read-back with nothing left, `check` and `read-data 6/52` passed; exit 0 in 8 min | The repo is sound after two cuts |
+
+What it means:
+
+- The three rules hold against real Internxt: upload first, a small spot check each day, everything
+  read back in the time left over. No run failed because a window ended.
+- All 198 packs match their sha256. restic uploaded each in one request (§4.2).
+- The cut cost less than the estimate: the folder ended at 24.5 GiB for 24.0 GiB of data, so about
+  0.5 GiB went up twice, where `status` reserves 3.5 GiB (10 minutes at the full rate). The estimate
+  is a ceiling.
+- Found: after run 1 `status` showed `unverified packs: 0` with 91 packs up and none read. A run
+  counts before its uploads and `status` dates that count at the end of the run, so during a seed
+  the figure lacks that day's uploads. Only the display: `forget`, `prune` and the lag alarm list
+  the repo again. Not fixed.
+
+Not covered: `tick` and the scheduler, a window that ends during the spot check, several sets or
+repos seeding at once, a cap that changes during the run, and a seed long enough for the lag alarm.
