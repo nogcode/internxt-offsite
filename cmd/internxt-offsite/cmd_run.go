@@ -280,7 +280,7 @@ func (x *runState) job(ctx context.Context, j runJob) error {
 }
 
 // tranches sizes and plans the set on its first seed, then backs up tranche
-// K+1, K+2, ... while each estimate fits the window.
+// K+1, K+2, ... until the window ends; the tranche it cuts goes on in the next run.
 func (x *runState) tranches(ctx context.Context, eng *engine.Engine, s config.Set, p *sets.Prepared) error {
 	target := time.Duration(x.c.Seed.TrancheTarget)
 	wctx, cancel := context.WithDeadline(ctx, x.window) // the SIGINT backstop at window end
@@ -333,9 +333,9 @@ func (x *runState) tranches(ctx context.Context, eng *engine.Engine, s config.Se
 			x.closed = true
 			return nil
 		}
-		if !seed.Admit(est, left, target) {
-			fmt.Fprintf(x.w, "SEED  set %s: tranche %d/%d needs about %s, %s left in the window; next run\n",
-				s.Name, k, n, est.Round(time.Second), max(left, 0).Round(time.Second))
+		if !seed.Admit(est, left) {
+			fmt.Fprintf(x.w, "SEED  set %s: %s left in the window, too little to start tranche %d/%d; next run\n",
+				s.Name, max(left, 0).Round(time.Second), k, n)
 			x.closed = true
 			return nil
 		}

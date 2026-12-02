@@ -211,8 +211,8 @@ nohup $BASE/bin/internxt-offsite run > "$BASE/logs/first-run.txt" 2>&1 &
 | `SEED  set X: dry run would add N bytes` | sizing; the tranche plan is fixed |
 | `SEED  set X: tranche k/N started, about T` | tranche k of N starts |
 | `OK    set X: snapshot ID, ..., tranche k/N` | tranche uploaded, with snapshot |
-| `SEED  set X: tranche k/N needs about T, R left in the window; next run` | does not fit; continues on the next run |
-| `SEED  set X: window ended in tranche k/N; about B bytes to upload again` | cut at 03:30; B bytes are uploaded again |
+| `SEED  set X: R left in the window, too little to start tranche k/N; next run` | under 30 min left; continues on the next run |
+| `SEED  set X: window ended in tranche k/N; about B bytes to upload again` | cut at 03:30; the next run goes on with it and uploads B bytes again |
 | `SKIP  set X: no seed tranches this run (window closed or quota gate)` | no tranches this run |
 | `FAIL  quota: P% of the plan used: no new seed tranches` | quota above 85 % (exit 12) |
 | `SKIP  set X: quota U of L GiB used, tranche k/N of about T GiB would reach P% (above 85%); next run` | the tranche would go past 85 %; continues on the next run |
@@ -224,6 +224,9 @@ nohup $BASE/bin/internxt-offsite run > "$BASE/logs/first-run.txt" 2>&1 &
   Each tranche leaves a `seed-partial` snapshot; the last one, `seed-complete`.
 - Every night: first the incrementals of what is already admitted, then tranches until the
   window closes (03:30, one hour before the next run). Order: `order` and name.
+- A tranche need not fit in what is left of the window: it starts with 30 min or more left,
+  the window end cuts it and the next run goes on with it. So `seed.tranche_target` sets how
+  often a snapshot lands, not how much is uploaded per day.
 - Quota > 85 %: no new tranches. > 95 %: only the repo of the first set in order.
   Before each tranche the quota is read again: if used space plus the tranche goes past 85 %, the seed continues on the next run.
 - A cut leaves orphaned what was uploaded since the last index save (about 10 min); `status` adds it up.

@@ -197,20 +197,20 @@ func TestRate(t *testing.T) {
 func TestAdmit(t *testing.T) {
 	h := time.Hour
 	tests := []struct {
-		estimate, remaining time.Duration
-		want                bool
+		estimate, left time.Duration
+		want           bool
 	}{
-		{5 * h, 6 * h, true},
-		{6 * h, 6 * h, true},
-		{7 * h, 6 * h, false},
+		{20 * h, 23 * h, true},
+		{20 * h, 3 * h, true}, // does not fit: starts anyway, the window end cuts it
+		{20 * h, minStart, true},
+		{20 * h, minStart - 1, false},
+		{time.Minute, 2 * time.Minute, true}, // fits what is left
 		{0, 0, true},
-		{30 * h, 21 * h, true}, // oversized: starts while a full target remains
-		{30 * h, 19 * h, false},
-		{21 * h, 20 * h, true},
+		{time.Minute, -h, false},
 	}
 	for _, tt := range tests {
-		if got := Admit(tt.estimate, tt.remaining, 20*h); got != tt.want {
-			t.Errorf("Admit(%v, %v) = %v", tt.estimate, tt.remaining, got)
+		if got := Admit(tt.estimate, tt.left); got != tt.want {
+			t.Errorf("Admit(%v, %v) = %v", tt.estimate, tt.left, got)
 		}
 	}
 }

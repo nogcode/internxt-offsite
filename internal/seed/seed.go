@@ -230,14 +230,15 @@ func (s Store) Observe(sum *engine.Summary, d time.Duration) error {
 	return state.Write(s.ratePath(), r)
 }
 
+// minStart is the least window a tranche starts with: a backup cut before
+// restic's first index save (orphanWindow) keeps nothing.
+const minStart = 3 * orphanWindow
+
 // Admit reports whether a tranche estimated to take estimate may start with
-// remaining left in the window: only if it fits. A tranche longer than any
-// window (an oversized flat directory) starts while at least target remains,
-// so it still advances: the cut keeps every pack indexed before the last
-// index save.
-func Admit(estimate, remaining, target time.Duration) bool {
-	return estimate <= remaining || remaining >= target
-}
+// left in the window. It need not fit: the window end cuts it and the next run
+// goes on from the last index save, so no upload time is left unused and a
+// wrong estimate costs nothing. Below minStart only one that fits starts.
+func Admit(estimate, left time.Duration) bool { return estimate <= left || left >= minStart }
 
 // Cut records the orphan estimate of a tranche backup interrupted after its
 // last progress line: the packs since restic's last index save, at most
