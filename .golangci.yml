@@ -21,4 +21,5 @@ linters:
 
 formatters:
   enable:
-    - gofmt
+    - gofumpt # gofmt -s plus stricter rules
+    - goimports

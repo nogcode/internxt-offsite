@@ -477,8 +477,10 @@ esac
 				t.Fatal(err)
 			}
 			var b strings.Builder
-			x := &runState{env: &env{c: c, remote: fakeRemote(t, `{"total":100,"used":0}`, "", 0), w: &b, report: &state.Report{}},
-				store: seed.Store{BaseDir: base}, window: time.Now().Add(tt.window)}
+			x := &runState{
+				env:   &env{c: c, remote: fakeRemote(t, `{"total":100,"used":0}`, "", 0), w: &b, report: &state.Report{}},
+				store: seed.Store{BaseDir: base}, window: time.Now().Add(tt.window),
+			}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			if tt.signal > 0 {

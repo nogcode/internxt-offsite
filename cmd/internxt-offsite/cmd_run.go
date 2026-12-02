@@ -431,8 +431,10 @@ func (x *runState) backup(ctx context.Context, eng *engine.Engine, s config.Set,
 	}
 	fmt.Fprintf(x.w, "OK    set %s: snapshot %s, %d new, %d changed files, %d bytes added%s\n",
 		s.Name, sum.SnapshotID, sum.FilesNew, sum.FilesChanged, sum.DataAddedPacked, tranche)
-	x.report.Sets = append(x.report.Sets, state.SetReport{Name: s.Name, Status: "ok", Seed: sd,
-		DataAdded: sum.DataAddedPacked, Files: sum.TotalFilesProcessed, Seconds: time.Since(start).Seconds()})
+	x.report.Sets = append(x.report.Sets, state.SetReport{
+		Name: s.Name, Status: "ok", Seed: sd,
+		DataAdded: sum.DataAddedPacked, Files: sum.TotalFilesProcessed, Seconds: time.Since(start).Seconds(),
+	})
 	return sum, nil
 }
 

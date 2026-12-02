@@ -117,8 +117,10 @@ func TestRun(t *testing.T) {
 				rep(up, 4), enter, down, enter, "spare\n", "\n", enter, down, enter, down, enter, back, // Repos: add spare, delete it
 				rep(down, 7), enter,
 			),
-			wantOut: []string{`"x" is not a whole number`, "must be 0..100", "not an age recipient",
-				"Sets › data\n", "› [x] btrfs snapshot\n", "notifier\n  healthchecks\n› none\n"},
+			wantOut: []string{
+				`"x" is not a whole number`, "must be 0..100", "not an age recipient",
+				"Sets › data\n", "› [x] btrfs snapshot\n", "notifier\n  healthchecks\n› none\n",
+			},
 			check: func(t *testing.T, c *config.Config) {
 				s := c.Sets[0]
 				if s.Snapshot != "btrfs" || s.PreHook != "etc/hooks/pre.sh" || s.HookTimeout != config.Duration(time.Hour) ||
@@ -362,47 +364,73 @@ func TestLogin(t *testing.T) {
 		wantStdin  string
 		wantScreen string
 	}{
-		{name: "first login", rclone: lsOK, input: []string{"me@example.com", "hunter2", "123456"},
-			wantArgs: createArgs, wantStdin: create, wantScreen: asked + "  login OK\n"},
-		{name: "first login without 2FA", rclone: lsOK, input: []string{"me@example.com", "hunter2", ""},
-			wantArgs: createArgs, wantStdin: "me@example.com\ny\nhunter2\nhunter2\nn\n\n", wantScreen: asked + "  login OK\n"},
-		{name: "reconnect asks only the code", conf: internxtConf, confMode: 0o600, rclone: lsOK, input: []string{"123456"},
+		{
+			name: "first login", rclone: lsOK, input: []string{"me@example.com", "hunter2", "123456"},
+			wantArgs: createArgs, wantStdin: create, wantScreen: asked + "  login OK\n",
+		},
+		{
+			name: "first login without 2FA", rclone: lsOK, input: []string{"me@example.com", "hunter2", ""},
+			wantArgs: createArgs, wantStdin: "me@example.com\ny\nhunter2\nhunter2\nn\n\n", wantScreen: asked + "  login OK\n",
+		},
+		{
+			name: "reconnect asks only the code", conf: internxtConf, confMode: 0o600, rclone: lsOK, input: []string{"123456"},
 			wantArgs: "config reconnect inxt:", wantStdin: "123456\n",
-			wantScreen: "2FA code (blank if the account has none)>   logging in...\n  login OK\n"},
-		{name: "wrong password", rclone: lsOK, input: []string{"me@example.com", "hunter3", "123456"},
+			wantScreen: "2FA code (blank if the account has none)>   logging in...\n  login OK\n",
+		},
+		{
+			name: "wrong password", rclone: lsOK, input: []string{"me@example.com", "hunter3", "123456"},
 			child:    errors.New("login failed: failed to access: access: Wrong login credentials (status 401)"),
 			wantArgs: createArgs, wantStdin: "me@example.com\ny\nhunter3\nhunter3\nn\n123456\n",
-			wantScreen: asked + "  login failed: Internxt refused the email, password or 2FA code (failed to access: access: Wrong login credentials (status 401))\n"},
-		{name: "2FA code missing", rclone: lsOK, input: []string{"me@example.com", "hunter2", ""},
+			wantScreen: asked + "  login failed: Internxt refused the email, password or 2FA code (failed to access: access: Wrong login credentials (status 401))\n",
+		},
+		{
+			name: "2FA code missing", rclone: lsOK, input: []string{"me@example.com", "hunter2", ""},
 			child:    errors.New("Failed to read line: EOF"),
 			wantArgs: createArgs, wantStdin: "me@example.com\ny\nhunter2\nhunter2\nn\n\n",
-			wantScreen: asked + "  login failed: the account has 2FA: choose Internxt login again and type the code\n"},
-		{name: "no network", rclone: lsOK, input: []string{"me@example.com", "hunter2", "123456"},
+			wantScreen: asked + "  login failed: the account has 2FA: choose Internxt login again and type the code\n",
+		},
+		{
+			name: "no network", rclone: lsOK, input: []string{"me@example.com", "hunter2", "123456"},
 			child:    errors.New(`failed to check login requirements: failed to execute login request: Post "https://gateway.internxt.com/drive/auth/login": dial tcp: lookup gateway.internxt.com: no such host`),
 			wantArgs: createArgs, wantStdin: create,
-			wantScreen: asked + `  login failed: cannot reach Internxt (failed to check login requirements: failed to execute login request: Post "https://gateway.internxt.com/drive/auth/login": dial tcp: lookup gateway.internxt.com: no such host)` + "\n"},
-		{name: "rclone's message with the password is not shown", rclone: lsOK, input: []string{"me@example.com", "hunter2", "123456"},
+			wantScreen: asked + `  login failed: cannot reach Internxt (failed to check login requirements: failed to execute login request: Post "https://gateway.internxt.com/drive/auth/login": dial tcp: lookup gateway.internxt.com: no such host)` + "\n",
+		},
+		{
+			name: "rclone's message with the password is not shown", rclone: lsOK, input: []string{"me@example.com", "hunter2", "123456"},
 			child: errors.New("bad password hunter2"), wantArgs: createArgs, wantStdin: create,
-			wantScreen: asked + "  login failed: rclone's message is not shown because it contains what you typed\n"},
-		{name: "rclone's message with the code is not shown", conf: internxtConf, confMode: 0o600, rclone: lsOK, input: []string{"654321"},
+			wantScreen: asked + "  login failed: rclone's message is not shown because it contains what you typed\n",
+		},
+		{
+			name: "rclone's message with the code is not shown", conf: internxtConf, confMode: 0o600, rclone: lsOK, input: []string{"654321"},
 			child: errors.New("bad code 654321"), wantArgs: "config reconnect inxt:", wantStdin: "654321\n",
-			wantScreen: "2FA code (blank if the account has none)>   logging in...\n  login failed: rclone's message is not shown because it contains what you typed; if the email or password changed, remove <conf> and choose Internxt login again\n"},
-		{name: "failed reconnect names the way out", conf: internxtConf, confMode: 0o600, rclone: lsOK, input: []string{"654321"},
+			wantScreen: "2FA code (blank if the account has none)>   logging in...\n  login failed: rclone's message is not shown because it contains what you typed; if the email or password changed, remove <conf> and choose Internxt login again\n",
+		},
+		{
+			name: "failed reconnect names the way out", conf: internxtConf, confMode: 0o600, rclone: lsOK, input: []string{"654321"},
 			child: errors.New("login failed: failed to access: access: Unauthorized (status 401)"), wantArgs: "config reconnect inxt:", wantStdin: "654321\n",
-			wantScreen: "2FA code (blank if the account has none)>   logging in...\n  login failed: Internxt refused the email, password or 2FA code (failed to access: access: Unauthorized (status 401)); if the email or password changed, remove <conf> and choose Internxt login again\n"},
-		{name: "reconnect needs the code", conf: internxtConf, confMode: 0o600, rclone: lsOK, input: []string{""},
+			wantScreen: "2FA code (blank if the account has none)>   logging in...\n  login failed: Internxt refused the email, password or 2FA code (failed to access: access: Unauthorized (status 401)); if the email or password changed, remove <conf> and choose Internxt login again\n",
+		},
+		{
+			name: "reconnect needs the code", conf: internxtConf, confMode: 0o600, rclone: lsOK, input: []string{""},
 			child: errors.New("Failed to read line: EOF"), wantArgs: "config reconnect inxt:", wantStdin: "\n",
-			wantScreen: "2FA code (blank if the account has none)>   logging in...\n  login failed: the account has 2FA: choose Internxt login again and type the code\n"},
+			wantScreen: "2FA code (blank if the account has none)>   logging in...\n  login failed: the account has 2FA: choose Internxt login again and type the code\n",
+		},
 		{name: "blank email asks nothing more", rclone: lsOK, input: []string{""}, wantScreen: "email>   login cancelled\n"},
 		{name: "blank password", rclone: lsOK, input: []string{"me@example.com", ""}, wantScreen: "email> password>   login cancelled\n"},
 		{name: "password not UTF-8", rclone: lsOK, input: []string{"me@example.com", "contrase\xf1a"}, wantScreen: "email> password>   login not started: the password is not valid UTF-8\n"},
-		{name: "password with a space at the end", rclone: lsOK, input: []string{"me@example.com", "hunter2 "},
-			wantScreen: "email> password>   login not started: rclone drops spaces at the ends of a password it reads from its input\n"},
+		{
+			name: "password with a space at the end", rclone: lsOK, input: []string{"me@example.com", "hunter2 "},
+			wantScreen: "email> password>   login not started: rclone drops spaces at the ends of a password it reads from its input\n",
+		},
 		{name: "not installed", input: nil, wantScreen: "  <base>/bin/rclone is missing: run install first\n"},
-		{name: "bad conf is left alone", conf: internxtConf, confMode: 0o644, rclone: lsOK,
-			wantScreen: "  <conf> must be a regular file with mode 0600 (rclone rewrites its token in it), is -rw-r--r--; login not started (for a new login, move the file away and choose Internxt login again)\n"},
-		{name: "exit 0 but no login", rclone: lsAuth, input: []string{"me@example.com", "hunter2", "123456"}, wantArgs: createArgs, wantStdin: create,
-			wantScreen: asked + `  rclone lsjson: Internxt login failed: run "<base>/bin/rclone config reconnect inxt:" with RCLONE_CONFIG=<conf>: exit status 1` + "\n"},
+		{
+			name: "bad conf is left alone", conf: internxtConf, confMode: 0o644, rclone: lsOK,
+			wantScreen: "  <conf> must be a regular file with mode 0600 (rclone rewrites its token in it), is -rw-r--r--; login not started (for a new login, move the file away and choose Internxt login again)\n",
+		},
+		{
+			name: "exit 0 but no login", rclone: lsAuth, input: []string{"me@example.com", "hunter2", "123456"}, wantArgs: createArgs, wantStdin: create,
+			wantScreen: asked + `  rclone lsjson: Internxt login failed: run "<base>/bin/rclone config reconnect inxt:" with RCLONE_CONFIG=<conf>: exit status 1` + "\n",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -490,12 +518,18 @@ func TestRclone(t *testing.T) {
 	const pass, code = "s3cret pw", "246810" // gitleaks:allow (fake)
 	for _, tt := range []struct{ name, stderr, want string }{
 		{name: "ok", want: "  login OK\n"},
-		{name: "rclone prints the password", stderr: "2026/11/27 10:00:00 NOTICE: Fatal error: login failed: " + pass + " rejected",
-			want: "  login failed: rclone's message is not shown because it contains what you typed\n"},
-		{name: "one line from rclone", stderr: "2026/11/27 10:00:00 NOTICE: Fatal error: login failed: failed to access: access: Bad 2FA (status 401)",
-			want: "  login failed: Internxt refused the email, password or 2FA code (failed to access: access: Bad 2FA (status 401))\n"},
-		{name: "a body that is not JSON", stderr: "2026/11/27 10:00:00 NOTICE: Fatal error: failed to check login requirements: login: <html>\n<body>" + strings.Repeat("x", 300) + "</body>\n</html>\n (status 503)",
-			want: "  login failed: cannot reach Internxt (failed to check login requirements: login: <html> <body>" + strings.Repeat("x", 124) + " ... " + strings.Repeat("x", 12) + "</body> </html> (status 503))\n"},
+		{
+			name: "rclone prints the password", stderr: "2026/11/27 10:00:00 NOTICE: Fatal error: login failed: " + pass + " rejected",
+			want: "  login failed: rclone's message is not shown because it contains what you typed\n",
+		},
+		{
+			name: "one line from rclone", stderr: "2026/11/27 10:00:00 NOTICE: Fatal error: login failed: failed to access: access: Bad 2FA (status 401)",
+			want: "  login failed: Internxt refused the email, password or 2FA code (failed to access: access: Bad 2FA (status 401))\n",
+		},
+		{
+			name: "a body that is not JSON", stderr: "2026/11/27 10:00:00 NOTICE: Fatal error: failed to check login requirements: login: <html>\n<body>" + strings.Repeat("x", 300) + "</body>\n</html>\n (status 503)",
+			want: "  login failed: cannot reach Internxt (failed to check login requirements: login: <html> <body>" + strings.Repeat("x", 124) + " ... " + strings.Repeat("x", 12) + "</body> </html> (status 503))\n",
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			path, _ := loginBase(t, fakeRclone(tt.stderr))

@@ -56,8 +56,10 @@ func TestNew(t *testing.T) {
 	if e.Restic != "/base/bin/restic" || e.Rclone != "/base/bin/rclone" || e.Repo != "rclone:inxt:offsite/restic-crit" || e.Connections != 4 {
 		t.Errorf("engine = %+v", e)
 	}
-	want := []string{"PATH=", "HOME=", "RESTIC_PASSWORD_FILE=/base/secrets/restic.pw", "RESTIC_CACHE_DIR=/base/cache",
-		"RESTIC_PACK_SIZE=128", "RESTIC_COMPRESSION=auto", "RCLONE_CONFIG=/base/secrets/rclone.conf", "TMPDIR=/base/tmp"}
+	want := []string{
+		"PATH=", "HOME=", "RESTIC_PASSWORD_FILE=/base/secrets/restic.pw", "RESTIC_CACHE_DIR=/base/cache",
+		"RESTIC_PACK_SIZE=128", "RESTIC_COMPRESSION=auto", "RCLONE_CONFIG=/base/secrets/rclone.conf", "TMPDIR=/base/tmp",
+	}
 	if len(e.Env) != len(want) {
 		t.Fatalf("env = %q", e.Env)
 	}
@@ -88,8 +90,10 @@ func TestArgs(t *testing.T) {
 		{true, `"rclone.args=serve restic --stdio` + tail},
 	}
 	for _, tt := range tests {
-		want := []string{"-r", "rclone:inxt:offsite/restic-crit", "-o", "rclone.program=/base/bin/rclone",
-			"-o", "rclone.connections=4", "-o", tt.serve, "snapshots"}
+		want := []string{
+			"-r", "rclone:inxt:offsite/restic-crit", "-o", "rclone.program=/base/bin/rclone",
+			"-o", "rclone.connections=4", "-o", tt.serve, "snapshots",
+		}
 		if got := e.args(tt.mutating, "snapshots"); !slices.Equal(got, want) {
 			t.Errorf("args(%v) =\n%q\nwant\n%q", tt.mutating, got, want)
 		}
@@ -142,13 +146,17 @@ not json
 		t.Fatal(err)
 	}
 	var st []Status
-	sum, err := e.Backup(context.Background(), BackupOpts{Host: "nas", Tags: []string{"crit"}, Paths: []string{"/src"},
-		ExcludeFiles: []string{"/x.exclude"}, ExcludeCaches: true, DryRun: true}, func(s Status) { st = append(st, s) })
+	sum, err := e.Backup(context.Background(), BackupOpts{
+		Host: "nas", Tags: []string{"crit"}, Paths: []string{"/src"},
+		ExcludeFiles: []string{"/x.exclude"}, ExcludeCaches: true, DryRun: true,
+	}, func(s Status) { st = append(st, s) })
 	if exitcode.Code(err) != exitcode.Partial || !strings.Contains(err.Error(), "permission denied") {
 		t.Fatalf("err = %v", err)
 	}
-	want := Summary{FilesNew: 1, FilesChanged: 1, FilesUnmodified: 3, DataAdded: 748, DataAddedPacked: 677,
-		TotalFilesProcessed: 5, TotalBytesProcessed: 20, SnapshotID: "a6b6"}
+	want := Summary{
+		FilesNew: 1, FilesChanged: 1, FilesUnmodified: 3, DataAdded: 748, DataAddedPacked: 677,
+		TotalFilesProcessed: 5, TotalBytesProcessed: 20, SnapshotID: "a6b6",
+	}
 	if sum == nil || *sum != want {
 		t.Errorf("summary = %+v", sum)
 	}

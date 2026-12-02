@@ -5,7 +5,7 @@ GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.9.0
 ACTIONLINT := github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 ZIZMOR := ghcr.io/zizmorcore/zizmor:1.33.1@sha256:ecd3ffe6158de1322e05a044ed43749bee12b1dccb7e1a7859bc6ac4b2a1c516
 
-.PHONY: build build-arm64 test test-umask lint vuln tools integration live
+.PHONY: build build-arm64 test test-umask lint lint\:write vuln tools integration live
 
 build: build-arm64
 	$(GOBUILD) -o bin/internxt-offsite ./cmd/internxt-offsite
@@ -24,6 +24,10 @@ lint:
 	go run $(GOLANGCI_LINT) run
 	go run $(ACTIONLINT)
 	docker run --rm --network none -v "$(CURDIR):/repo:ro" -w /repo $(ZIZMOR) --offline --no-progress .
+
+# make lint:write rewrites the Go files with the formatters make lint checks (gofumpt, goimports)
+lint\:write:
+	go run $(GOLANGCI_LINT) fmt
 
 vuln:
 	go run $(GOVULNCHECK) ./...

@@ -284,8 +284,10 @@ func (r *Repo) ReadBack(ctx context.Context, spot bool, until, now time.Time) (*
 	slices.Sort(res.Mismatches) // hashsum reports them as its downloads finish
 	errs := []error{readErr}
 	if len(res.Mismatches) > 0 {
-		errs = append(errs, &exitcode.Error{Code: exitcode.Fail,
-			Err: fmt.Errorf("repo %s: %w: %s", r.Name, errMismatch, strings.Join(res.Mismatches, ", "))})
+		errs = append(errs, &exitcode.Error{
+			Code: exitcode.Fail,
+			Err:  fmt.Errorf("repo %s: %w: %s", r.Name, errMismatch, strings.Join(res.Mismatches, ", ")),
+		})
 	}
 	lagged := 0
 	for _, p := range unverified {
@@ -301,8 +303,10 @@ func (r *Repo) ReadBack(ctx context.Context, spot bool, until, now time.Time) (*
 		}
 	}
 	if lagged > 0 {
-		errs = append(errs, &exitcode.Error{Code: exitcode.Fail,
-			Err: fmt.Errorf("repo %s: %w: %d pack(s), oldest uploaded %s", r.Name, errLag, lagged, res.Oldest.Format(time.DateOnly))})
+		errs = append(errs, &exitcode.Error{
+			Code: exitcode.Fail,
+			Err:  fmt.Errorf("repo %s: %w: %d pack(s), oldest uploaded %s", r.Name, errLag, lagged, res.Oldest.Format(time.DateOnly)),
+		})
 	}
 	return res, errors.Join(errs...)
 }

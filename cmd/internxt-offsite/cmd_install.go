@@ -53,9 +53,17 @@ var installDirs = []struct {
 	name string
 	mode fs.FileMode
 }{
-	{".", 0o755}, {"bin", 0o755}, {"etc", 0o755}, {"etc/hooks", 0o755}, {"escrow", 0o755},
-	{"secrets", 0o700}, {"state", 0o700}, {"logs", 0o700},
-	{"cache", 0o700}, {"tmp", 0o700}, {"restore", 0o700},
+	{".", 0o755},
+	{"bin", 0o755},
+	{"etc", 0o755},
+	{"etc/hooks", 0o755},
+	{"escrow", 0o755},
+	{"secrets", 0o700},
+	{"state", 0o700},
+	{"logs", 0o700},
+	{"cache", 0o700},
+	{"tmp", 0o700},
+	{"restore", 0o700},
 }
 
 func cmdInstall(args []string) error {

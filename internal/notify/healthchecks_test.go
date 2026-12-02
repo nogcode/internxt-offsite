@@ -141,8 +141,10 @@ func (h *hang) RoundTrip(r *http.Request) (*http.Response, error) {
 // No server and no handshake: only that timeout decides how many attempts there are.
 func TestTimeout(t *testing.T) {
 	tr := &hang{}
-	h := &Healthchecks{urls: map[string]string{CheckDaily: "https://hc.invalid/d"}, client: &http.Client{Transport: tr},
-		timeout: 20 * time.Millisecond, retries: pingRetries, backoff: time.Millisecond}
+	h := &Healthchecks{
+		urls: map[string]string{CheckDaily: "https://hc.invalid/d"}, client: &http.Client{Transport: tr},
+		timeout: 20 * time.Millisecond, retries: pingRetries, backoff: time.Millisecond,
+	}
 	// without the per-attempt timeout the first attempt would hang until this context ends: 1 attempt
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()

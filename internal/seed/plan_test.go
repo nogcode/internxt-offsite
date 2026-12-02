@@ -65,36 +65,66 @@ func TestBuild(t *testing.T) {
 		added  int64
 		want   []string
 	}{
-		{"newest first, packed to target",
+		{
+			"newest first, packed to target",
 			[]file{{"a/f", 10, 30}, {"b/f", 10, 1}, {"c/f", 10, 10}},
-			20, 0, []string{"20:b:c", "10:a"}},
-		{"ties by path",
+			20, 0,
+			[]string{"20:b:c", "10:a"},
+		},
+		{
+			"ties by path",
 			[]file{{"b/f", 10, 5}, {"a/f", 10, 5}},
-			10, 0, []string{"10:a", "10:b"}},
-		{"newest file deep inside counts",
+			10, 0,
+			[]string{"10:a", "10:b"},
+		},
+		{
+			"newest file deep inside counts",
 			[]file{{"a/x/y/f", 1, 1}, {"a/g", 1, 50}, {"b/f", 1, 3}},
-			2, 0, []string{"2:a", "1:b"}},
-		{"descends only into a dir over target",
+			2, 0,
+			[]string{"2:a", "1:b"},
+		},
+		{
+			"descends only into a dir over target",
 			[]file{{"big/x/f", 15, 1}, {"big/y/f", 15, 3}, {"big/loose", 2, 1}, {"small/f", 5, 2}},
-			20, 0, []string{"17:big/x", "20:small:big/y"}},
-		{"deep tree descends level by level",
+			20, 0,
+			[]string{"17:big/x", "20:small:big/y"},
+		},
+		{
+			"deep tree descends level by level",
 			[]file{{"u/aa/00/f", 8, 1}, {"u/aa/01/f", 8, 2}, {"u/bb/00/f", 8, 3}, {"u/bb/01/f", 8, 4}},
-			10, 0, []string{"8:u/aa/00", "8:u/aa/01", "8:u/bb/00", "8:u/bb/01"}},
-		{"single huge flat dir is one oversized tranche",
+			10, 0,
+			[]string{"8:u/aa/00", "8:u/aa/01", "8:u/bb/00", "8:u/bb/01"},
+		},
+		{
+			"single huge flat dir is one oversized tranche",
 			[]file{{"huge/a", 50, 1}, {"huge/b", 50, 2}, {"tiny/f", 1, 9}},
-			20, 0, []string{"100:huge", "1:tiny"}},
-		{"root loose files start tranche 1",
+			20, 0,
+			[]string{"100:huge", "1:tiny"},
+		},
+		{
+			"root loose files start tranche 1",
 			[]file{{"loose", 25, 1}, {"a/f", 5, 1}},
-			20, 0, []string{"25", "5:a"}},
-		{"empty dirs pack last",
+			20, 0,
+			[]string{"25", "5:a"},
+		},
+		{
+			"empty dirs pack last",
 			[]file{{"a/f", 5, 1}, {"e/", 0, 0}},
-			20, 0, []string{"5:a:e"}},
-		{"no dirs is one tranche",
+			20, 0,
+			[]string{"5:a:e"},
+		},
+		{
+			"no dirs is one tranche",
 			[]file{{"f", 5, 1}},
-			20, 0, []string{"5"}},
-		{"dry run ratio grows the disk target",
+			20, 0,
+			[]string{"5"},
+		},
+		{
+			"dry run ratio grows the disk target",
 			[]file{{"a/f", 10, 1}, {"b/f", 10, 2}, {"c/f", 10, 3}, {"d/f", 10, 4}},
-			10, 20, []string{"20:a:b", "20:c:d"}}, // half would upload: 10 upload bytes = 20 on disk
+			10, 20,
+			[]string{"20:a:b", "20:c:d"},
+		}, // half would upload: 10 upload bytes = 20 on disk
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

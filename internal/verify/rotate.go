@@ -172,8 +172,10 @@ func (r *Repo) Rotate(ctx context.Context, now time.Time) (string, error) {
 	}
 	es = append(es, entry{repo: r.Name, n: n, t: t, at: now.UTC().Truncate(time.Second), ok: checkErr == nil})
 	if w := coverageWeeks(es, r.Name, t, now); w > t {
-		checkErr = errors.Join(checkErr, &exitcode.Error{Code: exitcode.Fail,
-			Err: fmt.Errorf("repo %s: %w (%d weeks, T = %d)", r.Name, errCoverage, w, t)})
+		checkErr = errors.Join(checkErr, &exitcode.Error{
+			Code: exitcode.Fail,
+			Err:  fmt.Errorf("repo %s: %w (%d weeks, T = %d)", r.Name, errCoverage, w, t),
+		})
 	}
 	return label, checkErr
 }

@@ -15,8 +15,10 @@ import (
 // edge spaces are refused, and echo is back on afterwards.
 func TestLoginTerminal(t *testing.T) {
 	for _, tt := range []struct{ name, pass, rest, wantStdin, wantScreen string }{
-		{name: "no echo", pass: "hunter2", rest: "123456\nq\n", wantStdin: "me@example.com\ny\nhunter2\nhunter2\nn\n123456\n",
-			wantScreen: "email> password> \n2FA code (blank if the account has none)>   logging in...\n  login OK\n"},
+		{
+			name: "no echo", pass: "hunter2", rest: "123456\nq\n", wantStdin: "me@example.com\ny\nhunter2\nhunter2\nn\n123456\n",
+			wantScreen: "email> password> \n2FA code (blank if the account has none)>   logging in...\n  login OK\n",
+		},
 		{name: "edge spaces", pass: " hunter2", rest: "q\nq\n", // the second q ends a wizard that went on to ask the code
 			wantScreen: "email> password> \n  login not started: rclone drops spaces at the ends of a password it reads from its input\n"},
 	} {

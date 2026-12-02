@@ -92,27 +92,45 @@ func TestForget(t *testing.T) {
 		{name: "seed not complete", set: set, guard: Guard{Blocked: ok, Verified: green}, code: exitcode.Fail, errHas: "seed"},
 		{name: "no tripwire", set: set, guard: Guard{SeedComplete: true, Verified: green}, code: exitcode.Fail, errHas: "tripwire"},
 		{name: "no verification", set: set, guard: Guard{SeedComplete: true, Blocked: ok}, code: exitcode.Fail, errHas: "verification"},
-		{name: "tripwire blocked", set: set, guard: Guard{SeedComplete: true, Blocked: func() bool { return true }, Verified: green},
-			code: exitcode.Tripwire, errHas: "blocked"},
+		{
+			name: "tripwire blocked", set: set, guard: Guard{SeedComplete: true, Blocked: func() bool { return true }, Verified: green},
+			code: exitcode.Tripwire, errHas: "blocked",
+		},
 		{name: "last subset failed", set: set, guard: red, code: exitcode.Fail, errHas: "repo crit refused: nothing is deleted until a structural check and a read-data subset have passed: the last read-data subset 1/4 failed"},
 		{name: "nothing matches", set: set, guard: good, calls: []string{"unlock", dryDefault}},
-		{name: "nothing to remove", set: set, guard: good, files: map[string]string{"forget.out": `[{"keep":[{"id":"k1"}],"remove":null}]`},
-			calls: []string{"unlock", dryDefault}},
-		{name: "25% is allowed", set: set, guard: good, confirm: never,
+		{
+			name: "nothing to remove", set: set, guard: good, files: map[string]string{"forget.out": `[{"keep":[{"id":"k1"}],"remove":null}]`},
+			calls: []string{"unlock", dryDefault},
+		},
+		{
+			name: "25% is allowed", set: set, guard: good, confirm: never,
 			files: map[string]string{"forget.out": `[{"keep":[{"id":"k1"},{"id":"k2"},{"id":"k3"}],"remove":[{"id":"r1"}]}]`},
-			calls: []string{"unlock", dryDefault, "forget -- r1"}, removed: []string{"r1"}},
-		{name: "over 25% across groups refused", set: set, guard: good, files: map[string]string{"forget.out": groups},
-			code: exitcode.Fail, errHas: "would remove 2 of 6", calls: []string{"unlock", dryDefault}, removed: []string{"r1", "r2"}},
-		{name: "over 25% confirmed", set: set, guard: good, confirm: yes, files: map[string]string{"forget.out": groups},
-			calls: []string{"unlock", dryDefault, "forget -- r1 r2"}, removed: []string{"r1", "r2"}},
-		{name: "over 25% declined", set: set, guard: good, confirm: no, files: map[string]string{"forget.out": groups},
-			code: exitcode.Fail, errHas: "not confirmed; set skipped", calls: []string{"unlock", dryDefault}, removed: []string{"r1", "r2"}},
-		{name: "set policy replaces default", set: custom, guard: good,
-			calls: []string{"unlock", "forget --dry-run --json --group-by host,paths --tag crit --keep-daily 60 --keep-weekly 0 --keep-monthly 0 --keep-yearly 5 --keep-tag pre-upgrade"}},
-		{name: "stale lock left", set: set, guard: good, files: map[string]string{"unlock.exit": "11"},
-			code: exitcode.Locked, calls: []string{"unlock"}},
-		{name: "bad json", set: set, guard: good, files: map[string]string{"forget.out": "not json"},
-			code: exitcode.Fail, errHas: "parse", calls: []string{"unlock", dryDefault}},
+			calls: []string{"unlock", dryDefault, "forget -- r1"}, removed: []string{"r1"},
+		},
+		{
+			name: "over 25% across groups refused", set: set, guard: good, files: map[string]string{"forget.out": groups},
+			code: exitcode.Fail, errHas: "would remove 2 of 6", calls: []string{"unlock", dryDefault}, removed: []string{"r1", "r2"},
+		},
+		{
+			name: "over 25% confirmed", set: set, guard: good, confirm: yes, files: map[string]string{"forget.out": groups},
+			calls: []string{"unlock", dryDefault, "forget -- r1 r2"}, removed: []string{"r1", "r2"},
+		},
+		{
+			name: "over 25% declined", set: set, guard: good, confirm: no, files: map[string]string{"forget.out": groups},
+			code: exitcode.Fail, errHas: "not confirmed; set skipped", calls: []string{"unlock", dryDefault}, removed: []string{"r1", "r2"},
+		},
+		{
+			name: "set policy replaces default", set: custom, guard: good,
+			calls: []string{"unlock", "forget --dry-run --json --group-by host,paths --tag crit --keep-daily 60 --keep-weekly 0 --keep-monthly 0 --keep-yearly 5 --keep-tag pre-upgrade"},
+		},
+		{
+			name: "stale lock left", set: set, guard: good, files: map[string]string{"unlock.exit": "11"},
+			code: exitcode.Locked, calls: []string{"unlock"},
+		},
+		{
+			name: "bad json", set: set, guard: good, files: map[string]string{"forget.out": "not json"},
+			code: exitcode.Fail, errHas: "parse", calls: []string{"unlock", dryDefault},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -197,8 +215,10 @@ func TestPrune(t *testing.T) {
 		{name: "tripwire blocked", guard: Guard{SeedComplete: true, Blocked: func() bool { return true }, Verified: green}, code: exitcode.Tripwire},
 		{name: "not verified", guard: red, code: exitcode.Fail},
 		{name: "delete-only after unlock", guard: good, calls: []string{"unlock", "prune --max-repack-size 0"}},
-		{name: "prune fails", guard: good, files: map[string]string{"prune.exit": "1"}, code: exitcode.Fail,
-			calls: []string{"unlock", "prune --max-repack-size 0"}},
+		{
+			name: "prune fails", guard: good, files: map[string]string{"prune.exit": "1"}, code: exitcode.Fail,
+			calls: []string{"unlock", "prune --max-repack-size 0"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

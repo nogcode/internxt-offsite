@@ -127,9 +127,11 @@ func TestVerifyRecount(t *testing.T) {
 		rclone, line string
 		want         state.VerifyReport
 	}{
-		"listed": {`echo '[{"Path":"ab/` + id + `","Size":1,"ModTime":"` + time.Now().UTC().Format(time.RFC3339) + `"}]'`,
+		"listed": {
+			`echo '[{"Path":"ab/` + id + `","Size":1,"ModTime":"` + time.Now().UTC().Format(time.RFC3339) + `"}]'`,
 			"OK    repo main read-back: 0 packs and 0 index/snapshot files match, 1 packs unverified; the window ended",
-			state.VerifyReport{ReadBack: 8, Mismatches: 1, Unverified: 1}},
+			state.VerifyReport{ReadBack: 8, Mismatches: 1, Unverified: 1},
+		},
 		"listing failed": {"echo 'connection refused' >&2; exit 1", "WARN  repo main read-back: list packs of main", prev},
 	} {
 		t.Run(name, func(t *testing.T) {

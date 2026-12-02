@@ -50,8 +50,10 @@ const (
 	hint      = "↑↓ move · enter select · space toggle · esc back"
 )
 
-var mainMenu = []string{"General", "Repos", "Sets", "Schedule", "Bandwidth", "Notify", "Escrow",
-	"Internxt login", "Save and quit", "Quit without saving"}
+var mainMenu = []string{
+	"General", "Repos", "Sets", "Schedule", "Bandwidth", "Notify", "Escrow",
+	"Internxt login", "Save and quit", "Quit without saving",
+}
 
 // Run edits the config at path (or a default one if it does not exist) by
 // prompting on in and out, and writes it only when the user chooses to.
@@ -412,11 +414,13 @@ func (w *wiz) addRepo() {
 func (w *wiz) sets() (string, []item) {
 	var items []item
 	for i, s := range w.c.Sets {
-		items = append(items, item{label: s.Name, value: "repo " + cmp.Or(s.Repo, "-") + " · " + cmp.Or(strings.Join(s.Paths, ", "), "-"),
+		items = append(items, item{
+			label: s.Name, value: "repo " + cmp.Or(s.Repo, "-") + " · " + cmp.Or(strings.Join(s.Paths, ", "), "-"),
 			key: fmt.Sprintf("set[%d]", i), do: func() bool {
 				w.form(func() (string, []item) { return w.set(i) })
 				return false
-			}})
+			},
+		})
 	}
 	return "Sets", append(items, item{label: "+ add set", do: func() bool { w.addSet(); return false }})
 }

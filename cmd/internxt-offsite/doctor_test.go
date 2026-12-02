@@ -153,16 +153,26 @@ func TestRemoteChecks(t *testing.T) {
 		worst                   int
 		want                    []string
 	}{
-		{"ok", "[inxt]\ntype = internxt\n", about, "", 0, true, exitcode.OK,
-			[]string{"OK    rclone conf: mode 0600, [inxt] type = internxt\n", "OK    login: inxt: lists\n", "OK    quota: 512.0 GiB used of 1024.0 GiB (50%)\n"}},
-		{"expired login", "[inxt]\ntype = internxt\n", "", authErr, 1, false, exitcode.Auth,
-			[]string{`FAIL  login: rclone lsjson: Internxt login failed: run "`, ` config reconnect inxt:" with RCLONE_CONFIG=`}},
-		{"network down", "[inxt]\ntype = internxt\n", "", transportErr, 1, false, exitcode.Transport,
-			[]string{"FAIL  login: rclone lsjson: exit status 1\n"}},
-		{"zero limit", "[inxt]\ntype = internxt\n", `{"total":0,"used":0}`, "", 0, true, exitcode.Fail,
-			[]string{"FAIL  quota: rclone about: plan limit is 0 bytes"}},
-		{"not the native remote", "[inxt]\ntype = s3\n", about, "", 0, false, exitcode.Fail,
-			[]string{"FAIL  rclone conf: [inxt] in ", "is not type = internxt\nSKIP  login: rclone conf failed\nSKIP  quota: rclone conf failed\n"}},
+		{
+			"ok", "[inxt]\ntype = internxt\n", about, "", 0, true, exitcode.OK,
+			[]string{"OK    rclone conf: mode 0600, [inxt] type = internxt\n", "OK    login: inxt: lists\n", "OK    quota: 512.0 GiB used of 1024.0 GiB (50%)\n"},
+		},
+		{
+			"expired login", "[inxt]\ntype = internxt\n", "", authErr, 1, false, exitcode.Auth,
+			[]string{`FAIL  login: rclone lsjson: Internxt login failed: run "`, ` config reconnect inxt:" with RCLONE_CONFIG=`},
+		},
+		{
+			"network down", "[inxt]\ntype = internxt\n", "", transportErr, 1, false, exitcode.Transport,
+			[]string{"FAIL  login: rclone lsjson: exit status 1\n"},
+		},
+		{
+			"zero limit", "[inxt]\ntype = internxt\n", `{"total":0,"used":0}`, "", 0, true, exitcode.Fail,
+			[]string{"FAIL  quota: rclone about: plan limit is 0 bytes"},
+		},
+		{
+			"not the native remote", "[inxt]\ntype = s3\n", about, "", 0, false, exitcode.Fail,
+			[]string{"FAIL  rclone conf: [inxt] in ", "is not type = internxt\nSKIP  login: rclone conf failed\nSKIP  quota: rclone conf failed\n"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -214,9 +224,11 @@ func TestNotifyChecks(t *testing.T) {
 		mode       os.FileMode
 		want       string
 	}{
-		{"two checks, read-only", "daily https://h/d\nseed https://h/s\n", 0o400,
+		{
+			"two checks, read-only", "daily https://h/d\nseed https://h/s\n", 0o400,
 			"OK    notify: healthchecks url_file valid\nWARN  notify: no verify ping URL in url_file: that check is never pinged\n" +
-				"WARN  notify: no monthly ping URL in url_file: that check is never pinged\nWARN  notify: no tripwire ping URL in url_file: that check is never pinged\n"},
+				"WARN  notify: no monthly ping URL in url_file: that check is never pinged\nWARN  notify: no tripwire ping URL in url_file: that check is never pinged\n",
+		},
 		{"not https", "daily http://h/d\n", 0o600, "FAIL  notify: notify url_file: line 1: daily ping URL must be https, without query or fragment\n"},
 		{"loose mode", "daily https://h/d\n", 0o644, "FAIL  notify: notify url_file "},
 	} {

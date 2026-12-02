@@ -75,8 +75,10 @@ func (r *Repo) Drill(ctx context.Context, sets []config.Set) ([]DrillResult, err
 		}
 		res = append(res, *d)
 		if len(d.Mismatches) > 0 {
-			errs = append(errs, &exitcode.Error{Code: exitcode.Fail,
-				Err: fmt.Errorf("set %s: %w: %s", s.Name, errDrill, strings.Join(d.Mismatches, ", "))})
+			errs = append(errs, &exitcode.Error{
+				Code: exitcode.Fail,
+				Err:  fmt.Errorf("set %s: %w: %s", s.Name, errDrill, strings.Join(d.Mismatches, ", ")),
+			})
 		}
 	}
 	return res, errors.Join(errs...)
@@ -314,8 +316,10 @@ func (r *Repo) CompareEscrow(ctx context.Context) (bool, error) {
 		diffs = append(diffs, p+" (missing remotely)")
 	}
 	if len(diffs) > 0 {
-		return true, &exitcode.Error{Code: exitcode.Fail,
-			Err: fmt.Errorf("repo %s: %w: %s", r.Name, errEscrow, strings.Join(diffs, ", "))}
+		return true, &exitcode.Error{
+			Code: exitcode.Fail,
+			Err:  fmt.Errorf("repo %s: %w: %s", r.Name, errEscrow, strings.Join(diffs, ", ")),
+		}
 	}
 	return true, nil
 }
