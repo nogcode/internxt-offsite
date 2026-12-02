@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -269,6 +270,39 @@ func TestSeedQuota(t *testing.T) {
 	}
 	if st := seedState(t, base); st.K != 1 {
 		t.Fatalf("seed state %+v, want k 1", st)
+	}
+}
+
+// TestSeedCutCount: the window ends in a tranche. The run lists the repo again
+// without reading, so status counts that tranche's packs as unverified, not the
+// count from before the uploads.
+func TestSeedCutCount(t *testing.T) {
+	x, base, src, _ := runSetup(t)
+	runWrite(t, x.cfg, seedConfig(base, src), 0o600)
+	dir := filepath.Join(src, "seed", "data", "d0")
+	engWriteTree(t, dir, map[string]int{"a": 2 << 20, "b": 2 << 20, "c": 2 << 20})
+	code, out := x.run("init", "main")
+	runExpect(t, "init", code, out, 0)
+	about := func(used int) string { return fmt.Sprintf("out\n{\"total\":%d,\"used\":%d}\n", 100<<20, used<<20) }
+	engFault(t, base, "about", about(80)) // 80 MiB of 100 + the 6 MiB tranche: planned, not started
+	code, out = x.run("run")
+	runExpect(t, "run that plans", code, out, 0, "tranche 1/1 of about")
+	engFault(t, base, "about", about(0))
+	engWriteTree(t, dir, map[string]int{"big": 24 << 20}) // the plan keeps its 6 s estimate; the upload takes 30 s
+
+	// cron has minute resolution: the window ends at a minute boundary, lead after the run starts
+	const lead = 20 * time.Second
+	end := time.Now().Add(lead + time.Minute).Truncate(time.Minute)
+	next := end.Add(time.Hour) // the window ends 1 h before the next run
+	runWrite(t, x.cfg, strings.Replace(seedConfig(base, src), `run = "0 0 1 1 *"`,
+		fmt.Sprintf(`run = "%d %d %d %d *"`, next.Minute(), next.Hour(), next.Day(), int(next.Month())), 1), 0o600)
+	time.Sleep(time.Until(end) - lead)
+	code, out = x.run("run")
+	runExpect(t, "run cut by the window", code, out, 0, "window ended in tranche 1/1", "the window ended, the rest waits for the next run")
+
+	code, out = x.run("status")
+	if code != 0 || !regexp.MustCompile(`unverified packs: [1-9][0-9]* at`).MatchString(out) {
+		t.Fatalf("status after the cut run: exit %d, want the tranche's packs unverified\n%s", code, out)
 	}
 }
 

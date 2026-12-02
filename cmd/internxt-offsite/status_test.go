@@ -72,7 +72,7 @@ func TestStatusAfterFailedReadBack(t *testing.T) {
 	for name, act := range map[string]func(context.Context, *env) int{
 		"run": func(ctx context.Context, e *env) int {
 			x := &runState{env: e}
-			_ = x.verify(ctx, e.c.Sets, false, true)
+			_ = x.verify(ctx, e.c.Sets, false, true, false)
 			return x.worst
 		},
 		"verify": verifyAction,
@@ -113,6 +113,44 @@ func TestStatusAfterFailedReadBack(t *testing.T) {
 			}
 			if want := "unverified packs: 7 at " + t0.Local().Format("2006-01-02 15:04"); !strings.Contains(out.String(), want) {
 				t.Errorf("status lacks %q:\n%s", want, out.String())
+			}
+		})
+	}
+}
+
+// The listing after a window cut renews only the unverified count: the run's
+// read-back figures stay, and a failed listing warns without changing the exit code.
+func TestVerifyRecount(t *testing.T) {
+	id := strings.Repeat("ab", 32)
+	prev := state.VerifyReport{ReadBack: 8, Mismatches: 1, Unverified: 5}
+	for name, tt := range map[string]struct {
+		rclone, line string
+		want         state.VerifyReport
+	}{
+		"listed": {`echo '[{"Path":"ab/` + id + `","Size":1,"ModTime":"` + time.Now().UTC().Format(time.RFC3339) + `"}]'`,
+			"OK    repo main read-back: 0 packs and 0 index/snapshot files match, 1 packs unverified; the window ended",
+			state.VerifyReport{ReadBack: 8, Mismatches: 1, Unverified: 1}},
+		"listing failed": {"echo 'connection refused' >&2; exit 1", "WARN  repo main read-back: list packs of main", prev},
+	} {
+		t.Run(name, func(t *testing.T) {
+			base := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(base, "bin"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(base, "bin", "rclone"), []byte("#!/bin/sh\n"+tt.rclone+"\n"), 0o755); err != nil { //nolint:gosec // test script
+				t.Fatal(err)
+			}
+			c := config.Default()
+			c.General.BaseDir = base
+			c.Repos = map[string]config.Repo{"main": {Remote: "offsite/restic-main"}}
+			c.Sets = []config.Set{{Name: "big", Repo: "main"}}
+			c.Schedule.Run = "* * * * *" // the window ends 1 h before the next minute: always over, nothing is read
+			var b strings.Builder
+			v := prev
+			x := &runState{env: &env{c: c, w: &b, report: &state.Report{Verify: &v}}}
+			err := x.verify(context.Background(), c.Sets, true, false, true)
+			if err != nil || *x.report.Verify != tt.want || x.worst != exitcode.OK || len(x.fails) > 0 || !strings.Contains(b.String(), tt.line) {
+				t.Errorf("err %v, verify %+v, worst %d, fails %q; output:\n%s", err, *x.report.Verify, x.worst, x.fails, b.String())
 			}
 		})
 	}

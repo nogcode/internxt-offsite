@@ -292,7 +292,8 @@ What it means:
 - Found: after run 1 `status` showed `unverified packs: 0` with 91 packs up and none read. A run
   counts before its uploads and `status` dates that count at the end of the run, so during a seed
   the figure lacks that day's uploads. Only the display: `forget`, `prune` and the lag alarm list
-  the repo again. Not fixed.
+  the repo again. Fixed since: a run whose window ends while it uploads lists the repo again at the
+  end, without reading, and reports that count (`TestSeedCutCount`).
 
 Not covered: `tick` and the scheduler, a window that ends during the spot check, several sets or
 repos seeding at once, a cap that changes during the run, and a seed long enough for the lag alarm.

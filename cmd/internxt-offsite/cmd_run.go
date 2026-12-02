@@ -164,18 +164,25 @@ func (x *runState) backups(ctx context.Context, selected []config.Set) error {
 	if err := x.jobs(ctx, incr, seeds); err != nil {
 		return err
 	}
-	if err := x.verify(ctx, selected, !x.seeded, true); err != nil {
+	if err := x.verify(ctx, selected, !x.seeded, true, false); err != nil {
 		x.skip(rest(nil, seeds, ""))
 		return err
 	}
 	if e.beforeSeeds != nil {
 		e.beforeSeeds(ctx)
 	}
-	if err := x.jobs(ctx, seeds, nil); err != nil || x.seeded || time.Until(x.window) <= 0 {
+	if err := x.jobs(ctx, seeds, nil); err != nil || x.seeded || x.window.IsZero() {
 		return err
 	}
-	// nothing left to upload in this window (seed done, quota gate, too little time): read back with the rest of it
-	return x.verify(ctx, selected, false, false)
+	if time.Until(x.window) > 0 {
+		// nothing left to upload in this window (seed done, quota gate, too little time): read back with the rest of it
+		return x.verify(ctx, selected, false, false, false)
+	}
+	if ctx.Err() != nil {
+		return nil // a signal: no listing
+	}
+	// the window ended while uploading and the count above predates the tranches: list again; past the window nothing is read
+	return x.verify(ctx, selected, true, false, true) // spot, not all: a run past the next one's start has a window again
 }
 
 // jobs runs jobs in order; an aborting failure skips the remaining sets of jobs and later.
@@ -449,9 +456,14 @@ func (x *runState) tripwire(ctx context.Context) {
 
 // verify reads back what reached the repos of selected (spot: only a spot
 // check) and, with check, runs the structural check of each seeded repo.
-func (x *runState) verify(ctx context.Context, selected []config.Set, spot, check bool) error {
+// recount only renews the unverified count: the run's read-back figures stay,
+// and a failed listing warns, as only the display depends on it.
+func (x *runState) verify(ctx context.Context, selected []config.Set, spot, check, recount bool) error {
 	now := time.Now()
 	vr, read := &state.VerifyReport{}, 0
+	if prev := x.report.Verify; recount && prev != nil {
+		vr.ReadBack, vr.Mismatches = prev.ReadBack, prev.Mismatches
+	}
 	rs := repos(selected)
 	for _, repo := range rs {
 		r, err := verify.New(x.c, repo)
@@ -468,6 +480,10 @@ func (x *runState) verify(ctx context.Context, selected []config.Set, spot, chec
 		}
 		if verify.Critical(err) {
 			x.note("CRIT", "repo "+repo, fmt.Sprintf("%d remote file(s) do not match their sha256 name", len(rb.Mismatches)))
+		}
+		if err != nil && rb == nil && recount {
+			x.warn("repo "+repo+" read-back", err)
+			return nil // the report keeps the count from before the uploads
 		}
 		if err != nil {
 			x.fail(exitcode.Code(err), "repo "+repo+" read-back", err)
