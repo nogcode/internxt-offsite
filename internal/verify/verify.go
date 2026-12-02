@@ -16,7 +16,7 @@ import (
 	"hash"
 	"io"
 	"io/fs"
-	"math"
+	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -115,7 +115,7 @@ type Pack struct {
 }
 
 // Packs lists data/, oldest first. It reads the same listing as "restic list
-// packs", plus the sizes and times the seed budget and lag need.
+// packs", plus the times the spot check and the lag need.
 // shortcut: Time is the remote's modification time, assumed to be the upload time; track first-seen locally if the backend ever reports source mtimes.
 func (r *Repo) Packs(ctx context.Context) ([]Pack, error) {
 	var out bytes.Buffer
@@ -150,30 +150,6 @@ func (r *Repo) metaPath() string {
 	return filepath.Join(r.StateDir, "verified-meta-"+r.Name+".txt")
 }
 
-func (r *Repo) sweptPath() string { return filepath.Join(r.StateDir, "read-back-swept-"+r.Name) }
-
-// Swept reports whether a read-back after the seed's last tranche left nothing
-// unverified (MarkSwept). Until then the read-back stays the budgeted sweep, so
-// the backlog of the seed is not downloaded in one run.
-func (r *Repo) Swept() (bool, error) {
-	_, err := os.Stat(r.sweptPath())
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	}
-	return err == nil, err
-}
-
-func (r *Repo) MarkSwept() error { return state.WriteFile(r.sweptPath(), nil) }
-
-// ClearSwept removes the mark, if any: a set added to a swept repo seeds again,
-// and its backlog must go through the budgeted sweep too.
-func (r *Repo) ClearSwept() error {
-	if err := os.Remove(r.sweptPath()); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	return nil
-}
-
 // unverified returns the packs not in state/verified-packs-<repo>.txt, oldest first.
 func (r *Repo) unverified(ctx context.Context) ([]Pack, []Pack, error) {
 	packs, err := r.Packs(ctx)
@@ -201,28 +177,30 @@ type ReadBackResult struct {
 	Unverified int       // packs still unverified afterwards
 	Oldest     time.Time // upload time of the oldest of them; zero when none
 	Mismatches []string  // repo-relative paths whose sha256 is not their name
+	Cut        bool      // until came before everything was read
 }
 
-// ReadBack downloads every unverified pack, or during the seed the oldest
-// ones up to the daily budget, plus every index and snapshot file not read
+// ReadBack downloads every unverified pack, or with spot only a few of the
+// last day's uploads (spotCheck), plus every index and snapshot file not read
 // back before, and checks sha256 == name. Verified IDs are appended to the state files at once.
+// A non-zero until stops the reading there (Cut), without error: the next call goes on.
 // It keeps going past a mismatch and then returns errMismatch (exit 1,
 // Critical); errLag joins it when a pack is unverified past seed_lag_weeks.
-// shortcut: the seed budget applies per call; the daily run calls it once a day.
-func (r *Repo) ReadBack(ctx context.Context, seed bool, now time.Time) (*ReadBackResult, error) {
-	packs, unverified, err := r.unverified(ctx)
+func (r *Repo) ReadBack(ctx context.Context, spot bool, until, now time.Time) (*ReadBackResult, error) {
+	_, unverified, err := r.unverified(ctx)
 	if err != nil {
 		return nil, err
 	}
 	todo := unverified
 	res := &ReadBackResult{}
-	if seed {
-		perDay, err := r.Verify.SeedDailyBytes()
-		if err != nil {
-			return nil, fmt.Errorf("verify.seed_daily_gb: %w", err)
-		}
-		// auto with nothing uploaded for a week averages 0: read the whole backlog, not one pack per run
-		todo = pick(unverified, cmp.Or(perDay, avgUpload(packs, now), math.MaxInt64))
+	if spot {
+		todo = spotCheck(unverified)
+	}
+	rctx := ctx // the listing above is not cut: the count of unverified packs must stay true
+	if !until.IsZero() {
+		var cancel context.CancelFunc
+		rctx, cancel = context.WithDeadline(ctx, until)
+		defer cancel()
 	}
 	f, err := openAppend(r.verifiedPath())
 	if err != nil {
@@ -275,7 +253,7 @@ func (r *Repo) ReadBack(ctx context.Context, seed bool, now time.Time) (*ReadBac
 	// a transport failure stops the reads; mismatches found before it are still reported
 	readErr := func() error {
 		for _, kind := range []string{"index", "snapshots"} {
-			ids, err := r.Engine.List(ctx, kind)
+			ids, err := r.Engine.List(rctx, kind)
 			if err != nil {
 				return fmt.Errorf("read-back %s: %w", r.Name, err)
 			}
@@ -285,12 +263,12 @@ func (r *Repo) ReadBack(ctx context.Context, seed bool, now time.Time) (*ReadBac
 				}
 			}
 		}
-		left, err := r.hashsum(ctx, paths, rec)
+		left, err := r.hashsum(rctx, paths, rec)
 		if err != nil {
 			return err
 		}
 		for _, path := range left {
-			ok, err := r.matches(ctx, path, filepath.Base(path))
+			ok, err := r.matches(rctx, path, filepath.Base(path))
 			if err != nil {
 				return err
 			}
@@ -300,6 +278,9 @@ func (r *Repo) ReadBack(ctx context.Context, seed bool, now time.Time) (*ReadBac
 		}
 		return nil
 	}()
+	if ctx.Err() == nil && rctx.Err() != nil {
+		readErr, res.Cut = nil, true
+	}
 	slices.Sort(res.Mismatches) // hashsum reports them as its downloads finish
 	errs := []error{readErr}
 	if len(res.Mismatches) > 0 {
@@ -326,27 +307,20 @@ func (r *Repo) ReadBack(ctx context.Context, seed bool, now time.Time) (*ReadBac
 	return res, errors.Join(errs...)
 }
 
-// pick returns the oldest packs whose sizes fit budget, and always at least
-// one so a sweep moves even when one pack exceeds the budget.
-func pick(packs []Pack, budget int64) []Pack {
-	var sum int64
-	for i, p := range packs {
-		if sum += p.Size; i > 0 && sum > budget {
-			return packs[:i]
-		}
-	}
-	return packs
-}
+// spotPacks is how many packs a read-back checks while the seed still uploads.
+const spotPacks = 8
 
-// avgUpload is the daily average of the bytes of the packs uploaded in the 7 days before now.
-func avgUpload(packs []Pack, now time.Time) int64 {
-	var sum int64
-	for _, p := range packs {
-		if now.Sub(p.Time) < week {
-			sum += p.Size
-		}
+// spotCheck picks spotPacks at random among the last day of uploads in packs
+// (oldest first): a failure that breaks every upload shows on the next run,
+// long before the full read-back that waits for the uploads to end.
+func spotCheck(packs []Pack) []Pack {
+	if len(packs) == 0 {
+		return nil
 	}
-	return sum / 7
+	from := packs[len(packs)-1].Time.Add(-24 * time.Hour)
+	last := slices.Clone(packs[slices.IndexFunc(packs, func(p Pack) bool { return p.Time.After(from) }):])
+	rand.Shuffle(len(last), func(i, j int) { last[i], last[j] = last[j], last[i] }) //nolint:gosec // which packs to check, no secret
+	return last[:min(spotPacks, len(last))]
 }
 
 // hashsum downloads paths in one rclone process, 4 at a time, and calls rec(path,

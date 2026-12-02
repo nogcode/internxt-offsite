@@ -14,6 +14,10 @@ The live test (2.7) passed on 2026-11-27 on the NAS under `inxt:probe/` (133 s) 
 Block 3 (btrfs, hooks, signals, SMACK) was run on 2026-11-30 on a NAS with Btrfs
 against a local remote (§3).
 
+Blocks 1-3 were run before the seed order changed (2026-12-02: uploads first, a spot check, then
+the read-back of everything in the same `run` once nothing is left to upload); in 2.4 the first
+`run` now ends with `0 packs unverified`. Not run again by hand since.
+
 Not tested: real Internxt errors (wrong 2FA, expired session, 402, account full 420)
 and, on the NAS, the task scheduler task, Healthchecks and `docker compose up -d` on
 restored data (§3).

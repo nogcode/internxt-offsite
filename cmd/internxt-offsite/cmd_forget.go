@@ -180,7 +180,7 @@ func readBackRepack(ctx context.Context, e *env, k *checks, repo string) error {
 	r, err := verify.New(e.c, repo)
 	var rb *verify.ReadBackResult
 	if err == nil {
-		rb, err = r.ReadBack(ctx, false, time.Now())
+		rb, err = r.ReadBack(ctx, false, time.Time{}, time.Now())
 	}
 	if verify.Critical(err) {
 		k.note("CRIT", "repo "+repo, fmt.Sprintf("%d remote file(s) written by the repacking prune do not match their sha256 name: %s; "+

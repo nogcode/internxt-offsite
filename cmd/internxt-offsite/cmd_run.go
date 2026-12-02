@@ -90,9 +90,11 @@ type runState struct {
 	fails  []string
 }
 
-// runAction is the daily run: preflight, unlock, tripwire audit,
-// incrementals in set order (crit first), then seed tranches while they fit
-// the window, then read-back and, once seeded, the structural check.
+// runAction is the daily run: preflight, unlock, tripwire audit, incrementals
+// in set order (crit first), read-back and, once seeded, the structural check.
+// While a set seeds uploading comes first: the read-back is a spot check, the
+// seed tranches run until the window ends, and what is left of the window
+// reads back everything.
 func runAction(ctx context.Context, e *env, selected []config.Set) int {
 	base := e.c.General.BaseDir
 	x := &runState{env: e, r: &sets.Runner{BaseDir: base}, store: seed.Store{BaseDir: base}}
@@ -159,18 +161,21 @@ func (x *runState) backups(ctx context.Context, selected []config.Set) error {
 			seeds = append(seeds, runJob{set: s, seed: true})
 		}
 	}
-	// read-back before the seed extension, which runs until the window end
 	if err := x.jobs(ctx, incr, seeds); err != nil {
 		return err
 	}
-	if err := x.verify(ctx, selected); err != nil {
+	if err := x.verify(ctx, selected, !x.seeded, true); err != nil {
 		x.skip(rest(nil, seeds, ""))
 		return err
 	}
 	if e.beforeSeeds != nil {
 		e.beforeSeeds(ctx)
 	}
-	return x.jobs(ctx, seeds, nil)
+	if err := x.jobs(ctx, seeds, nil); err != nil || x.seeded || time.Until(x.window) <= 0 {
+		return err
+	}
+	// nothing left to upload in this window (seed done, quota gate, too little time): read back with the rest of it
+	return x.verify(ctx, selected, false, false)
 }
 
 // jobs runs jobs in order; an aborting failure skips the remaining sets of jobs and later.
@@ -442,9 +447,9 @@ func (x *runState) tripwire(ctx context.Context) {
 	x.ping(ctx, notify.CheckTripwire, code)
 }
 
-// verify reads back what reached the repos of selected (a budgeted sweep
-// while seeding) and, once a repo is seeded, runs the structural check.
-func (x *runState) verify(ctx context.Context, selected []config.Set) error {
+// verify reads back what reached the repos of selected (spot: only a spot
+// check) and, with check, runs the structural check of each seeded repo.
+func (x *runState) verify(ctx context.Context, selected []config.Set, spot, check bool) error {
 	now := time.Now()
 	vr, read := &state.VerifyReport{}, 0
 	rs := repos(selected)
@@ -453,7 +458,7 @@ func (x *runState) verify(ctx context.Context, selected []config.Set) error {
 		var rb *verify.ReadBackResult
 		var seeded bool
 		if err == nil {
-			rb, seeded, err = readBack(ctx, x.c, r, now)
+			rb, seeded, err = readBack(ctx, x.c, r, now, spot)
 		}
 		if rb != nil {
 			addReadBack(vr, rb)
@@ -471,8 +476,8 @@ func (x *runState) verify(ctx context.Context, selected []config.Set) error {
 			}
 			continue
 		}
-		x.note("OK", "repo "+repo+" read-back", fmt.Sprintf("%d packs and %d index/snapshot files match, %d packs unverified", rb.Packs, rb.Meta, rb.Unverified))
-		if !seeded {
+		x.note("OK", "repo "+repo+" read-back", fmt.Sprintf("%d packs and %d index/snapshot files match, %d packs unverified", rb.Packs, rb.Meta, rb.Unverified)+readBackNote(rb, spot))
+		if !seeded || !check {
 			continue // the structural check starts once the seed is complete
 		}
 		if err := r.Check(ctx); err != nil {

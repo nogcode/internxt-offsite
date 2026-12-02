@@ -59,35 +59,30 @@ func packs(sizes ...int64) []Pack {
 	return ps
 }
 
-func TestPick(t *testing.T) {
-	tests := []struct {
-		name   string
-		sizes  []int64
-		budget int64
-		want   int
-	}{
-		{"none", nil, 100, 0},
-		{"all fit", []int64{10, 20, 30}, 100, 3},
-		{"exact fit", []int64{50, 50, 1}, 100, 2},
-		{"budget cuts", []int64{40, 40, 40}, 100, 2},
-		{"first exceeds: still one", []int64{500, 1}, 100, 1},
-		{"zero budget: one", []int64{1, 1}, 0, 1},
+func TestSpotCheck(t *testing.T) {
+	if got := spotCheck(nil); len(got) != 0 {
+		t.Errorf("spotCheck(nil) = %v", got)
 	}
-	for _, tt := range tests {
-		if got := pick(packs(tt.sizes...), tt.budget); len(got) != tt.want {
-			t.Errorf("%s: picked %d, want %d", tt.name, len(got), tt.want)
+	ps := packs(make([]int64, 72)...) // one pack an hour over three days
+	got := spotCheck(ps)
+	if len(got) != spotPacks {
+		t.Fatalf("sampled %d packs, want %d", len(got), spotPacks)
+	}
+	seen := map[string]bool{}
+	for _, p := range got {
+		if !p.Time.After(ps[71].Time.Add(-24 * time.Hour)) {
+			t.Errorf("pack of %s is not of the last day of uploads", p.Time)
 		}
+		seen[p.ID] = true
 	}
-}
-
-func TestAvgUpload(t *testing.T) {
-	ps := []Pack{
-		{Size: 70, Time: day0.Add(-time.Hour)},
-		{Size: 700, Time: day0.Add(-6 * 24 * time.Hour)},
-		{Size: 7000, Time: day0.Add(-8 * 24 * time.Hour)}, // older than 7 days
+	if len(seen) != spotPacks {
+		t.Errorf("sample repeats packs: %v", got)
 	}
-	if got := avgUpload(ps, day0); got != 110 {
-		t.Errorf("avgUpload = %d, want 110", got)
+	if few := spotCheck(ps[:3]); len(few) != 3 {
+		t.Errorf("3 packs: sampled %d", len(few))
+	}
+	if !slices.IsSortedFunc(ps, func(a, b Pack) int { return a.Time.Compare(b.Time) }) {
+		t.Error("spotCheck reordered its argument")
 	}
 }
 

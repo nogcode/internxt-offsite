@@ -25,7 +25,7 @@ type env struct {
 
 	probeEvery, downAfter time.Duration         // watchdog; zero: defaults
 	fatal                 bool                  // run: a set hit restic exit 1, tick retries it like a transport abort
-	beforeSeeds           func(context.Context) // run calls it between read-back and the seed tranches; nil: nothing
+	beforeSeeds           func(context.Context) // run calls it before the seed tranches; nil: nothing
 }
 
 // watchdogEnv overrides the watchdog as "<probe interval>,<threshold>"; the integration tests shorten it.

@@ -167,7 +167,7 @@ restic -r <disk>/<repo> restore <id>:<subpath> --target <target> --exclude-xattr
    - `restic.pw` from the kit; `config.toml` rebuilt with `config`, with the same remotes and set names; `secrets/hc.url` created again (it is not in the kit; without it `doctor` fails with `missing hc.url`).
    - Each set's seed is measured and planned again: it rereads everything and uploads very little.
    - All packs are unverified again. `forget` and `prune` delete nothing until all of them are read back, and every `run` and `verify` exits with 1 (`packs unverified longer than verify.seed_lag_weeks`) while any pack uploaded more than 4 weeks ago is left.
-   - With `verify.seed_daily_gb = "auto"` one pack is read per execution: set a number of GB per day in `config.toml` until `status` shows `unverified packs: 0`.
+   - Once the seeds are planned again, every `run` reads them back until its window ends (03:30); `status` shows `unverified packs: 0` when it is done.
 5. If `secrets/rclone.conf` does not come along: log in with `config`, `Internxt login` (guide, 2.3).
 6. `doctor` green.
 7. Schedule `tick` every 15 min (cron, a systemd timer or the NAS's task scheduler) with the line `install` prints.

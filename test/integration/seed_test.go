@@ -215,8 +215,14 @@ func TestSeed(t *testing.T) {
 	if st := seedState(t, base); st.K != 4 || st.N != 4 {
 		t.Fatalf("after the retry: %+v, want 4 of 4", st)
 	}
+	// uploading comes first: one read-back before the tranches, and everything is read back once none is left
+	first, last := strings.Index(out, "OK    repo main read-back"), strings.LastIndex(out, "OK    repo main read-back")
+	if first < 0 || first > strings.Index(out, "tranche 3/4 started") || last < strings.LastIndex(out, "tranche 4/4") ||
+		!strings.Contains(out[last:], " 0 packs unverified") {
+		t.Fatalf("read-back order in the tick that ends the seed:\n%s", out)
+	}
 
-	// 4. the next slot: incremental of the whole set, read-back sweep and the structural check
+	// 4. the next slot: incremental of the whole set, read-back and the structural check
 	seedRun(t, base, func(a *schedule.ActionState) { a.LastStart = a.LastStart.AddDate(-1, 0, 0) })
 	code, out = seedTick(t, x, "", nil)
 	runExpect(t, "final tick", code, out, 0, "OK    set big: snapshot", "OK    repo main read-back", "OK    repo main check")

@@ -72,7 +72,7 @@ func TestStatusAfterFailedReadBack(t *testing.T) {
 	for name, act := range map[string]func(context.Context, *env) int{
 		"run": func(ctx context.Context, e *env) int {
 			x := &runState{env: e}
-			_ = x.verify(ctx, e.c.Sets)
+			_ = x.verify(ctx, e.c.Sets, false, true)
 			return x.worst
 		},
 		"verify": verifyAction,

@@ -3,12 +3,10 @@ package config
 import (
 	"fmt"
 	"slices"
-	"strconv"
 )
 
 // Verify tunes read-back, the weekly rotation and the drill.
 type Verify struct {
-	SeedDailyGB  string   `toml:"seed_daily_gb"`       // "auto" (7-day average upload) or GB (1e9 bytes) per day
 	SeedLagWeeks int      `toml:"seed_lag_weeks"`      // alert when a pack stays unverified longer
 	SubsetT      int      `toml:"subset_t"`            // weekly check reads subset n/T
 	FullRead     []string `toml:"full_read,omitempty"` // repos checked with --read-data every week instead
@@ -17,26 +15,11 @@ type Verify struct {
 }
 
 func defaultVerify() Verify {
-	return Verify{SeedDailyGB: "auto", SeedLagWeeks: 4, SubsetT: 52, DrillFiles: 20, DrillBytes: 2 << 30}
-}
-
-// SeedDailyBytes returns verify.seed_daily_gb in bytes; 0 means auto.
-func (v Verify) SeedDailyBytes() (int64, error) {
-	if v.SeedDailyGB == "auto" {
-		return 0, nil
-	}
-	gb, err := strconv.ParseFloat(v.SeedDailyGB, 64)
-	if err != nil || !(gb > 0 && gb < 1e9) {
-		return 0, fmt.Errorf("must be \"auto\" or a positive number of GB, got %q", v.SeedDailyGB)
-	}
-	return int64(gb * 1e9), nil
+	return Verify{SeedLagWeeks: 4, SubsetT: 52, DrillFiles: 20, DrillBytes: 2 << 30}
 }
 
 func (v *checker) verify(c *Config) {
 	f := c.Verify
-	if _, err := f.SeedDailyBytes(); err != nil {
-		v.add("verify.seed_daily_gb", "%v", err)
-	}
 	if f.SeedLagWeeks < 1 {
 		v.add("verify.seed_lag_weeks", "must be >= 1, got %d", f.SeedLagWeeks)
 	}

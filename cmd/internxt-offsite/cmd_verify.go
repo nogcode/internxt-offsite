@@ -42,7 +42,7 @@ func manualAction(c *config.Config, name string, fn func(context.Context, *env) 
 }
 
 // verifyAction is the weekly verification of every repo: read-back of the
-// unverified packs (a budgeted sweep while the repo's sets seed), restic's
+// unverified packs (a spot check while any set still seeds), restic's
 // structural check and the rotation subset (the whole data of full_read repos).
 func verifyAction(ctx context.Context, e *env) int {
 	k := &checks{w: e.w}
@@ -57,8 +57,9 @@ func verifyAction(ctx context.Context, e *env) int {
 		return true
 	}
 	repos := slices.Sorted(maps.Keys(e.c.Repos))
+	seeded, _ := allSeeded(e.c) // an unreadable seed state counts as not seeded
 	for i, name := range repos {
-		if !verifyRepo(ctx, e, k, note, name, now, vr, &read) {
+		if !verifyRepo(ctx, e, k, note, name, now, !seeded, vr, &read) {
 			for _, rest := range repos[i+1:] {
 				k.note("SKIP", "repo "+rest, "verify aborted")
 			}
@@ -74,7 +75,7 @@ func verifyAction(ctx context.Context, e *env) int {
 
 // verifyRepo adds its read-back to vr and counts it in read; it returns false
 // when the verification must stop (transport, signal).
-func verifyRepo(ctx context.Context, e *env, k *checks, note func(string, string, error) bool, name string, now time.Time, vr *state.VerifyReport, read *int) bool {
+func verifyRepo(ctx context.Context, e *env, k *checks, note func(string, string, error) bool, name string, now time.Time, spot bool, vr *state.VerifyReport, read *int) bool {
 	r, err := verify.New(e.c, name)
 	if err != nil {
 		return note("repo "+name, "", err)
@@ -83,7 +84,7 @@ func verifyRepo(ctx context.Context, e *env, k *checks, note func(string, string
 	if !note("repo "+name+" unlock", "no stale locks", r.Engine.Unlock(ctx)) {
 		return false
 	}
-	rb, _, err := readBack(ctx, e.c, r, now)
+	rb, _, err := readBack(ctx, e.c, r, now, spot)
 	if rb != nil {
 		*read++
 		addReadBack(vr, rb)
@@ -93,7 +94,7 @@ func verifyRepo(ctx context.Context, e *env, k *checks, note func(string, string
 	}
 	detail := ""
 	if rb != nil {
-		detail = fmt.Sprintf("%d packs (%d bytes) and %d index/snapshot files match, %d packs unverified", rb.Packs, rb.Bytes, rb.Meta, rb.Unverified)
+		detail = fmt.Sprintf("%d packs (%d bytes) and %d index/snapshot files match, %d packs unverified", rb.Packs, rb.Bytes, rb.Meta, rb.Unverified) + readBackNote(rb, spot)
 	}
 	if !note("repo "+name+" read-back", detail, err) {
 		return false
@@ -110,27 +111,28 @@ func verifyRepo(ctx context.Context, e *env, k *checks, note func(string, string
 	return note("repo "+name+" read-data "+label, fmt.Sprintf("passed, coverage age %d of %d weeks", weeks, t), errors.Join(err, cerr))
 }
 
-// readBack reads back what reached repo r: the budgeted seed sweep until every
-// tranche landed and one read-back left nothing unverified (seed-complete),
-// then every unverified pack. seeded is whether every tranche landed.
-func readBack(ctx context.Context, c *config.Config, r *verify.Repo, now time.Time) (rb *verify.ReadBackResult, seeded bool, err error) {
+// readBack reads back what reached repo r, until the seed window ends: with
+// spot only a few of the last uploads (uploading comes first while a set
+// seeds), else every unverified pack. seeded is whether every tranche of the
+// repo's sets landed.
+func readBack(ctx context.Context, c *config.Config, r *verify.Repo, now time.Time, spot bool) (rb *verify.ReadBackResult, seeded bool, err error) {
 	if seeded, err = setsSeeded(c, r.Name); err != nil {
 		return nil, false, err
 	}
-	swept := false
-	if seeded {
-		swept, err = r.Swept()
-	} else {
-		err = r.ClearSwept()
-	}
-	if err != nil {
-		return nil, seeded, err
-	}
-	rb, err = r.ReadBack(ctx, !swept, now)
-	if err == nil && seeded && !swept && rb.Unverified == 0 {
-		err = r.MarkSwept()
-	}
+	until, _ := schedule.WindowEnd(now, c) // the next run needs the lock; an unreadable schedule sets no limit
+	rb, err = r.ReadBack(ctx, spot, until, now)
 	return rb, seeded, err
+}
+
+// readBackNote says why a read-back left packs unread on purpose.
+func readBackNote(rb *verify.ReadBackResult, spot bool) string {
+	switch {
+	case rb.Cut:
+		return "; the window ended, the rest waits for the next run"
+	case spot && rb.Unverified > 0:
+		return "; spot check, the rest waits for the seed uploads to end"
+	}
+	return ""
 }
 
 // setsSeeded reports whether every tranche of repo's sets has landed (seed.Store.Complete).

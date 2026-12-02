@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -99,11 +100,11 @@ func TestIntegration(t *testing.T) {
 	randFile(t, filepath.Join(src, "dir", "caf\xe9.txt"), 10) // a Latin-1 name, not UTF-8
 	backup(t, e, src)
 
-	res, err := r.ReadBack(ctx, false, time.Now())
+	res, err := r.ReadBack(ctx, false, time.Time{}, time.Now())
 	if err != nil || res.Packs < 2 || res.Meta < 2 || res.Unverified != 0 || len(res.Mismatches) != 0 {
 		t.Fatalf("read-back = %+v, %v", res, err)
 	}
-	if res, err := r.ReadBack(ctx, false, time.Now()); err != nil || res.Packs != 0 || res.Meta != 0 {
+	if res, err := r.ReadBack(ctx, false, time.Time{}, time.Now()); err != nil || res.Packs != 0 || res.Meta != 0 {
 		t.Fatalf("second read-back re-read packs or index/snapshot files: %+v, %v", res, err)
 	}
 	if done, err := r.SeedComplete(ctx); err != nil || !done {
@@ -157,14 +158,20 @@ func TestIntegration(t *testing.T) {
 		t.Fatalf("escrow differs: %v", err)
 	}
 
-	// seed sweep: a 1-byte budget still reads back the oldest pack
-	randFile(t, filepath.Join(src, "new.bin"), 2<<20)
-	randFile(t, filepath.Join(src, "dir", "new2"), 5000)
-	backup(t, e, src)
-	r.Verify.SeedDailyGB = "0.000000001"
-	res, err = r.ReadBack(ctx, true, time.Now())
-	if err != nil || res.Packs != 1 || res.Unverified < 1 {
-		t.Fatalf("seed read-back = %+v, %v", res, err)
+	// seed sample: a few of the newest packs; the rest wait for the full read-back
+	for i := range 5 {
+		randFile(t, filepath.Join(src, "new.bin"), 2<<20)
+		randFile(t, filepath.Join(src, "dir", "new"+strconv.Itoa(i)), 5000)
+		backup(t, e, src)
+	}
+	res, err = r.ReadBack(ctx, true, time.Time{}, time.Now())
+	if err != nil || res.Packs != spotPacks || res.Unverified < 1 {
+		t.Fatalf("seed sample = %+v, %v", res, err)
+	}
+	// a read-back past its deadline reads nothing more and is no failure
+	cut, err := r.ReadBack(ctx, false, time.Now().Add(-time.Second), time.Now())
+	if err != nil || !cut.Cut || cut.Packs != 0 || cut.Unverified != res.Unverified {
+		t.Fatalf("read-back past its deadline = %+v, %v", cut, err)
 	}
 	if done, _ := r.SeedComplete(ctx); done {
 		t.Fatal("seed complete with unverified packs")
@@ -191,7 +198,7 @@ func TestIntegration(t *testing.T) {
 		}
 	}
 	before, _ := os.ReadFile(r.verifiedPath())
-	res, err = r.ReadBack(ctx, false, time.Now().Add(5*week))
+	res, err = r.ReadBack(ctx, false, time.Time{}, time.Now().Add(5*week))
 	if !errors.Is(err, errMismatch) || !Critical(err) || exitcode.Code(err) != exitcode.Fail || !errors.Is(err, errLag) {
 		t.Fatalf("corrupt packs: %v, want critical errMismatch and errLag", err)
 	}
@@ -249,17 +256,5 @@ func TestRotateReadsRemote(t *testing.T) {
 	r.Verify.FullRead = []string{"crit"}
 	if label, err := r.Rotate(ctx, time.Now()); err == nil {
 		t.Fatalf("rotate %s passed over a tree pack corrupted on the remote", label)
-	}
-}
-
-// TestAutoBudgetIdleWeek: with seed_daily_gb = "auto" and nothing uploaded for
-// a week the average is 0; the read-back then reads the whole backlog.
-func TestAutoBudgetIdleWeek(t *testing.T) {
-	r, e, c, _ := setup(t)
-	randFile(t, filepath.Join(c.Sets[0].Paths[0], "a.bin"), 1<<20)
-	backup(t, e, c.Sets[0].Paths[0])
-	res, err := r.ReadBack(context.Background(), true, time.Now().Add(8*24*time.Hour))
-	if err != nil || res.Packs < 2 || res.Unverified != 0 {
-		t.Fatalf("read-back = %+v, %v; want every pack read", res, err)
 	}
 }

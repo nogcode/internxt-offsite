@@ -13,11 +13,6 @@ func TestValidateVerify(t *testing.T) {
 		want string // substring of the error; "" means valid
 	}{
 		{"defaults", func(*Verify) {}, ""},
-		{"fixed budget", func(v *Verify) { v.SeedDailyGB = "50.5" }, ""},
-		{"bad budget", func(v *Verify) { v.SeedDailyGB = "lots" }, "verify.seed_daily_gb: must be"},
-		{"zero budget", func(v *Verify) { v.SeedDailyGB = "0" }, "verify.seed_daily_gb: must be"},
-		{"negative budget", func(v *Verify) { v.SeedDailyGB = "-1" }, "verify.seed_daily_gb: must be"},
-		{"NaN budget", func(v *Verify) { v.SeedDailyGB = "NaN" }, "verify.seed_daily_gb: must be"},
 		{"zero lag", func(v *Verify) { v.SeedLagWeeks = 0 }, "verify.seed_lag_weeks"},
 		{"T 1", func(v *Verify) { v.SubsetT = 1 }, ""},
 		{"T 256", func(v *Verify) { v.SubsetT = 256 }, ""},
@@ -41,21 +36,13 @@ func TestValidateVerify(t *testing.T) {
 	}
 }
 
-func TestSeedDailyBytes(t *testing.T) {
-	for in, want := range map[string]int64{"auto": 0, "1": 1e9, "0.5": 5e8, "120": 120e9} {
-		if got, err := (Verify{SeedDailyGB: in}).SeedDailyBytes(); err != nil || got != want {
-			t.Errorf("%q -> %d, %v; want %d", in, got, err, want)
-		}
-	}
-}
-
 func TestLoadVerify(t *testing.T) {
-	c, err := Load(write(t, valid+"\n[verify]\nseed_daily_gb = \"40\"\nsubset_t = 104\nfull_read = [\"crit\"]\n"))
+	c, err := Load(write(t, valid+"\n[verify]\nseed_lag_weeks = 6\nsubset_t = 104\nfull_read = [\"crit\"]\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := defaultVerify()
-	want.SeedDailyGB, want.SubsetT, want.FullRead = "40", 104, []string{"crit"}
+	want.SeedLagWeeks, want.SubsetT, want.FullRead = 6, 104, []string{"crit"}
 	if !reflect.DeepEqual(c.Verify, want) {
 		t.Errorf("verify = %+v, want %+v", c.Verify, want)
 	}

@@ -217,13 +217,19 @@ nohup $BASE/bin/internxt-offsite run > "$BASE/logs/first-run.txt" 2>&1 &
 | `FAIL  quota: P% of the plan used: no new seed tranches` | quota above 85 % (exit 12) |
 | `SKIP  set X: quota U of L GiB used, tranche k/N of about T GiB would reach P% (above 85%); next run` | the tranche would go past 85 %; continues on the next run |
 | `OK    repo R read-back: ... packs unverified` | read-back of what was uploaded |
+| `...; spot check, the rest waits for the seed uploads to end` | while a set seeds, only 8 packs of the last day's uploads are read back |
+| `...; the window ended, the rest waits for the next run` | the read-back stopped at 03:30 and goes on in the next run |
 
 ### 4.5 How the seed progresses
 
 - Each set is split into tranches of about `seed.tranche_target` hours at the measured speed.
   Each tranche leaves a `seed-partial` snapshot; the last one, `seed-complete`.
-- Every night: first the incrementals of what is already admitted, then tranches until the
+- Uploading comes first. Every night: the incrementals of what is already admitted, a spot
+  check (8 random packs of the last day's uploads, read back), then tranches until the
   window closes (03:30, one hour before the next run). Order: `order` and name.
+- When nothing is left to upload (every tranche landed, or the quota gate), the rest of each
+  window reads back every pack not yet verified, oldest first, and stops at 03:30. A seed that
+  uploads for longer than `verify.seed_lag_weeks` alerts until its read-back catches up: raise it for that time.
 - A tranche need not fit in what is left of the window: it starts with 30 min or more left,
   the window end cuts it and the next run goes on with it. So `seed.tranche_target` sets how
   often a snapshot lands, not how much is uploaded per day.
@@ -366,7 +372,7 @@ in `logs/tick.log`; `/13` on the `tripwire` check; `FAIL  tripwire: deletes bloc
 
 | Verification | When | What it checks | Correct output |
 |---|---|---|---|
-| read-back | every `run` (seed: with a daily budget) | sha256 of each new pack against its name | `OK    repo R read-back: N packs and M index/snapshot files match, K packs unverified` |
+| read-back | every `run` (seed: a spot check, then everything once the uploads end) | sha256 of each new pack against its name | `OK    repo R read-back: N packs and M index/snapshot files match, K packs unverified` |
 | check | every `run` after the seed; every `verify` | restic structure | `OK    repo R check: structure consistent` |
 | weekly verify | Sundays 06:00 | read-back, check and subset `n/T` | `read-data n/T: passed, coverage age X of T weeks` |
 | drill | `maintenance` or by hand | restores a sample to `restore/` and compares it with the source | `OK    drill set X: ... N files equal the source` |
