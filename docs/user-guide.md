@@ -43,7 +43,8 @@ make build                                                   # in the repo: bin/
 ```
 
 Instead of `make build`, a release binary (`internxt-offsite-linux-amd64`, or `-arm64`) will do
-if it first passes `sha256sum -c SHA256SUMS --ignore-missing`.
+if it first passes `sha256sum -c SHA256SUMS --ignore-missing` and
+`gh attestation verify internxt-offsite-linux-amd64 --repo nogcode/internxt-offsite`.
 
 `install` is idempotent:
 
