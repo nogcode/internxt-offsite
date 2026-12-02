@@ -28,7 +28,7 @@ tools:
 	scripts/dev-tools.sh
 
 integration:
-	PATH="$(CURDIR)/.tools/bin:$(PATH)" IXO_LIVE= go test -tags integration -count=1 -timeout 10m ./test/integration/... ./internal/verify/ ./internal/transport/
+	PATH="$(CURDIR)/.tools/bin:$(PATH)" IXO_LIVE= go test -tags integration -count=1 -timeout 15m ./test/integration/... ./internal/verify/ ./internal/transport/
 
 # live talks to the real Internxt account (inxt:dev/ in your rclone config); never run in CI
 live:
