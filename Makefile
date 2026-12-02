@@ -2,6 +2,8 @@ LDFLAGS := -s -w
 GOBUILD := CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)"
 GOLANGCI_LINT := github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.9.0
+ACTIONLINT := github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+ZIZMOR := ghcr.io/zizmorcore/zizmor:1.33.1@sha256:ecd3ffe6158de1322e05a044ed43749bee12b1dccb7e1a7859bc6ac4b2a1c516
 
 .PHONY: build build-arm64 test test-umask lint vuln tools integration live
 
@@ -20,6 +22,8 @@ test-umask:
 
 lint:
 	go run $(GOLANGCI_LINT) run
+	go run $(ACTIONLINT)
+	docker run --rm --network none -v "$(CURDIR):/repo:ro" -w /repo $(ZIZMOR) --offline --no-progress .
 
 vuln:
 	go run $(GOVULNCHECK) ./...
