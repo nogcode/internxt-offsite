@@ -151,7 +151,7 @@ go back. In the main menu, `Esc` only moves the cursor to `Quit without saving`.
 | `repos.crit` / `repos.main` | `offsite/restic-crit` / `offsite/restic-main` | two repos, one password |
 | `bandwidth.timetable` | `"00:00,25M"` | cap; `[Day-]HH:MM,RATE` entries (`Mon`…`Sun`) separated by spaces, `M` = MiB/s, `upload:download` |
 | `bandwidth.connections` | `4` | default; if 429s show up, lower it to 2 |
-| `seed.tranche_target` | `"20h"` | size of each seed tranche |
+| `seed.tranche_target` | `"20h"` | upload time of each seed tranche at the measured speed; each one leaves a snapshot |
 | `retention.default` | 14 / 4 / 12 / 2 | daily / weekly / monthly / yearly |
 | `[[set]] photos` | repo `main`, order 2, `btrfs`, sanity | hooks commented out |
 | `notify` | `healthchecks`, `secrets/hc.url`, `exit-code` | the only payload allowed |
@@ -191,7 +191,7 @@ $BASE/bin/internxt-offsite init main
 
 ### 4.3 First backup
 
-- Measured on the NAS with 64 MiB packs: 16-17 MB/s. New repos use 128 MiB, ~1.6x faster in the 2026-11-28 bench; write down the real speed of your seed.
+- Measured on a NAS on 2026-12-02 (128 MiB packs, no cap, one large random file): about 30 MB/s up, limited by Internxt, and 75 MB/s down, the whole of a 600 Mbit/s line (`docs/manual-tests.md` §4). The default cap `25M` holds both at 26 MB/s. Many small files upload slower: write down the real speed of your seed.
 - Wait for the 04:30 `tick` (task from section 5), or start it by hand (no daily ping, same window until 03:30).
   Without `nohup`, closing the terminal or losing ssh stops the `run` like Ctrl-C (post_hook, Btrfs snapshot deleted, report, no restic lock left),
   but what was uploaded since the last index save (up to about 10 min; all of it if the tranche had run for less) stays orphaned until the next prune.
@@ -233,6 +233,8 @@ nohup $BASE/bin/internxt-offsite run > "$BASE/logs/first-run.txt" 2>&1 &
 - A tranche need not fit in what is left of the window: it starts with 30 min or more left,
   the window end cuts it and the next run goes on with it. So `seed.tranche_target` sets how
   often a snapshot lands, not how much is uploaded per day.
+- `bandwidth.timetable` also caps the read-back's download: `"00:00,25M:off"` caps only the upload
+  (measured: reading back at 75 MB/s instead of 26).
 - Quota > 85 %: no new tranches. > 95 %: only the repo of the first set in order.
   Before each tranche the quota is read again: if used space plus the tranche goes past 85 %, the seed continues on the next run.
 - A cut leaves orphaned what was uploaded since the last index save (about 10 min); `status` adds it up.
@@ -262,7 +264,7 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /srv/internxt-
 
 | Action | When (`[schedule]` defaults) | What it does |
 |---|---|---|
-| `run` | `30 4 * * *`: daily at 04:30 | incrementals and seed tranches until 03:30 |
+| `run` | `30 4 * * *`: daily at 04:30 | incrementals, read-back and check; while seeding, tranches until 03:30 |
 | `verify` | `0 6 * * 0`: Sundays at 06:00 | read-back, check and weekly subset (section 9) |
 | `maintenance` | `0 7 * * 0` and day ≤ 7: first Sunday at 07:00 | forget, prune and drill; never during the seed |
 
@@ -287,7 +289,7 @@ Exit 14 if the last failure was a login one; 10 otherwise.
 
 | Check | Period / grace | Ping | Alerts if |
 |---|---|---|---|
-| `daily` | 1 d / 6 h (30 h during the seed: its `run` lasts almost a day) | start and result of `run` from `tick` | result other than 0, or no ping arrives |
+| `daily` | 1 d / 6 h (30 h during the seed and until `unverified packs: 0`: its `run` lasts almost a day) | start and result of `run` from `tick` | result other than 0, or no ping arrives |
 | `seed` | 1 d (suggested) / 4 d | each tranche; after the seed, each backup that creates a snapshot | 4 days without a ping |
 | `verify` | 7 d / 2 d | start and result of the weekly verification | check or read-back error, subset behind schedule |
 | `monthly` | 31 d / 7 d | start and result of `maintenance` | forget, prune or drill with an error, or not run |

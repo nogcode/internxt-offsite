@@ -18,7 +18,11 @@ Blocks 1-3 were run before the seed order changed (2026-12-02: uploads first, a 
 the read-back of everything in the same `run` once nothing is left to upload); in 2.4 the first
 `run` now ends with `0 packs unverified`. Not run again by hand since.
 
-Not tested: real Internxt errors (wrong 2FA, expired session, 402, account full 420)
+Speeds, the upload path and a login during a run were measured against real Internxt on
+2026-12-01 and 2026-12-02 (§4).
+
+Not tested: the seed order of 2026-12-02 against real Internxt (only with the local remote of the
+integration tests), real Internxt errors (wrong 2FA, expired session, 402, account full 420)
 and, on the NAS, the task scheduler task, Healthchecks and `docker compose up -d` on
 restored data (§3).
 
@@ -28,7 +32,7 @@ restored data (§3).
 make test          # unit tests with -race
 make test-umask    # the same under umask 002 and 077
 make lint
-make integration   # about 4 min, simulated local remote
+make integration   # about 7 min, simulated local remote
 ```
 
 ## 2. Manual test with the real account (laptop, about 20 min)
@@ -186,3 +190,77 @@ Pending:
    and run `docker compose up -d`. If the container cannot read its data, fix the
    SMACK label before taking the runbook as good.
 2. The task scheduler task (guide §5) and Healthchecks (guide §6).
+
+## 4. Measurements against real Internxt (2026-12-01 and 2026-12-02)
+
+Run with restic 0.19.1, rclone 1.76.0 and the tool's own rclone settings (`--tpslimit 3`, 4
+connections, 128 MiB packs), on random data under the account's test folders. Everything was
+deleted at the end.
+
+### 4.1 Login while a run uploads
+
+Laptop, 300 MB capped at 1 MiB/s. Two minutes into a 7 min `run`, `config` › `Internxt login`
+with a 2FA code.
+
+| Check | Result |
+|---|---|
+| The `run` in progress | went on for 4.5 min and ended with exit 0 |
+| `doctor` afterwards | all `OK`, `login: inxt: lists` |
+| `verify` afterwards | exit 0 |
+| `secrets/rclone.conf` | rewritten 40 times in 9 min, before and after the login |
+
+What it means: a new login does not disturb a run that is uploading, so the wizard needs no lock
+against it. rclone rewrites its config file all the time, so comparing that file before and after
+proves nothing. Not covered: a token renewal in the middle of a run, and two writes of the file at
+the same instant.
+
+### 4.2 How a pack is uploaded
+
+| Check | Result |
+|---|---|
+| 128 MiB file, rclone defaults | multipart: 5 parts (4 of 30 MiB and 1 of 8 MiB) |
+| 64 MiB file, rclone defaults | one request |
+| 140 MiB file with `--internxt-upload-cutoff 256M` | one request, accepted, sha256 equal after download |
+| restic backup with that option | no multipart upload in rclone's log; without it, one per pack |
+
+What it means: rclone's Internxt backend uploads every file of 100 MiB or more in parts, so every
+128 MiB pack took that path. One report (internxt/cli#313, not confirmed by Internxt) describes
+multipart objects stored with the right size and the wrong content. The tool now passes the option
+and each pack goes up in one request.
+
+### 4.3 Speeds
+
+| Where | Upload, one request | Upload, multipart | Read-back download |
+|---|---|---|---|
+| Laptop on WiFi, 4 × 2 GiB | 25.5 and 26.6 MB/s | 26.4 and 27.2 MB/s | 36 MB/s (9.2 GB in 255 s) |
+| NAS on a wired 600 Mbit/s line, 4 × 5 GiB | 29.5 and 29.8 MB/s | 28.9 and 30.2 MB/s | 74.6 MB/s (21.5 GB in 288 s) |
+
+No bandwidth cap in either. The download is the read-back's own command
+(`rclone hashsum sha256 --download --checkers 4`).
+
+What it means:
+
+- Uploading a pack in one request costs no speed: the two modes differ less than two equal runs do.
+- The upload is limited by Internxt, at about 30 MB/s whatever the line; the download takes the whole line.
+- The default cap `25M` holds both at 26 MB/s, so reading everything back takes as long as uploading
+  it. `"00:00,25M:off"` caps only the upload.
+- These are best-case figures: one large random file. Many small files upload slower.
+
+### 4.4 Integrity
+
+All 240 packs of the two benches were downloaded and hashed (76 from the laptop, 164 from the NAS;
+224 of them of 100 MiB or more, about half uploaded by each path): every sha256 equals its name.
+
+What it means: no corruption was seen. That only bounds the failure rate below about 1 pack in 80
+(none in 240, at 95 %); it does not show that uploads never fail, which is why every pack is still
+read back.
+
+### 4.5 What the speeds mean for the seed
+
+Until 2026-12-02 each run read back the 7-day average of the uploads before its tranches, with no
+time limit, and a tranche started only if it fitted the rest of the window. With download and
+upload at the same speed that left room for a 20 h tranche on about 2 days of 7.
+
+With the order of 2026-12-02 (uploads first, a spot check, everything read back when nothing is
+left to upload), 10 TB at the capped 26 MB/s take about 5 days to upload and 5 more to read back,
+or under 2 days to read back with `25M:off`. These are sums from the measured speeds, not a real seed.
