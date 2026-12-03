@@ -1,5 +1,8 @@
 version: "2"
 
+run:
+  build-tags: [integration] # or the integration tests are never linted
+
 linters:
   default: none
   enable:

@@ -23,7 +23,7 @@ func TestTickNotify(t *testing.T) {
 	x, base, src, _ := runSetup(t)
 	var mu sync.Mutex
 	var pings []string // "<path>?<query> <body>"
-	hc := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	hc := httptest.NewTLSServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		mu.Lock()
 		pings = append(pings, r.Method+" "+r.URL.Path+"?"+r.URL.RawQuery+" "+string(b))

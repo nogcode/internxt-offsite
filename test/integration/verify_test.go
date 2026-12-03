@@ -182,7 +182,7 @@ func TestVerifyCLI(t *testing.T) {
 func vfyReadBack(t *testing.T, v vfy) {
 	t.Helper()
 	var ids strings.Builder
-	_ = filepath.WalkDir(filepath.Join(v.remote, "offsite", "restic-crit", "data"), func(p string, d os.DirEntry, err error) error {
+	_ = filepath.WalkDir(filepath.Join(v.remote, "offsite", "restic-crit", "data"), func(_ string, d os.DirEntry, err error) error {
 		if err == nil && d.Type().IsRegular() {
 			ids.WriteString(d.Name() + "\n")
 		}
