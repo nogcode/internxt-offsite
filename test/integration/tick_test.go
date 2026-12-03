@@ -19,6 +19,7 @@ import (
 // the code as the only body, plus the tripwire and seed checks, and no ping
 // carries a set name or a path.
 func TestTickNotify(t *testing.T) {
+	t.Parallel()
 	x, base, src, _ := runSetup(t)
 	var mu sync.Mutex
 	var pings []string // "<path>?<query> <body>"

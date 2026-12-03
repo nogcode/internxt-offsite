@@ -143,6 +143,7 @@ func engCompare(t *testing.T, src, dst string) {
 }
 
 func TestEngine(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	e, base := engSetup(t)
 

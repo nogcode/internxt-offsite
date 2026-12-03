@@ -150,6 +150,7 @@ func runHooksLog(t *testing.T, base string) string {
 }
 
 func TestRun(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	x, base, src, _ := runSetup(t)
 	state := filepath.Join(base, "state")
@@ -292,6 +293,7 @@ func runWaitFor(t *testing.T, path, want string) {
 
 // TestRunHangup: a closed terminal (SIGHUP) stops a run like Ctrl-C; under nohup the run goes on.
 func TestRunHangup(t *testing.T) {
+	t.Parallel()
 	if signal.Ignored(syscall.SIGHUP) {
 		t.Skip("SIGHUP is ignored in this test process (nohup): the default case cannot be shown")
 	}
@@ -362,6 +364,7 @@ func TestRunHangup(t *testing.T) {
 // and the terminal died) the run is not killed by SIGPIPE: it ends by itself
 // and leaves its report.
 func TestRunDeadPipe(t *testing.T) {
+	t.Parallel()
 	x, base, _, _ := runSetup(t)
 	for _, r := range []string{"crit", "main"} {
 		code, out := x.run("init", r)

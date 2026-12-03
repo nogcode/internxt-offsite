@@ -87,6 +87,11 @@ func seedState(t *testing.T, base string) seed.State {
 	return st
 }
 
+// seedFast lifts cfg's 1 MiB/s cap, which only exists to make a tranche last long enough to be cut.
+func seedFast(cfg string) string {
+	return strings.Replace(cfg, `timetable = "1M"`, `timetable = "100M"`, 1)
+}
+
 // seedTick starts a tick; at fires once when a line containing marker appears.
 // It returns the exit code and the output.
 func seedTick(t *testing.T, x *runCLI, marker string, at func()) (int, string) {
@@ -153,6 +158,7 @@ func seedDropCut(t *testing.T, remote string) {
 // the remote and the network mid-tranche; the next due tick (next slot, or the
 // scheduler's retry) resumes, and the final snapshot restores to the source.
 func TestSeed(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	x, base, src, remote := runSetup(t)
 	runWrite(t, x.cfg, seedConfig(base, src), 0o600)
@@ -228,6 +234,7 @@ func TestSeed(t *testing.T) {
 	code, out = seedTick(t, x, "", nil)
 	runExpect(t, "final tick", code, out, 0, "OK    set big: snapshot", "OK    repo main read-back", "OK    repo main check")
 
+	runWrite(t, x.cfg, seedFast(seedConfig(base, src)), 0o600) // nothing is cut any more: restore at full speed
 	c, err := config.Load(x.cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -253,6 +260,7 @@ func TestSeed(t *testing.T) {
 // TestSeedQuota: the plan's used space grows while tranche 1 uploads; the quota
 // read before tranche 2 refuses it and the seed waits for the next run.
 func TestSeedQuota(t *testing.T) {
+	t.Parallel()
 	x, base, src, _ := runSetup(t)
 	runWrite(t, x.cfg, seedConfig(base, src), 0o600)
 	for i := range 4 {
@@ -277,6 +285,7 @@ func TestSeedQuota(t *testing.T) {
 // without reading, so status counts that tranche's packs as unverified, not the
 // count from before the uploads.
 func TestSeedCutCount(t *testing.T) {
+	t.Parallel()
 	x, base, src, _ := runSetup(t)
 	runWrite(t, x.cfg, seedConfig(base, src), 0o600)
 	dir := filepath.Join(src, "seed", "data", "d0")
@@ -310,6 +319,7 @@ func TestSeedCutCount(t *testing.T) {
 // plan; the incremental refuses instead of uploading it whole outside the
 // seed window, until the owner deletes the plan and a run replans.
 func TestSeedNewPath(t *testing.T) {
+	t.Parallel()
 	x, base, src, _ := runSetup(t)
 	runWrite(t, x.cfg, seedConfig(base, src), 0o600)
 	data, more := filepath.Join(src, "seed", "data"), filepath.Join(src, "seed", "more")
@@ -329,7 +339,8 @@ func TestSeedNewPath(t *testing.T) {
 	engFault(t, base, "about", "")
 
 	engWriteTree(t, more, map[string]int{"m": 6 << 20})
-	runWrite(t, x.cfg, strings.Replace(seedConfig(base, src), fmt.Sprintf("paths = [%q]", data), fmt.Sprintf("paths = [%q, %q]", data, more), 1), 0o600)
+	cfg := strings.Replace(seedConfig(base, src), fmt.Sprintf("paths = [%q]", data), fmt.Sprintf("paths = [%q, %q]", data, more), 1)
+	runWrite(t, x.cfg, cfg, 0o600)
 	code, out = x.run("run")
 	runExpect(t, "run with a new path", code, out, 3, "FAIL  set big: seed plan big: built for paths", "to replan")
 	if strings.Contains(out, "OK    set big: snapshot") {
@@ -340,6 +351,8 @@ func TestSeedNewPath(t *testing.T) {
 	if err := os.Remove(filepath.Join(base, "state", "seed", "big.plan")); err != nil {
 		t.Fatal(err)
 	}
+	// nothing is cut any more: the replanned seed and its read-back go at full speed
+	runWrite(t, x.cfg, seedFast(cfg), 0o600)
 	x.run("run") // the incremental still fails (no plan, k from the old one) and the seed replans
 	if st := seedState(t, base); st.K != st.N || st.N == 0 {
 		t.Fatalf("seed state after the replan %+v, want a complete new plan", st)
