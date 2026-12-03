@@ -32,7 +32,7 @@ session, 402, account full 420) and, on the NAS, the task scheduler task, Health
 make test          # unit tests with -race
 make test-umask    # the same under umask 002 and 077
 make lint
-make integration   # about 7 min, simulated local remote
+make integration   # about 3 min, simulated local remote
 ```
 
 ## 2. Manual test with the real account (laptop, about 20 min)

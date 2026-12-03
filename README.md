@@ -55,7 +55,7 @@ make build         # bin/internxt-offsite (and the linux/arm64 build)
 make test          # unit tests, with -race
 make test-umask    # the same under umask 002 and 077
 make tools         # pinned restic and rclone into .tools/bin
-make integration   # about 7 min, never cached; needs make tools
+make integration   # about 3 min, never cached; needs make tools
 make live          # optional: IXO_LIVE=1 against the real account, see below
 ```
 
