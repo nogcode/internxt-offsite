@@ -192,6 +192,26 @@ func TestSnapshotsAndList(t *testing.T) {
 	}
 }
 
+func TestLs(t *testing.T) {
+	e, dir := fake(t)
+	// restic 0.19.1: the snapshot, the listed dir itself, then its entries
+	out := `{"id":"ab","paths":["/src"],"message_type":"snapshot","struct_type":"snapshot"}
+{"name":"a","type":"dir","path":"/src/a","mtime":"2026-12-05T23:43:21.8+01:00","message_type":"node","struct_type":"node"}
+{"name":"f1.txt","type":"file","path":"/src/a/f1.txt","size":4,"mtime":"2026-12-05T23:43:21.8+01:00","message_type":"node","struct_type":"node"}
+{"name":"sub","type":"dir","path":"/src/a/sub","mtime":"2026-12-05T23:43:21.8+01:00","message_type":"node","struct_type":"node"}
+`
+	if err := os.WriteFile(filepath.Join(dir, "stdout"), []byte(out), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	n, err := e.Ls(context.Background(), "ab", "/src/a")
+	if err != nil || len(n) != 2 || n[0].Name != "f1.txt" || n[0].Size != 4 || n[0].MTime.Minute() != 43 || n[1].Type != "dir" || n[1].Path != "/src/a/sub" {
+		t.Fatalf("ls = %+v, %v", n, err)
+	}
+	if got, want := readLines(t, filepath.Join(dir, "args")), e.args(false, "ls", "--json", "--", "ab", "/src/a"); !slices.Equal(got, want) {
+		t.Errorf("argv = %q, want %q", got, want)
+	}
+}
+
 // quotaFull is restic 0.19.1 over rclone 1.76.0 on a full Internxt account, derived from Internxt's server code, not captured live.
 const quotaFull = `rclone: 2026/11/30 02:14:07 ERROR : data/3f/3f9a0c5be1d2: Post request put error: failed to start upload: start upload: Max space used (status 420)
 Save(<data/3f9a0c5be1>) returned error, retrying after 720.3ms: unexpected HTTP response (500): 500 Internal Server Error

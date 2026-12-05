@@ -356,6 +356,33 @@ func escapePattern(path string) string {
 	return strings.NewReplacer(`\`, `\\`, `*`, `\*`, `?`, `\?`, `[`, `\[`).Replace(path)
 }
 
+// Node is an entry of a snapshot's tree, as restic ls --json prints it.
+type Node struct {
+	Name  string    `json:"name"`
+	Type  string    `json:"type"` // "dir", "file", "symlink", ...
+	Path  string    `json:"path"`
+	Size  int64     `json:"size"`
+	MTime time.Time `json:"mtime"`
+}
+
+// Ls lists the entries directly below dir (a clean absolute path) in snapshot.
+func (e *Engine) Ls(ctx context.Context, snapshot, dir string) ([]Node, error) {
+	var nodes []Node
+	out := &Lines{Fn: func(l []byte) error {
+		var n struct {
+			Node
+			Kind string `json:"message_type"`
+		}
+		// restic prints the snapshot, then dir itself, then its entries
+		if json.Unmarshal(l, &n) == nil && n.Kind == "node" && n.Path != dir {
+			nodes = append(nodes, n.Node)
+		}
+		return nil
+	}}
+	err := e.run(ctx, false, out, "ls", "--json", "--", snapshot, dir)
+	return nodes, err
+}
+
 // Check runs restic check with args (e.g. --read-data-subset) and returns its stdout.
 func (e *Engine) Check(ctx context.Context, args ...string) ([]byte, error) {
 	return e.output(ctx, false, append([]string{"check"}, args...)...)
