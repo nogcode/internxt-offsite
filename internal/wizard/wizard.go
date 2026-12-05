@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -43,6 +44,7 @@ type wiz struct {
 	out    io.Writer
 	c      *config.Config
 	launch func(rclone, conf, stdin string, args ...string) error
+	restic atomic.Bool // Restore: a restic call is running
 }
 
 const (

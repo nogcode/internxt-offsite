@@ -335,7 +335,7 @@ seed https://hc-ping.com/<uuid>
 
 ## 8. What protects the data
 
-- **Daily append-only.** `run`, `verify` and `drill` use `--append-only`: restic cannot
+- **Daily append-only.** `run`, `verify`, `drill` and `restore` use `--append-only`: restic cannot
   delete packs or snapshots (`forget` gets `403 Forbidden`). Only `forget` and `prune` delete; their `--dry-run` also goes through append-only.
 - **Deletes are permanent.** rclone deletes without a trash; Internxt's trash (30 days)
   only covers what is deleted from the web.
@@ -510,10 +510,26 @@ and the tripwire. Reports live in `logs/runs/` (last 200).
 
 ## 13. Restore
 
-The tool does not restore: `drill` only tests a sample. A real restore uses
-restic and rclone directly following `docs/dr-runbook.md` (and the kit's `RUNBOOK.txt`),
-with `--exclude-xattr 'security.*' --verify`. Loss of the NAS: the kit, one
-YubiKey, the Internxt credentials and any Linux are enough.
+On the NAS, `restore` is an interactive browser of the copies; run it at a terminal as the user of the tool:
+
+| Screen | Shows | Enter |
+|---|---|---|
+| Sets | the sets of the config | its versions |
+| Versions | the set's snapshots, newest first: local date, ID and tags (`seed-partial`: an unfinished seed, incomplete) | its folders |
+| Folder | `[restore this whole folder]`, subfolders, files with size and date | opens the subfolder, or asks to restore |
+| Confirmation | what, which version and where; `no` is preselected | `yes` restores |
+
+- Keys: ↑↓ or `j`/`k`, enter, esc/`q`/← to go back, Ctrl-C to leave.
+- It never writes over the live data: a restore goes to `restore/<set>-<UTC date>-<id>/<path in the snapshot>`
+  under `base_dir` (in a Btrfs set that path is `<vol>/.offsite-snap/<set>/<n>/…`). Copy it from there and delete it afterwards.
+- It restores with `--exclude-xattr 'security.*' --verify` through `--append-only`, and shows no progress.
+  An error ends it with its exit code (section 7); choosing the same item again resumes.
+- It holds the run lock while it is open, so a `tick` in that time skips: close it when done.
+- Only the sets of the config are listed.
+
+Loss of the NAS, or a restore on another machine: restic and rclone directly following
+`docs/dr-runbook.md` (and the kit's `RUNBOOK.txt`), with `--exclude-xattr 'security.*' --verify`.
+The kit, one YubiKey, the Internxt credentials and any Linux are enough.
 
 ## 14. Portability requirements (before the first seed)
 

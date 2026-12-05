@@ -13,7 +13,7 @@ scheduling, a deletion tripwire and dead-man alerts.
 
 Beta: used by its author on one NAS. Commands, configuration keys and
 output may still change between releases. Do a test restore yourself before you rely on
-it (`drill`, and `docs/dr-runbook.md`).
+it (`drill`, `restore`, and `docs/dr-runbook.md`).
 
 ## Requirements
 

@@ -196,6 +196,19 @@ func TestRun(t *testing.T) {
 		engCompare(t, filepath.Join(src, set), filepath.Join(target, src, set))
 	}
 
+	// the restore browser, scripted: set main, its newest version, photos/, a.jpg, yes
+	rc := x.cmd(x.cfg, "restore")
+	rc.Stdin = strings.NewReader("j\n" + "\n" + "j\n" + "j\n" + "j\n")
+	rout, err := rc.CombinedOutput()
+	if err != nil || !strings.Contains(string(rout), "Restored: ") {
+		t.Fatalf("restore: %v\n%s", err, rout)
+	}
+	got, _ := filepath.Glob(filepath.Join(base, "restore", "main-*", src, "main", "photos", "*"))
+	if len(got) != 1 || filepath.Base(got[0]) != "a.jpg" {
+		t.Fatalf("restore wrote %q, want only photos/a.jpg\n%s", got, rout)
+	}
+	engCompare(t, filepath.Join(src, "main", "photos", "a.jpg"), got[0])
+
 	// a failing pre hook and an empty source skip only their sets
 	runWrite(t, filepath.Join(state, "pre-fail"), "", 0o600)
 	code, out = x.run("run")

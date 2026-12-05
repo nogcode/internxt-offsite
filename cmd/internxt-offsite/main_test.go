@@ -112,7 +112,7 @@ func plantTree(t *testing.T, base string) string {
 
 // Every command that runs bin/ refuses a tree that fails checkTree before executing rclone.
 func TestRefusesUntrustedTree(t *testing.T) {
-	for _, cmd := range []string{"tick", "run", "verify", "forget", "prune", "init", "drill", "status", "escrow export"} {
+	for _, cmd := range []string{"tick", "run", "verify", "forget", "prune", "init", "drill", "restore", "status", "escrow export"} {
 		base := t.TempDir()
 		marker := plantTree(t, base)
 		var stderr bytes.Buffer
