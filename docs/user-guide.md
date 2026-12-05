@@ -525,6 +525,7 @@ On the NAS, `restore` is an interactive browser of the copies; run it at a termi
 - It restores with `--exclude-xattr 'security.*' --verify` through `--append-only`, and shows no progress.
   An error ends it with its exit code (section 7); choosing the same item again resumes.
 - It holds the run lock while it is open, so a `tick` in that time skips: close it when done.
+- Each screen is a read from Internxt (a restic start): about 10 s on a small repo.
 - Only the sets of the config are listed.
 
 Loss of the NAS, or a restore on another machine: restic and rclone directly following
