@@ -116,7 +116,7 @@ func TestProfiles(t *testing.T) {
 		{func() error { _, err := e.Prune(ctx); return err }, []string{"prune"}, true},
 		{func() error { _, err := e.Prune(ctx, "--dry-run"); return err }, []string{"prune", "--dry-run"}, false},
 		{func() error { _, err := e.Check(ctx, "--read-data-subset", "1%"); return err }, []string{"check", "--read-data-subset", "1%"}, false},
-		{func() error { return e.Restore(ctx, "abc", "/t", "/a", "/b") }, []string{"restore", "--target", "/t", "--exclude-xattr", "security.*", "--include", "/a", "--include", "/b", "--", "abc"}, false},
+		{func() error { return e.Restore(ctx, "abc", "/t", "/a", "/b[1]") }, []string{"restore", "--target", "/t", "--exclude-xattr", "security.*", "--verify", "--include", "/a", "--include", `/b\[1]`, "--", "abc"}, false},
 		{func() error { return e.Cat(ctx, &strings.Builder{}, "pack", "ff") }, []string{"cat", "pack", "ff"}, false},
 	}
 	for _, c := range calls {
@@ -333,5 +333,19 @@ func TestCancel(t *testing.T) {
 				t.Errorf("took %v", d)
 			}
 		})
+	}
+}
+
+func TestEscapePattern(t *testing.T) {
+	for in, want := range map[string]string{
+		"/a/b.jpg":        "/a/b.jpg",
+		"/a/[x]*?.jpg":    `/a/\[x]\*\?.jpg`,
+		`/a/back\slash`:   `/a/back\\slash`,
+		"/a/sp ace/ñ.md":  "/a/sp ace/ñ.md",
+		"/a/caf\xe9[.txt": "/a/caf\xe9\\[.txt", // Latin-1, not UTF-8: the bytes pass through
+	} {
+		if got := escapePattern(in); got != want {
+			t.Errorf("escapePattern(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

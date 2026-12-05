@@ -48,7 +48,6 @@ type sample struct {
 // the restored ones (restic restores the snapshot's mtime), and deletes the
 // scratch dir. Files are sampled from the live source, so ones that are not
 // in the snapshot count as skipped.
-// shortcut: engine.Restore has no --verify; the sha256 comparison with the source covers it for unchanged files. Add --verify to Engine.Restore when the integrators touch it.
 func (r *Repo) Drill(ctx context.Context, sets []config.Set) ([]DrillResult, error) {
 	// a fixed name no set can take (set names have no dot), so a drill killed hard leaves at most one sample behind
 	scratch := filepath.Join(r.BaseDir, "restore", ".drill")
@@ -112,7 +111,7 @@ func (r *Repo) drillSet(ctx context.Context, s config.Set, target string) (*Dril
 	}
 	include := make([]string, len(files))
 	for i, f := range files {
-		include[i] = escapePattern(f.restic)
+		include[i] = f.restic
 	}
 	if err := r.Engine.Restore(ctx, latest.ID, target, include...); err != nil {
 		return nil, err
@@ -208,12 +207,6 @@ func sampleFiles(ctx context.Context, roots [][2]string, n int, maxBytes int64) 
 		total += s.size
 		return false
 	}), nil
-}
-
-// escapePattern quotes restic pattern metacharacters so the include matches
-// only path. It works on bytes: a name that is not UTF-8 must pass through as it is.
-func escapePattern(path string) string {
-	return strings.NewReplacer(`\`, `\\`, `*`, `\*`, `?`, `\?`, `[`, `\[`).Replace(path)
 }
 
 // compareFile reports whether restored equals src. compared is false, and

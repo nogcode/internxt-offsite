@@ -339,14 +339,21 @@ func (e *Engine) Snapshots(ctx context.Context, args ...string) ([]Snapshot, err
 	return s, nil
 }
 
-// Restore restores snapshot into target, limited to include patterns when given.
+// Restore restores snapshot into target and reads back what it wrote (--verify),
+// limited to the include paths when given: files, or folders with all below them.
 func (e *Engine) Restore(ctx context.Context, snapshot, target string, include ...string) error {
 	// SMACK labels (security.SMACK64*), set by some NAS systems, make restore fail even as root
-	a := []string{"restore", "--target", target, "--exclude-xattr", "security.*"}
+	a := []string{"restore", "--target", target, "--exclude-xattr", "security.*", "--verify"}
 	for _, i := range include {
-		a = append(a, "--include", i)
+		a = append(a, "--include", escapePattern(i))
 	}
 	return e.run(ctx, false, io.Discard, append(a, "--", snapshot)...)
+}
+
+// escapePattern quotes restic pattern metacharacters so the include matches
+// only path. It works on bytes: a name that is not UTF-8 must pass through as it is.
+func escapePattern(path string) string {
+	return strings.NewReplacer(`\`, `\\`, `*`, `\*`, `?`, `\?`, `[`, `\[`).Replace(path)
 }
 
 // Check runs restic check with args (e.g. --read-data-subset) and returns its stdout.

@@ -383,7 +383,7 @@ in `logs/tick.log`; `/13` on the `tripwire` check; `FAIL  tripwire: deletes bloc
 
 - `CRIT`: a remote file does not match its name. It is corruption: do not run `forget` or `prune` until it is cleared up.
 - `verify.full_read` lists the repos that are read in full every week.
-- `drill` works by hand at any time; it restores with `--exclude-xattr 'security.*'` (the SMACK labels some NAS set make restic fail without it).
+- `drill` works by hand at any time; it restores with `--exclude-xattr 'security.*' --verify` (the SMACK labels some NAS set make restic fail without it).
 - No exported kit: `no escrow copy to compare: run escrow export`.
 - `FAIL  drill set X: nothing compared: N skipped; ...`: no file of the sample could be compared (all larger than `verify.drill_bytes`, changed since the snapshot, or empty source); the restore stays untested.
 
