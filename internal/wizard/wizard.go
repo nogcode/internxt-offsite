@@ -69,10 +69,8 @@ func Run(in io.Reader, out io.Writer, path string, launch func(rclone, conf, std
 	case err != nil:
 		fmt.Fprintf(out, "The current config has problems:\n%v\n", err)
 	}
-	w := &wiz{in: bufio.NewReader(in), tty: -1, out: out, c: c, launch: launch}
-	if f, ok := in.(*os.File); ok && term.IsTerminal(int(f.Fd())) { //nolint:gosec // fd fits int
-		w.tty = int(f.Fd()) //nolint:gosec // fd fits int
-	}
+	w := newWiz(in, out)
+	w.c, w.launch = c, launch
 	defer func() {
 		if r := recover(); r != nil {
 			a, ok := r.(abort)
@@ -509,6 +507,14 @@ func (w *wiz) setRepo(s *config.Set) {
 	}
 }
 
+func newWiz(in io.Reader, out io.Writer) *wiz {
+	w := &wiz{in: bufio.NewReader(in), tty: -1, out: out}
+	if f, ok := in.(*os.File); ok && term.IsTerminal(int(f.Fd())) { //nolint:gosec // fd fits int
+		w.tty = int(f.Fd()) //nolint:gosec // fd fits int
+	}
+	return w
+}
+
 // item is one form row; do edits it and returns true to close the form.
 type item struct {
 	label, value string
@@ -640,38 +646,45 @@ const (
 
 // pick shows title and rows with a cursor on cur, and returns the row chosen
 // with enter or space, or -1 for esc, q or ←. On a terminal it redraws itself
-// on each key and erases itself at the end; elsewhere it prints once.
-// shortcut: rows taller than the terminal break the redraw; scroll them if a menu grows past ~20 rows.
+// on each key, scrolls rows that do not fit its height and erases itself at
+// the end; elsewhere it prints once.
 func (w *wiz) pick(title string, rows []string, cur int) int {
-	eol, width := "\n", 0
+	eol, width, n := "\n", 0, len(rows) // n: rows shown
 	if w.tty >= 0 {
 		st, err := term.MakeRaw(w.tty)
 		if err != nil {
 			panic(abort{fmt.Errorf("terminal: %w", err)})
 		}
 		eol, width = "\r\n", 80
-		if c, _, err := term.GetSize(w.tty); err == nil && c > 1 {
+		if c, h, err := term.GetSize(w.tty); err == nil && c > 1 {
 			width = c - 1
+			n = min(n, max(h-3, 1)) // the title, the hint and the line the cursor ends on
 		}
 		fmt.Fprint(w.out, "\x1b[?25l") // hide the cursor
 		defer func() { fmt.Fprint(w.out, "\x1b[?25h"); _ = term.Restore(w.tty, st) }()
 	}
+	top := 0
 	draw := func() {
+		top = max(min(top, cur), cur-n+1) // the cursor stays among the rows shown
 		var b strings.Builder
-		b.WriteString(title + eol)
-		for i, r := range rows {
+		b.WriteString(clip(title, width) + eol)
+		for i, r := range rows[top : top+n] {
 			m := "  "
-			if i == cur {
+			if top+i == cur {
 				m = "› "
 			}
 			b.WriteString(clip(m+r, width) + eol)
 		}
-		b.WriteString(clip(hint, width) + eol)
+		h := hint
+		if n < len(rows) {
+			h = fmt.Sprintf("%d/%d · %s", cur+1, len(rows), hint)
+		}
+		b.WriteString(clip(h, width) + eol)
 		fmt.Fprint(w.out, b.String())
 	}
 	erase := func() {
 		if w.tty >= 0 {
-			fmt.Fprintf(w.out, "\x1b[%dA\x1b[J", len(rows)+2)
+			fmt.Fprintf(w.out, "\x1b[%dA\x1b[J", n+2)
 		}
 	}
 	draw()
