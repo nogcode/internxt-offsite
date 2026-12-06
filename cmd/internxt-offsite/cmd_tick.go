@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/nogcode/internxt-offsite/internal/notify"
 	"github.com/nogcode/internxt-offsite/internal/schedule"
 	"github.com/nogcode/internxt-offsite/internal/sets"
+	"github.com/nogcode/internxt-offsite/internal/state"
 )
 
 // tickAction is a scheduled action's Healthchecks check and body.
@@ -118,7 +120,48 @@ func tick(ctx context.Context, c *config.Config, w io.Writer, now time.Time) err
 			break // the rest stays due; a dead network or login fails it too
 		}
 	}
+	if done[schedule.Run] && ctx.Err() == nil {
+		lowerDailyGrace(ctx, c, w)
+	}
 	return codeErr("tick", worst)
+}
+
+// graceMark under the state dir records that the daily grace was lowered.
+const graceMark = "hc-grace-lowered"
+
+// tests swap these
+var (
+	setGrace = notify.SetGrace
+	seedDone = seedFinished
+)
+
+// lowerDailyGrace sets the daily check's grace from the seed's 30 h to 6 h
+// once, when the seed is uploaded and read back and setup left the API key.
+// A failure warns and is tried again after the next run.
+func lowerDailyGrace(ctx context.Context, c *config.Config, w io.Writer) {
+	base := c.General.BaseDir
+	mark := filepath.Join(state.Dir(base), graceMark)
+	if c.Notify.Type != "healthchecks" {
+		return
+	}
+	key, err := os.ReadFile(filepath.Join(base, notify.KeyFile)) //nolint:gosec // fixed name under base_dir
+	if err != nil {
+		return // no key: the grace is the operator's (guide §6.1)
+	}
+	if _, err := os.Stat(mark); err == nil { //nolint:gosec // fixed name under base_dir
+		return
+	}
+	if ok, err := seedDone(ctx, c); err != nil || !ok {
+		return // errors here are the run's and verify's to report
+	}
+	if err := setGrace(ctx, string(key), notify.CheckDaily, notify.DailyGrace); err != nil {
+		fmt.Fprintf(w, "WARN  %v; tried again after the next run\n", err)
+		return
+	}
+	if err := state.WriteFile(mark, nil); err != nil {
+		fmt.Fprintf(w, "WARN  %s: %v\n", graceMark, err)
+	}
+	fmt.Fprintf(w, "OK    healthchecks: daily grace lowered to %v, the seed is uploaded and read back\n", notify.DailyGrace)
 }
 
 // sundayVerify runs, inside the seed run before its tranches, the verify that

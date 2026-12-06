@@ -2,10 +2,16 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/nogcode/internxt-offsite/internal/config"
+	"github.com/nogcode/internxt-offsite/internal/notify"
 )
 
 // fakeCrontab puts a crontab on PATH that keeps its table in dir/table and
@@ -85,4 +91,54 @@ echo '[{"Name":"gallery","Status":"running(4)","ConfigFiles":"/d/gallery/compose
 	if _, err := composeApps(ctx, dir); err == nil || !strings.Contains(err.Error(), "Cannot connect to the Docker daemon") {
 		t.Fatalf("err = %v", err)
 	}
+}
+
+func TestLowerDailyGrace(t *testing.T) {
+	base := t.TempDir()
+	c := config.Default()
+	c.General.BaseDir = base
+	c.Notify = config.Notify{Type: "healthchecks", URLFile: "secrets/hc.url", Payload: "exit-code"}
+	finished, fail := false, error(nil)
+	var calls []string
+	savedGrace, savedDone := setGrace, seedDone
+	t.Cleanup(func() { setGrace, seedDone = savedGrace, savedDone })
+	seedDone = func(context.Context, *config.Config) (bool, error) { return finished, nil }
+	setGrace = func(_ context.Context, key, check string, grace time.Duration) error {
+		calls = append(calls, fmt.Sprintf("%s %s %v", strings.TrimSpace(key), check, grace))
+		return fail
+	}
+	var out strings.Builder
+	step := func(want int) {
+		t.Helper()
+		lowerDailyGrace(context.Background(), c, &out)
+		if len(calls) != want {
+			t.Fatalf("calls %q, want %d:\n%s", calls, want, out.String())
+		}
+	}
+	finished = true
+	step(0) // no key: nothing
+	if err := os.MkdirAll(filepath.Join(base, "secrets"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(base, notify.KeyFile), []byte("k\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	finished = false
+	step(0) // seeding
+	finished, fail = true, errors.New("healthchecks daily grace: HTTP 503")
+	step(1)
+	if !strings.Contains(out.String(), "WARN  healthchecks daily grace: HTTP 503; tried again after the next run") {
+		t.Fatalf("out:\n%s", out.String())
+	}
+	fail = nil
+	step(2)
+	step(2) // done once
+	if calls[1] != "k daily 6h0m0s" || !strings.Contains(out.String(), "OK    healthchecks: daily grace lowered to 6h0m0s") {
+		t.Fatalf("calls %q:\n%s", calls, out.String())
+	}
+	c.Notify.Type = "none"
+	if err := os.Remove(filepath.Join(base, "state", graceMark)); err != nil {
+		t.Fatal(err)
+	}
+	step(2) // alerts turned off
 }
