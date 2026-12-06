@@ -20,7 +20,7 @@ it (`drill`, `restore`, and `docs/dr-runbook.md`).
 - Linux, x86_64 or arm64, and root.
 - Btrfs only for sets with `snapshot = "btrfs"`; other sets back up the live files.
 - An Internxt account whose plan includes rclone access.
-- restic 0.19.1 and rclone 1.76.0: `install` downloads them from their upstream
+- restic 0.19.1 and rclone 1.76.0: `setup` (or `install`) downloads them from their upstream
   releases and checks their sha256. They are not redistributed here.
 
 ## Install from a release
@@ -31,11 +31,14 @@ Download `internxt-offsite-linux-amd64` (or `-arm64`) and `SHA256SUMS` from the
 ```sh
 sha256sum -c SHA256SUMS --ignore-missing
 chmod +x internxt-offsite-linux-amd64
-./internxt-offsite-linux-amd64 install --base-dir /srv/internxt-offsite
+./internxt-offsite-linux-amd64
 ```
 
-`install` copies itself to `/srv/internxt-offsite/bin/internxt-offsite`, whatever its
-own file name. The user guide (section 2) goes on with secrets, login and the first run.
+With no command, in a terminal, it runs `setup`: six screens (install folder, Internxt
+sign-in, backup password, folders to back up, email alerts, start) and the backups are
+scheduled. Run it again at any time: what is done shows ✓, the rest is asked again.
+The user guide (section 2) has what each screen does, and the manual way (`install`,
+`config`, `init`).
 
 ## Layout
 

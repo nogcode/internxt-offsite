@@ -28,12 +28,35 @@ $BASE/bin/internxt-offsite status
 - [ ] Docker is **not** a requirement of the tool: only your services and the hooks that call it use it.
 - [ ] Internxt account whose plan includes rclone access, and 2FA. The email, the
       password and the 2FA recovery codes are kept elsewhere: the escrow kit does not hold them.
-- [ ] Healthchecks.io with the 5 checks of section 6.
+- [ ] A Healthchecks.io account: `setup` creates the 5 checks of section 6 from a project API key.
 - [ ] Password manager for `restic.pw` and the escrow kit.
 - [ ] Escrow: 2 YubiKeys with PIV and PIN, and `age-plugin-yubikey` on the machine that exports.
 - [ ] Portability requirements (section 14), before the first seed.
 
 ## 2. Installation
+
+`setup` does sections 2 to 5 in one go and asks only what it needs. As root, in a terminal:
+
+```sh
+./internxt-offsite-linux-amd64    # with no command, in a terminal, it runs setup
+```
+
+| Screen | Asks | Does by itself |
+|---|---|---|
+| 1 Install folder | the folder (`/srv/internxt-offsite` by default); not asked when it runs as `$BASE/bin/internxt-offsite` | `install` (2.1). If `base_dir` in the config names another folder (it was moved), sets it to this one |
+| 2 Internxt account | email, password and 2FA code, only when the login does not work | the login of 2.3 |
+| 3 Backup password | to paste the password it shows back, as proof that it is saved | `secrets/restic.pw` (26 base32 characters, 130 bits) when there is none; an existing one is never replaced |
+| 4 What to back up | the folders, one per line; which are the most important; that what lies next to them is not backed up | one set per folder, named after it. Important ones: repo `crit`, first in order and the only ones backed up above 95 % of the quota; the rest: `main`. `btrfs` snapshot when the folder passes the check of `doctor`, otherwise live files (it shows why). `drift_roots`: the parent folders; `drift_ignore`: what lies next to the chosen folders. A running docker compose project with its compose files inside a folder gets `etc/hooks/<set>-pre.sh` (`docker compose -p <project> stop`) and `-post.sh` (`start`); without a snapshot it asks first, since the apps then stay stopped for the whole backup |
+| 5 Alerts | a Healthchecks API key (read-write, from the project's Settings › API Access); skipping takes a second answer | creates the checks `offsite-daily`, `offsite-seed`, `offsite-verify`, `offsite-monthly` and `offsite-tripwire` with the periods of 6.1 and every integration of the project (checks with those names are updated, not duplicated); writes `secrets/hc.url` and `secrets/hc.key` |
+| 6 Finish | whether to start the first backup now | validates and writes the config; `init` of each repo that does not exist; `doctor`, showing only what is not `OK` and stopping on a `FAIL`; the line of section 5 in root's crontab, in place of an earlier one of the same binary (if `crontab` fails, it prints the line for the NAS scheduler); the first `run` in the background, output in `logs/first-run.txt` |
+
+- Run it again at any time: a step already done shows `✓` and is skipped. At step 4,
+  `Keep these folders?` keeps the sets as they are, edits made with `config` included; choosing
+  again rebuilds sets, repos and drift lists (per-set excludes, sanity, retention and own hooks are lost).
+- Ctrl-C stops it; every step is safe to repeat.
+- Without root it warns and goes on (tests); on the NAS, run it as root.
+- Schedule, bandwidth, retention, sanity and escrow keep their defaults: change them with `config` (3.1).
+- The rest of this section and sections 3 to 5 describe what `setup` does, and the manual way.
 
 ### 2.1 Install the layout
 
@@ -67,7 +90,8 @@ The tool does not back up `BASE`. Do not put `BASE` inside a NAS shared folder (
 | File | Content | Who creates it |
 |---|---|---|
 | `secrets/restic.pw` | one line: restic password (encrypts both repos) | you |
-| `secrets/hc.url` (any name under `secrets/`) | one line per check (6.2) | you, if `notify.type = "healthchecks"` |
+| `secrets/hc.url` (any name under `secrets/`) | one line per check (6.2) | `setup`, or you, if `notify.type = "healthchecks"` |
+| `secrets/hc.key` | Healthchecks project API key (read-write) | `setup`; only used to lower the `daily` grace after the seed (6.1) |
 | `secrets/rclone.conf` | `[inxt]`, `type = internxt`: email, obscured password, mnemonic and token | the login (2.3). 0600 and **writable**: rclone rewrites the token on every use |
 
 ```sh
@@ -252,7 +276,7 @@ nohup $BASE/bin/internxt-offsite run > "$BASE/logs/first-run.txt" 2>&1 &
 
 ## 5. Task scheduler
 
-One task as root every 15 minutes (cron, systemd timer or the NAS scheduler; `install` prints the line with your path):
+One task as root every 15 minutes (cron, systemd timer or the NAS scheduler). `setup` adds it to root's crontab; `install` prints the line with your path:
 
 ```sh
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /srv/internxt-offsite/bin/internxt-offsite -c /srv/internxt-offsite/etc/config.toml tick >> /srv/internxt-offsite/logs/tick.log 2>&1
@@ -290,11 +314,11 @@ Exit 14 if the last failure was a login one; 10 otherwise.
 
 | Check | Period / grace | Ping | Alerts if |
 |---|---|---|---|
-| `daily` | 1 d / 6 h (30 h during the seed and until `unverified packs: 0`: its `run` lasts almost a day) | start and result of `run` from `tick` | result other than 0, or no ping arrives |
-| `seed` | 1 d (suggested) / 4 d | each tranche; after the seed, each backup that creates a snapshot | 4 days without a ping |
+| `daily` | 1 d / 6 h (30 h during the seed and until `unverified packs: 0`: its `run` lasts almost a day). With `secrets/hc.key`, the first `run` of a `tick` with the seed uploaded and read back lowers it to 6 h once (`OK    healthchecks: daily grace lowered to 6h0m0s, ...`; on failure `WARN` and again after the next `run`) | start and result of `run` from `tick` | result other than 0, or no ping arrives |
+| `seed` | 1 d / 4 d | each tranche; after the seed, each backup that creates a snapshot | 4 days without a ping |
 | `verify` | 7 d / 2 d | start and result of the weekly verification | check or read-back error, subset behind schedule |
 | `monthly` | 31 d / 7 d | start and result of `maintenance` | forget, prune or drill with an error, or not run |
-| `tripwire` | 1 d / 6 h (suggested) | each `run`: 0 clean, 13 blocks, 1 if its check fails or is incomplete | deletes blocked (section 8) |
+| `tripwire` | 1 d / 6 h | each `run`: 0 clean, 13 blocks, 1 if its check fails or is incomplete | deletes blocked (section 8) |
 
 ### 6.2 URL file
 
