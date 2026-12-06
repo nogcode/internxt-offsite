@@ -14,11 +14,14 @@ import (
 
 	"github.com/nogcode/internxt-offsite/internal/config"
 	"github.com/nogcode/internxt-offsite/internal/exitcode"
+	"golang.org/x/term"
 )
 
 const usage = `usage: internxt-offsite [-c config.toml] <command> [args]
 
 commands:
+  setup                  guided first install and repair: folder, Internxt sign-in, password,
+                         folders to back up, alerts, schedule (the default in a terminal)
   install --base-dir <dir> [--arch amd64|arm64]
                          lay out base_dir, fetch pinned restic/rclone, write a starter config
   config                 create or edit the config, log in to Internxt (wizard)
@@ -42,7 +45,7 @@ The config path defaults to $INTERNXT_OFFSITE_CONFIG, else ../etc/config.toml ne
 the binary (bin/internxt-offsite under base_dir), never the working directory.
 `
 
-// commands run with a loaded, valid config; "config" and "install" are
+// commands run with a loaded, valid config; "config", "install" and "setup" are
 // dispatched apart because they must work without one.
 var commands = map[string]func(c *config.Config, args []string) error{
 	"doctor":  cmdDoctor,
@@ -90,11 +93,17 @@ func run(args []string, stderr io.Writer) int {
 
 func dispatch(path string, args []string) error {
 	if len(args) == 0 {
-		return usageError("missing command")
+		if !term.IsTerminal(int(os.Stdin.Fd())) { //nolint:gosec // fd fits int
+			return usageError("missing command")
+		}
+		args = []string{"setup"}
 	}
 	name, args := args[0], args[1:]
-	if name == "install" {
+	switch name {
+	case "install":
 		return cmdInstall(args)
+	case "setup":
+		return cmdSetup(args)
 	}
 	if path == "" {
 		return usageError("no config path: use -c or INTERNXT_OFFSITE_CONFIG")

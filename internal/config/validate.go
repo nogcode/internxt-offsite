@@ -20,8 +20,8 @@ var (
 	NameRE = regexp.MustCompile(`^[a-z0-9-]+$`)
 	// SystemNever are paths no set may overlap; runtime re-checks them with symlinks resolved.
 	SystemNever = []string{"/", "/etc", "/usr", "/root"}
-	// reservedTags are seed.TagPartial, seed.TagComplete and retention.KeepTag: a set named so would select other sets' snapshots in forget
-	reservedTags = []string{"seed-partial", "seed-complete", "pre-upgrade"}
+	// ReservedTags are seed.TagPartial, seed.TagComplete and retention.KeepTag: a set named so would select other sets' snapshots in forget
+	ReservedTags = []string{"seed-partial", "seed-complete", "pre-upgrade"}
 	rateRE       = regexp.MustCompile(`^(?i:off|\d+(\.\d+)?[bkmgtp]?)$`)
 	hhmmRE       = regexp.MustCompile(`^([01]\d|2[0-3]):[0-5]\d$`)
 	secretRE     = regexp.MustCompile(`(?i)\S*(hc-ping\.com|://\S*/ping/|AGE-SECRET-KEY-|://[^/@\s]*:[^/@\s]*@)\S*`) // /ping/ only in a URL: a set path may cross a dir named ping
@@ -142,7 +142,7 @@ func (c *Config) validate(file string, lines map[string]int) error {
 		k := fmt.Sprintf("set[%d]", i)
 		if !NameRE.MatchString(s.Name) {
 			v.add(k+".name", "must match [a-z0-9-]+, got %q", s.Name)
-		} else if slices.Contains(reservedTags, s.Name) {
+		} else if slices.Contains(ReservedTags, s.Name) {
 			v.add(k+".name", "%q is a tag the tool sets itself", s.Name)
 		} else if seen[s.Name] {
 			v.add(k+".name", "duplicate set name %q", s.Name)
