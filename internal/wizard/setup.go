@@ -71,6 +71,10 @@ func Setup(ctx context.Context, in io.Reader, out io.Writer, base string, d Deps
 	if c == nil {
 		return err
 	}
+	if c.General.BaseDir != base { // the folder was moved or copied
+		fmt.Fprintf(out, "  · The settings named %s as the install folder; now %s\n", c.General.BaseDir, base)
+		c.General.BaseDir = base
+	}
 	w.c = c
 
 	w.step(2, "Internxt account")
@@ -189,7 +193,7 @@ func (w *wiz) resticPassword(base string) error {
 }
 
 func (w *wiz) keepFolders() bool {
-	if len(w.c.Sets) == 0 {
+	if len(w.c.Sets) == 0 || len(w.c.General.DriftRoots) == 0 {
 		return false
 	}
 	fmt.Fprintln(w.out, "  Backed up now:")

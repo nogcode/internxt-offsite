@@ -260,3 +260,37 @@ func TestSetupAppsKeptRunning(t *testing.T) {
 		t.Error("hooks written for apps kept running")
 	}
 }
+
+func TestSetupMovedBase(t *testing.T) {
+	dir := t.TempDir()
+	old, base, data := filepath.Join(dir, "old"), filepath.Join(dir, "new"), filepath.Join(dir, "data")
+	if err := os.MkdirAll(data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeSetup{}
+	d := f.deps(t)
+	if err := d.Install(old); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(old, base); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"restic.pw", "hc.url"} {
+		data := "x\n"
+		if s == "hc.url" {
+			data = "daily https://hc-ping.com/d\n"
+		}
+		if err := os.WriteFile(filepath.Join(base, "secrets", s), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	in := lines("me@example.com", "hunter2", "", data, "") + keys(down, enter)
+	var out strings.Builder
+	if err := Setup(context.Background(), strings.NewReader(in), &out, base, d); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	c, err := config.Load(filepath.Join(base, "etc", "config.toml"))
+	if err != nil || c.General.BaseDir != base || !strings.Contains(out.String(), "named "+old+" as the install folder; now "+base) || !strings.Contains(out.String(), "✓ Alerts already set") {
+		t.Fatalf("config %+v: %v\n%s", c, err, out.String())
+	}
+}
