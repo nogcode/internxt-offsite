@@ -14,7 +14,6 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"syscall"
 
 	"github.com/nogcode/internxt-offsite/internal/config"
 	"github.com/nogcode/internxt-offsite/internal/engine"
@@ -103,20 +102,20 @@ func installedBase() string {
 }
 
 // finishSetup creates the repos that are missing, runs doctor (showing only
-// what is not OK), schedules tick in root's crontab and, if asked, starts a run.
-func finishSetup(ctx context.Context, c *config.Config, w io.Writer, start bool) error {
+// what is not OK) and schedules tick in root's crontab; the first tick starts
+// the first backup, as nothing has run yet.
+func finishSetup(ctx context.Context, c *config.Config, w io.Writer) error {
 	base := c.General.BaseDir
 	lock, err := schedule.Acquire(base)
-	busy := exitcode.Code(err) == exitcode.Locked
 	switch {
-	case busy:
+	case exitcode.Code(err) == exitcode.Locked:
 		fmt.Fprintln(w, "  · A backup is running now; setup leaves it alone")
 	case err != nil:
 		return err
 	default:
 		err = createRepos(ctx, c, w)
 		if cerr := lock.Close(); err == nil {
-			err = cerr // released before the first run takes it
+			err = cerr
 		}
 		if err != nil {
 			return err
@@ -133,16 +132,13 @@ func finishSetup(ctx context.Context, c *config.Config, w io.Writer, start bool)
 	}
 	fmt.Fprintln(w, "  ✓ Everything checked")
 	line := "*/15 * * * * " + tickCommand(base)
-	if err := addCron(ctx, filepath.Join(base, "bin", "internxt-offsite"), line); err != nil {
-		fmt.Fprintf(w, "  ! The schedule was not added (%v).\n    Add this line to the NAS task scheduler, as root, every 15 minutes:\n    %s\n", err, line)
+	if err := addCron(ctx, line); err != nil {
+		return fmt.Errorf("not scheduled (%w); the rest is done. Add this line to the NAS task scheduler, as root, every 15 minutes:\n    %s", err, line)
+	}
+	if st, err := schedule.Load(base); err == nil && st[schedule.Run].LastStart.IsZero() {
+		fmt.Fprintln(w, "  ✓ Scheduled: the first backup starts within 15 minutes, in the background")
 	} else {
 		fmt.Fprintln(w, "  ✓ Scheduled: the NAS checks every 15 minutes what is due")
-	}
-	if start && !busy {
-		if err := startRun(base); err != nil {
-			return err
-		}
-		fmt.Fprintln(w, "  ✓ First backup started in the background: you can close this window")
 	}
 	return nil
 }
@@ -178,19 +174,21 @@ func tickCommand(base string) string {
 		filepath.Join(base, "bin", "internxt-offsite"), filepath.Join(base, "etc", "config.toml"), filepath.Join(base, "logs", "tick.log"))
 }
 
-// addCron puts line in the crontab in place of any earlier tick line of bin, keeping every other line.
-func addCron(ctx context.Context, bin, line string) error {
+// addCron puts line in the crontab in place of any earlier tick line of
+// internxt-offsite (an install moved or copied), keeping every other line.
+func addCron(ctx context.Context, line string) error {
 	cur, err := exec.CommandContext(ctx, "crontab", "-l").Output()
 	var ee *exec.ExitError
-	if errors.As(err, &ee) && (bytes.Contains(ee.Stderr, []byte("no crontab")) || bytes.Contains(ee.Stderr, []byte("can't open"))) {
-		cur, err = nil, nil // no crontab yet (cron, busybox)
+	// only a missing table is empty: cron, cronie say "no crontab for", busybox "can't open 'root': No such file or directory"
+	if errors.As(err, &ee) && (bytes.Contains(ee.Stderr, []byte("no crontab")) || bytes.Contains(ee.Stderr, []byte("No such file"))) {
+		cur, err = nil, nil
 	}
 	if err != nil {
 		return fmt.Errorf("crontab -l: %w", err) // never rewrite a crontab that could not be read
 	}
 	var b strings.Builder
 	for l := range strings.Lines(string(cur)) {
-		if strings.Contains(l, bin+" ") && strings.Contains(l, " tick") {
+		if strings.Contains(l, "/internxt-offsite ") && strings.Contains(l, " tick") {
 			continue
 		}
 		b.WriteString(l)
@@ -208,22 +206,4 @@ func addCron(ctx context.Context, bin, line string) error {
 		return fmt.Errorf("crontab: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
-}
-
-// startRun starts the installed binary's run in its own session, detached from
-// this terminal, with tick's PATH; its output goes to logs/first-run.txt.
-func startRun(base string) error {
-	f, err := os.OpenFile(filepath.Join(base, "logs", "first-run.txt"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600) //nolint:gosec // fixed name under base_dir
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	cmd := exec.Command(filepath.Join(base, "bin", "internxt-offsite"), "-c", filepath.Join(base, "etc", "config.toml"), "run") //nolint:gosec // the installed binary
-	cmd.Stdout, cmd.Stderr = f, f
-	cmd.Env = append(os.Environ(), "PATH="+hooks.MinimalPath) // the last PATH wins
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("start the first backup: %w", err)
-	}
-	return cmd.Process.Release()
 }

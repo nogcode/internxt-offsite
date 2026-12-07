@@ -5,12 +5,14 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/nogcode/internxt-offsite/internal/config"
+	"github.com/nogcode/internxt-offsite/internal/notify"
 )
 
 // fakeSetup is Deps for a base under a temp dir: Install lays it out with a
@@ -20,7 +22,7 @@ type fakeSetup struct {
 	snap     []string
 	apps     []App
 	installs int
-	start    []bool // Finish's start, per call
+	finishes int
 }
 
 func (f *fakeSetup) deps(t *testing.T) Deps {
@@ -64,11 +66,11 @@ func (f *fakeSetup) deps(t *testing.T) Deps {
 			}
 			return []byte("daily https://hc-ping.com/d\nseed https://hc-ping.com/s\n"), nil
 		},
-		Finish: func(_ context.Context, c *config.Config, _ io.Writer, start bool) error {
+		Finish: func(_ context.Context, c *config.Config, _ io.Writer) error {
 			if err := c.Validate(); err != nil {
 				t.Errorf("Finish got an invalid config: %v", err)
 			}
-			f.start = append(f.start, start)
+			f.finishes++
 			return nil
 		},
 	}
@@ -98,22 +100,22 @@ func TestSetup(t *testing.T) {
 		{"Bad Name", []string{filepath.Join(docs, "compose.yaml")}},
 	}}
 
-	in := lines("relative", base, // base: refused, then taken
-		"me@example.com", "hunter2", "123456", // first login
-		"nope", "PW26CHARSPW26CHARSPW26CHAR", // the password pasted back
-		"/does/not/exist", photos, filepath.Join(photos, "2024"), "/etc", docs, "") + // folders
+	in := lines("relative", root, "/srv/a%b", base, // base: refused three times, then taken
+		"me@example.com", "hunter2", "123456") + // first login
+		keys(enter) + // no earlier backups: a new password
+		lines("nope", "PW26CHARSPW26CHARSPW26CHAR", // the password pasted back
+			"/does/not/exist", photos, filepath.Join(photos, "2024"), "/etc", docs, "") + // folders
 		keys(down, enter, down, enter) + // mark docs as important, Continue
 		keys(enter) + // web in photos, which has no snapshot: stop it
 		keys(enter) + // the rest of data/ is not backed up: yes
-		lines("bad", "rw") + // alerts: refused key, then a good one
-		keys(enter) // start now
+		lines("bad", "rw") // alerts: refused key, then a good one
 	var out strings.Builder
 	if err := Setup(context.Background(), strings.NewReader(in), &out, "", f.deps(t)); err != nil {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
 	screen := out.String()
 	for _, want := range []string{
-		"1/6 · Install folder", "Type the full path, starting with /", "✓ Installed in " + base,
+		"1/6 · Install folder", "Type the full path, starting with /", root + " already holds other files", "Use only letters, digits", "✓ Installed in " + base,
 		"2/6 · Internxt account", "login OK",
 		"3/6 · Backup password", "      PW26CHARSPW26CHARSPW26CHAR\n", "That is not the same password", "✓ Backup password saved",
 		"4/6 · What to back up", "/does/not/exist does not exist", "overlaps " + photos, "/etc holds the system",
@@ -144,11 +146,15 @@ func TestSetup(t *testing.T) {
 	if !slices.Equal(c.General.DriftRoots, []string{root}) || !slices.Equal(c.General.DriftIgnore, []string{other}) {
 		t.Errorf("drift roots %v, ignore %v", c.General.DriftRoots, c.General.DriftIgnore)
 	}
+	hook := "#!/bin/sh\n# written by internxt-offsite setup\nst=$(dirname \"$0\")/../../state\n"
+	docsPre := hook + "set -e\n" +
+		`[ -s "$st/hook-docs-gallery.running" ] || docker compose -p gallery ps --services --status running > "$st/hook-docs-gallery.running"` + "\ndocker compose -p gallery stop\n"
+	docsPost := hook + "rc=0\n" + `svc=$(cat "$st/hook-docs-gallery.running" 2>/dev/null) || svc=` + "\n" +
+		`if [ -z "$svc" ] || docker compose -p gallery start $svc; then rm -f "$st/hook-docs-gallery.running"; else rc=1; fi` + "\nexit $rc\n"
+	web := strings.NewReplacer("docs-gallery", "my-photos-web", "-p gallery", "-p web")
 	for name, data := range map[string]string{
-		"docs-pre.sh":       "#!/bin/sh\n# written by internxt-offsite setup\nset -e\ndocker compose -p gallery stop\n",
-		"docs-post.sh":      "#!/bin/sh\n# written by internxt-offsite setup\nrc=0\ndocker compose -p gallery start || rc=1\nexit $rc\n",
-		"my-photos-pre.sh":  "#!/bin/sh\n# written by internxt-offsite setup\nset -e\ndocker compose -p web stop\n",
-		"my-photos-post.sh": "#!/bin/sh\n# written by internxt-offsite setup\nrc=0\ndocker compose -p web start || rc=1\nexit $rc\n",
+		"docs-pre.sh": docsPre, "docs-post.sh": docsPost,
+		"my-photos-pre.sh": web.Replace(docsPre), "my-photos-post.sh": web.Replace(docsPost),
 	} {
 		p := filepath.Join(base, "etc", "hooks", name)
 		b, err := os.ReadFile(p)
@@ -157,6 +163,50 @@ func TestSetup(t *testing.T) {
 			t.Errorf("%s: %q %v %v", name, b, fi.Mode(), err)
 		}
 	}
+	// the hooks themselves, with a docker that logs, lists bin/running and fails start with bin/down:
+	// post starts only what pre found running, and keeps a list it could not start for the next pre
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(`#!/bin/sh
+d=$(dirname "$0")
+echo "$*" >> "$d/log"
+case "$*" in *" ps "*) cat "$d/running";; *start*) [ ! -e "$d/down" ];; esac
+`), 0o755); err != nil { //nolint:gosec // test executable
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(base, "state"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	list := filepath.Join(base, "state", "hook-docs-gallery.running")
+	hooks := func(running string, down bool, want string, kept bool) {
+		t.Helper()
+		_ = os.Remove(filepath.Join(bin, "log"))
+		_ = os.Remove(filepath.Join(bin, "down"))
+		if err := os.WriteFile(filepath.Join(bin, "running"), []byte(running), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if down {
+			if err := os.WriteFile(filepath.Join(bin, "down"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, h := range []string{"docs-pre.sh", "docs-post.sh"} {
+			cmd := exec.Command(filepath.Join(base, "etc", "hooks", h)) //nolint:gosec // the hook just written
+			cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
+			b, err := cmd.CombinedOutput()
+			if (err != nil) != (down && h == "docs-post.sh") {
+				t.Fatalf("%s: %v %s", h, err, b)
+			}
+		}
+		_, err := os.Stat(list)
+		if b, _ := os.ReadFile(filepath.Join(bin, "log")); string(b) != want || (err == nil) != kept {
+			t.Errorf("docker calls %q, list kept %v; want %q, %v", b, err == nil, want, kept)
+		}
+	}
+	ps, stop := "compose -p gallery ps --services --status running\n", "compose -p gallery stop\n"
+	hooks("app\ndb\n", false, ps+stop+"compose -p gallery start app db\n", false)
+	hooks("\n", false, ps+stop, false)                                   // stopped on purpose: stays stopped
+	hooks("app\n", true, ps+stop+"compose -p gallery start app\n", true) // start failed: the list stays
+	hooks("", false, stop+"compose -p gallery start app\n", false)       // and the next pre keeps it
 	if c.Notify.Type != "healthchecks" || c.Notify.URLFile != "secrets/hc.url" {
 		t.Errorf("notify = %+v", c.Notify)
 	}
@@ -169,9 +219,9 @@ func TestSetup(t *testing.T) {
 		}
 	}
 
-	// again, from the installed binary: every step is done; keep the folders, do not start
+	// again, from the installed binary: every step is done; keep the folders
 	out.Reset()
-	if err := Setup(context.Background(), strings.NewReader(keys(enter, down, enter)), &out, base, f.deps(t)); err != nil {
+	if err := Setup(context.Background(), strings.NewReader(keys(enter)), &out, base, f.deps(t)); err != nil {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
 	for _, want := range []string{"✓ Signed in to Internxt", "✓ Backup password already set", "Backed up now:\n    " + docs + "\n    " + photos + "\n", "✓ Alerts already set"} {
@@ -179,8 +229,8 @@ func TestSetup(t *testing.T) {
 			t.Errorf("second screen lacks %q:\n%s", want, out.String())
 		}
 	}
-	if strings.Contains(out.String(), "folder>") || f.installs != 2 || !slices.Equal(f.start, []bool{true, false}) {
-		t.Errorf("installs %d, start %v:\n%s", f.installs, f.start, out.String())
+	if strings.Contains(out.String(), "folder>") || f.installs != 2 || f.finishes != 2 {
+		t.Errorf("installs %d, finishes %d:\n%s", f.installs, f.finishes, out.String())
 	}
 	if b, _ := os.ReadFile(filepath.Join(base, "secrets", "restic.pw")); string(b) != "PW26CHARSPW26CHARSPW26CHAR\n" {
 		t.Errorf("restic.pw changed: %q", b)
@@ -195,10 +245,11 @@ func TestSetupSkipAlerts(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := &fakeSetup{}
-	in := lines("me@example.com", "hunter2", "", "X", data, "") +
+	in := lines("me@example.com", "hunter2", "") +
+		keys(down, enter) + lines("", "old pw", "typo", "old pw", "old pw") + // earlier backups: their password twice, blank refused
+		lines(data, "") +
 		lines("") + keys(enter) + // blank key: "No, go back"
-		lines("") + keys(down, enter) + // blank again: "Yes, skip alerts"
-		keys(down, enter) // do not start
+		lines("") + keys(down, enter) // blank again: "Yes, skip alerts"
 	var out strings.Builder
 	if err := Setup(context.Background(), strings.NewReader(in), &out, base, f.deps(t)); err != nil {
 		t.Fatalf("%v\n%s", err, out.String())
@@ -209,6 +260,9 @@ func TestSetupSkipAlerts(t *testing.T) {
 	}
 	if strings.Count(out.String(), "Skip them?") != 2 || strings.Contains(out.String(), "Mark the most important") {
 		t.Errorf("screen:\n%s", out.String())
+	}
+	if b, _ := os.ReadFile(filepath.Join(base, "secrets", "restic.pw")); string(b) != "old pw\n" || !strings.Contains(out.String(), "If the last step says it is wrong, delete") {
+		t.Errorf("restic.pw %q:\n%s", b, out.String())
 	}
 }
 
@@ -245,9 +299,9 @@ func TestSetupAppsKeptRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := &fakeSetup{apps: []App{{"web", []string{filepath.Join(data, "compose.yaml")}}}}
-	in := lines("me@example.com", "hunter2", "", "X", data, "") +
+	in := lines("me@example.com", "hunter2", "") + keys(enter) + lines("X", data, "") +
 		keys(down, enter) + // no snapshot: keep web running
-		lines("rw") + keys(enter)
+		lines("rw")
 	var out strings.Builder
 	if err := Setup(context.Background(), strings.NewReader(in), &out, base, f.deps(t)); err != nil {
 		t.Fatalf("%v\n%s", err, out.String())
@@ -285,8 +339,7 @@ func TestSetupMovedBase(t *testing.T) {
 		}
 	}
 	in := lines("me@example.com", "hunter2", "", data, "") +
-		lines("") + // alerts made by hand: Enter keeps them
-		keys(down, enter)
+		lines("") // alerts made by hand: Enter keeps them
 	var out strings.Builder
 	if err := Setup(context.Background(), strings.NewReader(in), &out, base, d); err != nil {
 		t.Fatalf("%v\n%s", err, out.String())
@@ -297,14 +350,60 @@ func TestSetupMovedBase(t *testing.T) {
 		t.Fatalf("config %+v: %v\n%s", c, err, out.String())
 	}
 
-	// again, with the API key: the alerts are recreated and the key kept
+	// again, with the API key: the alerts are recreated and the key kept; a grace mark goes
+	if err := os.MkdirAll(filepath.Join(base, "state"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(base, notify.GraceMark), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	out.Reset()
-	if err := Setup(context.Background(), strings.NewReader(keys(enter)+lines("rw")+keys(down, enter)), &out, base, d); err != nil {
+	if err := Setup(context.Background(), strings.NewReader(keys(enter)+lines("rw")), &out, base, d); err != nil {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
 	key, _ := os.ReadFile(filepath.Join(base, "secrets", "hc.key"))
 	urls, _ := os.ReadFile(filepath.Join(base, "secrets", "hc.url"))
-	if string(key) != "rw\n" || string(urls) != "daily https://hc-ping.com/d\nseed https://hc-ping.com/s\n" || !strings.Contains(out.String(), "✓ Alerts created") {
+	_, merr := os.Stat(filepath.Join(base, notify.GraceMark))
+	if string(key) != "rw\n" || string(urls) != "daily https://hc-ping.com/d\nseed https://hc-ping.com/s\n" || !strings.Contains(out.String(), "✓ Alerts created") || merr == nil {
 		t.Fatalf("key %q, urls %q:\n%s", key, urls, out.String())
 	}
+}
+
+func TestOtherFiles(t *testing.T) {
+	dir := t.TempDir()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if otherFiles(dir) || otherFiles(filepath.Dir(exe)) && len(must(os.ReadDir(filepath.Dir(exe)))) == 1 {
+		t.Fatal("an empty folder, or one with only this program, holds other files")
+	}
+	if err := os.Mkdir(filepath.Join(dir, "lost+found"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if otherFiles(dir) {
+		t.Fatal("lost+found is another file")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "x"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !otherFiles(dir) {
+		t.Fatal("x is not another file")
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "etc"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "etc", "config.toml"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if otherFiles(dir) {
+		t.Fatal("an earlier install holds other files")
+	}
+}
+
+func must[T any](v T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return v
 }

@@ -15,15 +15,16 @@ import (
 )
 
 // fakeCrontab puts a crontab on PATH that keeps its table in dir/table and
-// counts its writes in dir/writes; with dir/broken, -l fails like an unreadable table.
+// counts its writes in dir/writes; -l fails with the text of dir/broken when it
+// exists, and with dir/missing (or cron's message) when there is no table.
 func fakeCrontab(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	script := `#!/bin/sh
 d=$(dirname "$0")
 if [ "$1" = -l ]; then
-	[ -e "$d/broken" ] && { echo "crontab: permission denied" >&2; exit 1; }
-	[ -e "$d/table" ] || { echo "no crontab for root" >&2; exit 1; }
+	[ -e "$d/broken" ] && { cat "$d/broken" >&2; exit 1; }
+	[ -e "$d/table" ] || { cat "$d/missing" >&2 2>/dev/null || echo "no crontab for root" >&2; exit 1; }
 	cat "$d/table"; exit 0
 fi
 cat > "$d/table"; echo x >> "$d/writes"
@@ -42,29 +43,42 @@ func TestAddCron(t *testing.T) {
 	bin := "/srv/ixo/bin/internxt-offsite"
 	line := "*/15 * * * * " + tickCommand("/srv/ixo")
 
-	if err := addCron(ctx, bin, line); err != nil || read("table") != line+"\n" {
+	if err := addCron(ctx, line); err != nil || read("table") != line+"\n" {
 		t.Fatalf("no crontab: %v %q", err, read("table"))
 	}
-	if err := addCron(ctx, bin, line); err != nil || read("writes") != "x\n" {
+	if err := addCron(ctx, line); err != nil || read("writes") != "x\n" {
 		t.Fatalf("same line again must not rewrite: %v %q", err, read("writes"))
 	}
 
-	// an earlier tick line of this binary is replaced; other lines, another install's tick and a last line without newline stay
-	other := "0 3 * * * /usr/local/bin/cleanup\n*/15 * * * * /srv/old/bin/internxt-offsite tick\n"
-	if err := os.WriteFile(filepath.Join(dir, "table"), []byte(other+"*/5 * * * * "+bin+" -c x tick >> y 2>&1\n# end"), 0o600); err != nil {
+	// earlier tick lines, of this or a moved install, are replaced; other lines and a last line without newline stay
+	other := "0 3 * * * /usr/local/bin/cleanup\n"
+	if err := os.WriteFile(filepath.Join(dir, "table"), []byte(other+"*/15 * * * * /srv/old/bin/internxt-offsite tick\n*/5 * * * * "+bin+" -c x tick >> y 2>&1\n# end"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := addCron(ctx, bin, line); err != nil || read("table") != other+"# end\n"+line+"\n" {
+	if err := addCron(ctx, line); err != nil || read("table") != other+"# end\n"+line+"\n" {
 		t.Fatalf("replace: %v %q", err, read("table"))
 	}
 
-	// a crontab that cannot be read is never rewritten
-	if err := os.WriteFile(filepath.Join(dir, "broken"), nil, 0o600); err != nil {
+	// busybox has no table: empty
+	if err := os.Remove(filepath.Join(dir, "table")); err != nil {
 		t.Fatal(err)
 	}
-	before := read("table")
-	if err := addCron(ctx, bin, "* * * * * other"); err == nil || !strings.Contains(err.Error(), "crontab -l") || read("table") != before {
-		t.Fatalf("broken: %v %q", err, read("table"))
+	if err := os.WriteFile(filepath.Join(dir, "missing"), []byte("crontab: can't open 'root': No such file or directory\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := addCron(ctx, line); err != nil || read("table") != line+"\n" {
+		t.Fatalf("busybox, no table: %v %q", err, read("table"))
+	}
+
+	// a crontab that cannot be read is never rewritten, busybox's other open errors included
+	for _, msg := range []string{"crontab: permission denied", "crontab: can't open 'root': Input/output error"} {
+		if err := os.WriteFile(filepath.Join(dir, "broken"), []byte(msg+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		before := read("table")
+		if err := addCron(ctx, "* * * * * other"); err == nil || !strings.Contains(err.Error(), "crontab -l") || read("table") != before {
+			t.Fatalf("%s: %v %q", msg, err, read("table"))
+		}
 	}
 }
 
@@ -93,16 +107,17 @@ echo '[{"Name":"gallery","Status":"running(4)","ConfigFiles":"/d/gallery/compose
 	}
 }
 
-func TestLowerDailyGrace(t *testing.T) {
+func TestDailyGrace(t *testing.T) {
 	base := t.TempDir()
 	c := config.Default()
 	c.General.BaseDir = base
 	c.Notify = config.Notify{Type: "healthchecks", URLFile: "secrets/hc.url", Payload: "exit-code"}
-	finished, fail := false, error(nil)
+	finished, planned, fail := false, true, error(nil)
 	var calls []string
-	savedGrace, savedDone := setGrace, seedDone
-	t.Cleanup(func() { setGrace, seedDone = savedGrace, savedDone })
+	savedGrace, savedDone, savedSeeded := setGrace, seedDone, seeded
+	t.Cleanup(func() { setGrace, seedDone, seeded = savedGrace, savedDone, savedSeeded })
 	seedDone = func(context.Context, *config.Config) (bool, error) { return finished, nil }
+	seeded = func(*config.Config) (bool, error) { return planned, nil }
 	setGrace = func(_ context.Context, key, check string, grace time.Duration) error {
 		calls = append(calls, fmt.Sprintf("%s %s %v", strings.TrimSpace(key), check, grace))
 		return fail
@@ -110,11 +125,12 @@ func TestLowerDailyGrace(t *testing.T) {
 	var out strings.Builder
 	step := func(want int) {
 		t.Helper()
-		lowerDailyGrace(context.Background(), c, &out)
+		dailyGrace(context.Background(), c, &out)
 		if len(calls) != want {
 			t.Fatalf("calls %q, want %d:\n%s", calls, want, out.String())
 		}
 	}
+	mark := filepath.Join(base, notify.GraceMark)
 	finished = true
 	step(0) // no key: nothing
 	if err := os.MkdirAll(filepath.Join(base, "secrets"), 0o700); err != nil {
@@ -127,18 +143,28 @@ func TestLowerDailyGrace(t *testing.T) {
 	step(0) // seeding
 	finished, fail = true, errors.New("healthchecks daily grace: HTTP 503")
 	step(1)
-	if !strings.Contains(out.String(), "WARN  healthchecks daily grace: HTTP 503; tried again after the next run") {
+	if !strings.Contains(out.String(), "WARN  healthchecks daily grace: HTTP 503; tried again before the next run") {
 		t.Fatalf("out:\n%s", out.String())
 	}
 	fail = nil
 	step(2)
 	step(2) // done once
-	if calls[1] != "k daily 6h0m0s" || !strings.Contains(out.String(), "OK    healthchecks: daily grace lowered to 6h0m0s") {
+	if calls[1] != "k daily 6h0m0s" || !strings.Contains(out.String(), "OK    healthchecks: daily grace set to 6h0m0s, the seed is uploaded and read back") {
 		t.Fatalf("calls %q:\n%s", calls, out.String())
 	}
+	finished = false
+	step(2) // packs a run left to read back: no change
+	planned = false
+	step(3) // a folder added: its seed runs for days
+	if _, err := os.Stat(mark); err == nil || calls[2] != "k daily 30h0m0s" || !strings.Contains(out.String(), "daily grace set to 30h0m0s, a new seed is uploading") {
+		t.Fatalf("calls %q, mark %v:\n%s", calls, err, out.String())
+	}
+	step(3)
+	planned, finished = true, true
+	step(4) // lowered again
 	c.Notify.Type = "none"
-	if err := os.Remove(filepath.Join(base, "state", graceMark)); err != nil {
+	if err := os.Remove(mark); err != nil {
 		t.Fatal(err)
 	}
-	step(2) // alerts turned off
+	step(4) // alerts turned off
 }

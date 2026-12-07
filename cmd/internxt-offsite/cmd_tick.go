@@ -109,8 +109,11 @@ func tick(ctx context.Context, c *config.Config, w io.Writer, now time.Time) err
 			continue
 		}
 		e.beforeSeeds = nil
-		if a.Name == schedule.Run && seeding {
-			e.beforeSeeds = func(ctx context.Context) { sundayVerify(ctx, c, st, clock(), do) }
+		if a.Name == schedule.Run {
+			dailyGrace(ctx, c, w) // before its start ping: a new seed's long run needs the longer grace
+			if seeding {
+				e.beforeSeeds = func(ctx context.Context) { sundayVerify(ctx, c, st, clock(), do) }
+			}
 		}
 		code := do(ctx, a, time.Time{})
 		if saveErr != nil {
@@ -120,27 +123,22 @@ func tick(ctx context.Context, c *config.Config, w io.Writer, now time.Time) err
 			break // the rest stays due; a dead network or login fails it too
 		}
 	}
-	if done[schedule.Run] && ctx.Err() == nil {
-		lowerDailyGrace(ctx, c, w)
-	}
 	return codeErr("tick", worst)
 }
-
-// graceMark under the state dir records that the daily grace was lowered.
-const graceMark = "hc-grace-lowered"
 
 // tests swap these
 var (
 	setGrace = notify.SetGrace
 	seedDone = seedFinished
+	seeded   = allSeeded
 )
 
-// lowerDailyGrace sets the daily check's grace from the seed's 30 h to 6 h
-// once, when the seed is uploaded and read back and setup left the API key.
-// A failure warns and is tried again after the next run.
-func lowerDailyGrace(ctx context.Context, c *config.Config, w io.Writer) {
+// dailyGrace keeps the daily check's grace in step with the seed when setup
+// left the API key: 6 h once the seed is uploaded and read back, 30 h again
+// when a set has a seed to upload (folders added; a new set has no plan yet).
+// A failure warns and is tried again before the next run.
+func dailyGrace(ctx context.Context, c *config.Config, w io.Writer) {
 	base := c.General.BaseDir
-	mark := filepath.Join(state.Dir(base), graceMark)
 	if c.Notify.Type != "healthchecks" {
 		return
 	}
@@ -148,20 +146,37 @@ func lowerDailyGrace(ctx context.Context, c *config.Config, w io.Writer) {
 	if err != nil {
 		return // no key: the grace is the operator's (guide §6.1)
 	}
-	if _, err := os.Stat(mark); err == nil { //nolint:gosec // fixed name under base_dir
+	mark := filepath.Join(base, notify.GraceMark)
+	_, err = os.Stat(mark) //nolint:gosec // fixed name under base_dir
+	lowered := err == nil
+	var due bool // errors in these are the run's and verify's to report
+	if lowered {
+		done, err := seeded(c) // a seed plan, not packs a run left to read back: those come and go daily
+		due = err == nil && !done
+	} else {
+		done, err := seedDone(ctx, c)
+		due = err == nil && done
+	}
+	if !due {
 		return
 	}
-	if ok, err := seedDone(ctx, c); err != nil || !ok {
-		return // errors here are the run's and verify's to report
+	grace, why := notify.DailyGrace, "the seed is uploaded and read back"
+	if lowered {
+		grace, why = notify.SeedGrace, "a new seed is uploading"
 	}
-	if err := setGrace(ctx, string(key), notify.CheckDaily, notify.DailyGrace); err != nil {
-		fmt.Fprintf(w, "WARN  %v; tried again after the next run\n", err)
+	if err := setGrace(ctx, string(key), notify.CheckDaily, grace); err != nil {
+		fmt.Fprintf(w, "WARN  %v; tried again before the next run\n", err)
 		return
 	}
-	if err := state.WriteFile(mark, nil); err != nil {
-		fmt.Fprintf(w, "WARN  %s: %v\n", graceMark, err)
+	if lowered {
+		err = os.Remove(mark) //nolint:gosec // fixed name under base_dir
+	} else {
+		err = state.WriteFile(mark, nil)
 	}
-	fmt.Fprintf(w, "OK    healthchecks: daily grace lowered to %v, the seed is uploaded and read back\n", notify.DailyGrace)
+	if err != nil {
+		fmt.Fprintf(w, "WARN  %s: %v\n", notify.GraceMark, err)
+	}
+	fmt.Fprintf(w, "OK    healthchecks: daily grace set to %v, %s\n", grace, why)
 }
 
 // sundayVerify runs, inside the seed run before its tranches, the verify that

@@ -30,9 +30,9 @@ type Deps struct {
 	Launch  func(rclone, conf, stdin string, args ...string) error // runs rclone for the login (Rclone)
 	Remote  func(*config.Config) *transport.Remote                 // the Internxt remote; nil: transport.NewRemote
 	Btrfs   func(ctx context.Context, set string, paths []string) error
-	Apps    func(ctx context.Context) ([]App, error)                                     // running docker compose projects; none without docker
-	Alerts  func(ctx context.Context, key string) ([]byte, error)                        // notify.CreateChecks
-	Finish  func(ctx context.Context, c *config.Config, out io.Writer, start bool) error // repos, checks, schedule
+	Apps    func(ctx context.Context) ([]App, error)                         // running docker compose projects; none without docker
+	Alerts  func(ctx context.Context, key string) ([]byte, error)            // notify.CreateChecks
+	Finish  func(ctx context.Context, c *config.Config, out io.Writer) error // repos, checks, schedule
 }
 
 // newPassword makes the restic password: 26 base32 characters, 130 bits; tests fix it.
@@ -114,8 +114,7 @@ func Setup(ctx context.Context, in io.Reader, out io.Writer, base string, d Deps
 		return err
 	}
 	w.done("Settings saved")
-	start := w.pick("Start the first backup now?", []string{"Yes, start now", "No, wait for the nightly backup"}, 0) == 0
-	if err := d.Finish(ctx, c, out, start); err != nil {
+	if err := d.Finish(ctx, c, out); err != nil {
 		return err
 	}
 	bin := filepath.Join(base, "bin", "internxt-offsite")
@@ -143,6 +142,24 @@ func (w *wiz) step(n int, title string) { fmt.Fprintf(w.out, "\n%d/%d · %s\n", 
 
 func (w *wiz) done(msg string) { fmt.Fprintf(w.out, "  ✓ %s\n", msg) }
 
+// otherFiles reports whether dir holds files of something else than an earlier
+// install, this program as downloaded, or a new file system's lost+found.
+func otherFiles(dir string) bool {
+	if _, err := os.Stat(filepath.Join(dir, "etc", "config.toml")); err == nil {
+		return false
+	}
+	ents, _ := os.ReadDir(dir) // a folder that cannot be read: install says why
+	exe, _ := os.Executable()
+	return slices.ContainsFunc(ents, func(e fs.DirEntry) bool {
+		return e.Name() != "lost+found" && filepath.Join(dir, e.Name()) != exe
+	})
+}
+
+// basePath is what the tick line in the crontab can hold unquoted.
+var basePath = regexp.MustCompile(`^/[A-Za-z0-9._/-]+$`)
+
+// askBase takes a new or empty folder, or an earlier install: install sets
+// the folder's owner and mode, which must not happen to /tmp or a share.
 func (w *wiz) askBase() string {
 	fmt.Fprintln(w.out, "  Where should the program keep its files? Outside any shared folder.")
 	for {
@@ -152,8 +169,12 @@ func (w *wiz) askBase() string {
 			continue
 		}
 		b = filepath.Clean(b)
-		if config.SplitSafe(b) != nil {
-			fmt.Fprintln(w.out, "  The path cannot have spaces, quotes, backslashes or commas")
+		if !basePath.MatchString(b) {
+			fmt.Fprintln(w.out, "  Use only letters, digits and / . _ - in the path")
+			continue
+		}
+		if otherFiles(b) {
+			fmt.Fprintf(w.out, "  %s already holds other files: type a new folder\n", b)
 			continue
 		}
 		return b
@@ -174,6 +195,27 @@ func (w *wiz) resticPassword(base string) error {
 		return nil
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
+	}
+	if w.pick("Do you already have backups in Internxt from an earlier install?", []string{
+		"No, this is the first install: make a new password",
+		"Yes: type their backup password",
+	}, 0) == 1 {
+		pw := ""
+		for pw == "" { // twice: a typo would init a missing repo with it
+			if pw = w.password(); pw == "" {
+				continue
+			}
+			fmt.Fprintln(w.out, "  Again, to check it:")
+			if w.password() != pw {
+				fmt.Fprintln(w.out, "  The two do not match: type it again.")
+				pw = ""
+			}
+		}
+		if err := state.WriteFile(p, []byte(pw+"\n")); err != nil {
+			return err
+		}
+		w.done("Backup password saved. If the last step says it is wrong, delete " + p + " and run setup again")
+		return nil
 	}
 	pw := newPassword()
 	fmt.Fprintf(w.out, `  This password locks your backups. Without it nobody, not even you, can open them.
@@ -366,10 +408,15 @@ func (w *wiz) appHooks(s *config.Set, apps []string) error {
 	}, 0) != 0 {
 		return nil
 	}
-	pre, post := "#!/bin/sh\n# written by internxt-offsite setup\nset -e\n", "#!/bin/sh\n# written by internxt-offsite setup\nrc=0\n"
+	// post starts only what pre found running: not one-shot services, nor ones stopped on purpose.
+	// A list post could not start (or never ran for) stays, and the next pre keeps it.
+	head := "#!/bin/sh\n# written by internxt-offsite setup\nst=$(dirname \"$0\")/../../state\n"
+	pre, post := head+"set -e\n", head+"rc=0\n"
 	for _, a := range apps {
-		pre += "docker compose -p " + a + " stop\n"
-		post += "docker compose -p " + a + " start || rc=1\n"
+		f := `"$st/hook-` + s.Name + "-" + a + `.running"`
+		pre += "[ -s " + f + " ] || docker compose -p " + a + " ps --services --status running > " + f + "\ndocker compose -p " + a + " stop\n"
+		post += "svc=$(cat " + f + " 2>/dev/null) || svc=\n" +
+			"if [ -z \"$svc\" ] || docker compose -p " + a + " start $svc; then rm -f " + f + "; else rc=1; fi\n"
 	}
 	s.PreHook, s.PostHook = "etc/hooks/"+s.Name+"-pre.sh", "etc/hooks/"+s.Name+"-post.sh"
 	for f, data := range map[string]string{s.PreHook: pre, s.PostHook: post + "exit $rc\n"} {
@@ -464,20 +511,33 @@ func (w *wiz) alerts(ctx context.Context, base string, create func(context.Conte
 			}
 			continue
 		}
-		fmt.Fprintln(w.out, "  creating the alerts...")
-		urls, err := create(ctx, key)
-		if err != nil {
-			fmt.Fprintf(w.out, "  %v\n", err)
-			continue
-		}
-		if err := state.WriteFile(filepath.Join(base, notify.KeyFile), []byte(key+"\n")); err != nil {
+		if err := w.createAlerts(ctx, base, key, create); !errors.Is(err, errRefused) {
 			return err
 		}
-		if err := state.WriteFile(filepath.Join(base, "secrets", "hc.url"), urls); err != nil {
-			return err
-		}
-		w.c.Notify = config.Notify{Type: "healthchecks", URLFile: "secrets/hc.url", Payload: "exit-code"}
-		w.done("Alerts created: you get an email when a backup fails or stops")
-		return nil
 	}
+}
+
+var errRefused = errors.New("the alerts were not created")
+
+// createAlerts creates or updates the checks and keeps the key; tick then
+// lowers the daily grace again after the seed. errRefused: the error is shown.
+func (w *wiz) createAlerts(ctx context.Context, base, key string, create func(context.Context, string) ([]byte, error)) error {
+	fmt.Fprintln(w.out, "  creating the alerts...")
+	urls, err := create(ctx, key)
+	if err != nil {
+		fmt.Fprintf(w.out, "  %v\n", err)
+		return errRefused
+	}
+	if err := state.WriteFile(filepath.Join(base, notify.KeyFile), []byte(key+"\n")); err != nil {
+		return err
+	}
+	if err := state.WriteFile(filepath.Join(base, "secrets", "hc.url"), urls); err != nil {
+		return err
+	}
+	if err := os.Remove(filepath.Join(base, notify.GraceMark)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	w.c.Notify = config.Notify{Type: "healthchecks", URLFile: "secrets/hc.url", Payload: "exit-code"}
+	w.done("Alerts created: you get an email when a backup fails or stops")
+	return nil
 }

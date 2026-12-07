@@ -15,6 +15,9 @@ import (
 // setup writes it, and tick uses it once to lower the daily grace after the seed.
 const KeyFile = "secrets/hc.key"
 
+// GraceMark under base_dir records that tick lowered the daily grace; creating the checks again removes it.
+const GraceMark = "state/hc-grace-lowered"
+
 // shortcut: hosted healthchecks.io only; a self-hosted instance would need this in the config.
 var (
 	apiURL    = "https://healthchecks.io/api/v3/checks/"

@@ -43,12 +43,12 @@ $BASE/bin/internxt-offsite status
 
 | Screen | Asks | Does by itself |
 |---|---|---|
-| 1 Install folder | the folder (`/srv/internxt-offsite` by default); not asked when it runs as `$BASE/bin/internxt-offsite` | `install` (2.1). If `base_dir` in the config names another folder (it was moved), sets it to this one |
+| 1 Install folder | the folder (`/srv/internxt-offsite` by default): new, empty (or holding only this program or `lost+found`) or an earlier install, only letters, digits and `/._-` (`install` sets its owner and mode); not asked when it runs as `$BASE/bin/internxt-offsite` | `install` (2.1). If `base_dir` in the config names another folder (it was moved), sets it to this one |
 | 2 Internxt account | email, password and 2FA code, only when the login does not work | the login of 2.3 |
-| 3 Backup password | to paste the password it shows back, as proof that it is saved | `secrets/restic.pw` (26 base32 characters, 130 bits) when there is none; an existing one is never replaced |
-| 4 What to back up | the folders, one per line; which are the most important; that what lies next to them is not backed up | one set per folder, named after it. Important ones: repo `crit`, first in order and the only ones backed up above 95 % of the quota; the rest: `main`. `btrfs` snapshot when the folder passes the check of `doctor`, otherwise live files (it shows why). `drift_roots`: the parent folders; `drift_ignore`: what lies next to the chosen folders. A running docker compose project with its compose files inside a folder gets `etc/hooks/<set>-pre.sh` (`docker compose -p <project> stop`) and `-post.sh` (`start`); without a snapshot it asks first, since the apps then stay stopped for the whole backup |
-| 5 Alerts | a Healthchecks API key (read-write, from the project's Settings › API Access); skipping takes a second answer | creates the checks `ixo-daily`, `ixo-seed`, `ixo-verify`, `ixo-monthly` and `ixo-tripwire` (name and slug) with the periods of 6.1 and every integration of the project; a check with one of those slugs, hand-made too, is updated in place (same ping URL), not duplicated; writes `secrets/hc.url` and `secrets/hc.key`. With a valid `hc.url` and no `hc.key` (alerts made by hand) it asks for the key to recreate them; Enter keeps them as they are |
-| 6 Finish | whether to start the first backup now | validates and writes the config; `init` of each repo that does not exist; `doctor`, showing only what is not `OK` and stopping on a `FAIL`; the line of section 5 in root's crontab, in place of an earlier one of the same binary (if `crontab` fails, it prints the line for the NAS scheduler); the first `run` in the background, output in `logs/first-run.txt` |
+| 3 Backup password | whether there are backups from an earlier install. No: to paste the password it shows back, as proof that it is saved. Yes: their password, twice (checked at step 6 against the repos that exist; if it is wrong, delete `secrets/restic.pw` and run setup again) | `secrets/restic.pw` (new: 26 base32 characters, 130 bits) when there is none; an existing one is never replaced |
+| 4 What to back up | the folders, one per line; which are the most important; that what lies next to them is not backed up | one set per folder, named after it. Important ones: repo `crit`, first in order and the only ones backed up above 95 % of the quota; the rest: `main`. `btrfs` snapshot when the folder passes the check of `doctor`, otherwise live files (it shows why). `drift_roots`: the parent folders; `drift_ignore`: what lies next to the chosen folders. A running docker compose project with its compose files inside a folder gets `etc/hooks/<set>-pre.sh` (the project's running services to `state/hook-<set>-<project>.running`, then `docker compose -p <project> stop`) and `-post.sh` (`start` of those services only: not one-shot ones, nor ones stopped on purpose; a list it could not start stays for the next run); without a snapshot it asks first, since the apps then stay stopped for the whole backup |
+| 5 Alerts | a Healthchecks API key (read-write, from the project's Settings › API Access); skipping takes a second answer | creates the checks `ixo-daily`, `ixo-seed`, `ixo-verify`, `ixo-monthly` and `ixo-tripwire` (name and slug) with the periods of 6.1 and every integration of the project; a check with one of those slugs, hand-made too, is updated in place (same ping URL), not duplicated; writes `secrets/hc.url` and `secrets/hc.key`. With a valid `hc.url` and no `hc.key` (alerts made by hand) it asks for the key to recreate them; Enter keeps them as they are. |
+| 6 Finish | nothing | validates and writes the config; `init` of each repo that does not exist; `doctor`, showing only what is not `OK` and stopping on a `FAIL`; the line of section 5 in root's crontab, in place of any earlier `internxt-offsite … tick` line (if `crontab` fails, setup ends with an error that prints the line for the NAS scheduler). Nothing has run yet, so the first `tick`, within 15 minutes, starts the first backup (output in `logs/tick.log`) |
 
 - Run it again at any time: a step already done shows `✓` and is skipped. At step 4,
   `Keep these folders?` keeps the sets as they are, edits made with `config` included; choosing
@@ -217,7 +217,7 @@ $BASE/bin/internxt-offsite init main
 ### 4.3 First backup
 
 - Measured on a NAS on 2026-12-02 (128 MiB packs, no cap, one large random file): about 30 MB/s up, limited by Internxt, and 75 MB/s down, the whole of a 600 Mbit/s line (`docs/manual-tests.md` §4). The default cap `25M` holds both at 26 MB/s. Many small files upload slower: write down the real speed of your seed.
-- Wait for the 04:30 `tick` (task from section 5), or start it by hand (no daily ping, same window until 03:30).
+- The first `tick` after the task of section 5 is added starts it, as nothing has run yet; later ones at 04:30. Or start it by hand (no daily ping, same window until 03:30).
   Without `nohup`, closing the terminal or losing ssh stops the `run` like Ctrl-C (post_hook, Btrfs snapshot deleted, report, no restic lock left),
   but what was uploaded since the last index save (up to about 10 min; all of it if the tranche had run for less) stays orphaned until the next prune.
   To keep it running after you disconnect, use `nohup` (or tmux/screen) and output to a file, not to a pipe
@@ -227,7 +227,7 @@ $BASE/bin/internxt-offsite init main
 nohup $BASE/bin/internxt-offsite run > "$BASE/logs/first-run.txt" 2>&1 &
 ```
 
-- Check in Healthchecks that each check leaves the "new" state: `daily` and `tripwire` after the first 04:30 `tick`, `seed` with the first tranche uploaded, `verify` on the first Sunday and `monthly` with the first `maintenance` (first Sunday of the month with the seed finished). If one is still "new" past that point, its URL is missing or wrong (`WARN  notify` from `doctor`, 6.2).
+- Check in Healthchecks that each check leaves the "new" state: `daily` and `tripwire` after the first `tick`, `seed` with the first tranche uploaded, `verify` on the first Sunday and `monthly` with the first `maintenance` (first Sunday of the month with the seed finished). If one is still "new" past that point, its URL is missing or wrong (`WARN  notify` from `doctor`, 6.2).
 
 ### 4.4 Seed output
 
@@ -314,7 +314,7 @@ Exit 14 if the last failure was a login one; 10 otherwise.
 
 | Check | Period / grace | Ping | Alerts if |
 |---|---|---|---|
-| `daily` | 1 d / 6 h (30 h during the seed and until `unverified packs: 0`: its `run` lasts almost a day). With `secrets/hc.key`, the first `run` of a `tick` with the seed uploaded and read back lowers it to 6 h once (`OK    healthchecks: daily grace lowered to 6h0m0s, ...`; on failure `WARN` and again after the next `run`) | start and result of `run` from `tick` | result other than 0, or no ping arrives |
+| `daily` | 1 d / 6 h (30 h during the seed and until `unverified packs: 0`: its `run` lasts almost a day). With `secrets/hc.key`, a `tick` sets it before the start ping of its `run`: to 6 h once the seed is uploaded and read back (`OK    healthchecks: daily grace set to 6h0m0s, ...`), and back to 30 h when a set has a seed to upload (folders added); on failure `WARN` and again before the next `run` | start and result of `run` from `tick` | result other than 0, or no ping arrives |
 | `seed` | 1 d / 4 d | each tranche; after the seed, each backup that creates a snapshot | 4 days without a ping |
 | `verify` | 7 d / 2 d | start and result of the weekly verification | check or read-back error, subset behind schedule |
 | `monthly` | 31 d / 7 d | start and result of `maintenance` | forget, prune or drill with an error, or not run |
