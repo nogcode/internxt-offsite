@@ -38,19 +38,19 @@ var periods = map[string][2]time.Duration{
 	CheckTripwire: {day, 6 * time.Hour},
 }
 
-// CheckName is a check's name in the Healthchecks project.
-func CheckName(check string) string { return "offsite-" + check }
+// CheckName is a check's name and slug in the Healthchecks project.
+func CheckName(check string) string { return "ixo-" + check }
 
 // CreateChecks creates the checks in the project of key, or updates the ones
-// with the same name, sends their alerts to every integration of the project,
-// and returns the URL file for them.
+// with the same slug (hand-made ones too: same ping URLs), sends their alerts
+// to every integration of the project, and returns the URL file for them.
 func CreateChecks(ctx context.Context, key string) ([]byte, error) {
 	var b strings.Builder
 	for _, c := range checks {
 		var res struct {
 			PingURL string `json:"ping_url"`
 		}
-		body := map[string]any{"name": CheckName(c), "timeout": secs(periods[c][0]), "grace": secs(periods[c][1]), "unique": []string{"name"}, "channels": "*"}
+		body := map[string]any{"name": CheckName(c), "slug": CheckName(c), "timeout": secs(periods[c][0]), "grace": secs(periods[c][1]), "unique": []string{"slug"}, "channels": "*"}
 		if err := callAPI(ctx, key, body, &res); err != nil {
 			return nil, fmt.Errorf("healthchecks %s: %w", c, err)
 		}
@@ -63,9 +63,9 @@ func CreateChecks(ctx context.Context, key string) ([]byte, error) {
 	return data, nil
 }
 
-// SetGrace changes the grace of check, found by name, in the project of key.
+// SetGrace changes the grace of check, found by slug, in the project of key.
 func SetGrace(ctx context.Context, key, check string, grace time.Duration) error {
-	body := map[string]any{"name": CheckName(check), "timeout": secs(periods[check][0]), "grace": secs(grace), "unique": []string{"name"}}
+	body := map[string]any{"name": CheckName(check), "slug": CheckName(check), "timeout": secs(periods[check][0]), "grace": secs(grace), "unique": []string{"slug"}}
 	if err := callAPI(ctx, key, body, nil); err != nil {
 		return fmt.Errorf("healthchecks %s grace: %w", check, err)
 	}

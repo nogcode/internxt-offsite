@@ -284,13 +284,27 @@ func TestSetupMovedBase(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	in := lines("me@example.com", "hunter2", "", data, "") + keys(down, enter)
+	in := lines("me@example.com", "hunter2", "", data, "") +
+		lines("") + // alerts made by hand: Enter keeps them
+		keys(down, enter)
 	var out strings.Builder
 	if err := Setup(context.Background(), strings.NewReader(in), &out, base, d); err != nil {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
 	c, err := config.Load(filepath.Join(base, "etc", "config.toml"))
-	if err != nil || c.General.BaseDir != base || !strings.Contains(out.String(), "named "+old+" as the install folder; now "+base) || !strings.Contains(out.String(), "✓ Alerts already set") {
+	if err != nil || c.General.BaseDir != base || !strings.Contains(out.String(), "named "+old+" as the install folder; now "+base) ||
+		!strings.Contains(out.String(), "the slugs ixo-* are updated") || !strings.Contains(out.String(), "✓ Alerts kept as they are") || c.Notify.Type != "healthchecks" {
 		t.Fatalf("config %+v: %v\n%s", c, err, out.String())
+	}
+
+	// again, with the API key: the alerts are recreated and the key kept
+	out.Reset()
+	if err := Setup(context.Background(), strings.NewReader(keys(enter)+lines("rw")+keys(down, enter)), &out, base, d); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	key, _ := os.ReadFile(filepath.Join(base, "secrets", "hc.key"))
+	urls, _ := os.ReadFile(filepath.Join(base, "secrets", "hc.url"))
+	if string(key) != "rw\n" || string(urls) != "daily https://hc-ping.com/d\nseed https://hc-ping.com/s\n" || !strings.Contains(out.String(), "✓ Alerts created") {
+		t.Fatalf("key %q, urls %q:\n%s", key, urls, out.String())
 	}
 }

@@ -424,20 +424,39 @@ func (w *wiz) confirmIgnore(ignore []string) bool {
 }
 
 // alerts creates the Healthchecks checks from an API key, so each backup that
-// fails or stops sends an email; skipping them needs a second answer.
+// fails or stops sends an email; skipping them needs a second answer. Alerts
+// made by hand (no key) are recreated from a key, or kept as they are.
 func (w *wiz) alerts(ctx context.Context, base string, create func(context.Context, string) ([]byte, error)) error {
+	byHand := false
 	if n := w.c.Notify; n.Type == "healthchecks" {
 		if _, err := notify.New(n, base); err == nil {
-			w.done("Alerts already set")
-			return nil
+			if _, err := os.Stat(filepath.Join(base, notify.KeyFile)); err == nil {
+				w.done("Alerts already set")
+				return nil
+			}
+			byHand = true
 		}
 	}
-	fmt.Fprint(w.out, `  Get an email when a backup fails or stops (free):
+	prompt := "API key (Enter to skip)"
+	if byHand {
+		prompt = "API key (Enter keeps them as they are)"
+		fmt.Fprintf(w.out, `  Your alerts were set up by hand. With an API key, setup recreates them:
+    the checks with the slugs %s are updated in place (same ping URLs),
+    and the daily grace is shortened on its own once the first upload ends.
+    In your project: Settings › API Access › Create API key (not the read-only one)
+`, notify.CheckName("*"))
+	} else {
+		fmt.Fprint(w.out, `  Get an email when a backup fails or stops (free):
     1. Create an account at https://healthchecks.io
     2. In your project: Settings › API Access › Create API key (not the read-only one)
 `)
+	}
 	for {
-		key := w.line("API key (Enter to skip)", "")
+		key := w.line(prompt, "")
+		if key == "" && byHand {
+			w.done("Alerts kept as they are")
+			return nil
+		}
 		if key == "" {
 			if w.pick("Without alerts nobody tells you when backups stop. Skip them?", []string{"No, go back", "Yes, skip alerts"}, 0) == 1 {
 				w.c.Notify = config.Notify{Type: "none", Payload: "exit-code"}

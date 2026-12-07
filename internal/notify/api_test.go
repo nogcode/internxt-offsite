@@ -10,10 +10,10 @@ import (
 	"testing"
 )
 
-// fakeAPI is a Healthchecks checks endpoint that upserts by name.
+// fakeAPI is a Healthchecks checks endpoint that upserts by slug.
 type fakeAPI struct {
 	mu     sync.Mutex
-	checks map[string]map[string]any // name -> last body
+	checks map[string]map[string]any // slug -> last body
 	posts  int
 	code   int // answer every request with it when set
 }
@@ -35,7 +35,11 @@ func (f *fakeAPI) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f.posts++
-	name, _ := b["name"].(string)
+	if u, _ := b["unique"].([]any); len(u) != 1 || u[0] != "slug" {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	name, _ := b["slug"].(string)
 	code := http.StatusCreated
 	if old, ok := f.checks[name]; ok {
 		code = http.StatusOK
@@ -62,31 +66,32 @@ func newAPI(t *testing.T) *fakeAPI {
 
 func TestCreateChecks(t *testing.T) {
 	f := newAPI(t)
-	for range 2 { // the second call updates the same five checks
+	f.checks["ixo-daily"] = map[string]any{"name": "made by hand", "slug": "ixo-daily", "grace": float64(60)} // updated, not duplicated
+	for range 2 {                                                                                             // the second call updates the same five checks
 		data, err := CreateChecks(context.Background(), " rw-key\n")
 		if err != nil {
 			t.Fatal(err)
 		}
 		urls, err := parseURLs(data)
-		if err != nil || len(urls) != len(checks) || urls[CheckDaily] != "https://hc-ping.com/uuid-offsite-daily" {
+		if err != nil || len(urls) != len(checks) || urls[CheckDaily] != "https://hc-ping.com/uuid-ixo-daily" {
 			t.Fatalf("url file %q: %v", data, err)
 		}
 	}
 	if len(f.checks) != len(checks) || f.posts != 2*len(checks) {
 		t.Fatalf("%d checks after %d posts, want %d after %d", len(f.checks), f.posts, len(checks), 2*len(checks))
 	}
-	d := f.checks["offsite-daily"]
-	if d["timeout"] != float64(86400) || d["grace"] != float64(108000) || d["channels"] != "*" {
+	d := f.checks["ixo-daily"]
+	if d["name"] != "ixo-daily" || d["timeout"] != float64(86400) || d["grace"] != float64(108000) || d["channels"] != "*" {
 		t.Fatalf("daily = %v", d)
 	}
-	if m := f.checks["offsite-monthly"]; m["timeout"] != float64(31*86400) || m["grace"] != float64(7*86400) {
+	if m := f.checks["ixo-monthly"]; m["timeout"] != float64(31*86400) || m["grace"] != float64(7*86400) {
 		t.Fatalf("monthly = %v", m)
 	}
 
 	if err := SetGrace(context.Background(), "rw-key", CheckDaily, DailyGrace); err != nil {
 		t.Fatal(err)
 	}
-	if d := f.checks["offsite-daily"]; d["grace"] != float64(6*3600) || d["timeout"] != float64(86400) {
+	if d := f.checks["ixo-daily"]; d["grace"] != float64(6*3600) || d["timeout"] != float64(86400) {
 		t.Fatalf("daily after SetGrace = %v", d)
 	}
 }
