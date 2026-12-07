@@ -116,7 +116,7 @@ func TestProfiles(t *testing.T) {
 		{func() error { _, err := e.Prune(ctx); return err }, []string{"prune"}, true},
 		{func() error { _, err := e.Prune(ctx, "--dry-run"); return err }, []string{"prune", "--dry-run"}, false},
 		{func() error { _, err := e.Check(ctx, "--read-data-subset", "1%"); return err }, []string{"check", "--read-data-subset", "1%"}, false},
-		{func() error { return e.Restore(ctx, "abc", "/t", "/a", "/b") }, []string{"restore", "--target", "/t", "--exclude-xattr", "security.*", "--include", "/a", "--include", "/b", "--", "abc"}, false},
+		{func() error { return e.Restore(ctx, "abc", "/t", "/a", "/b[1]") }, []string{"restore", "--target", "/t", "--exclude-xattr", "security.*", "--verify", "--include", "/a", "--include", `/b\[1]`, "--", "abc"}, false},
 		{func() error { return e.Cat(ctx, &strings.Builder{}, "pack", "ff") }, []string{"cat", "pack", "ff"}, false},
 	}
 	for _, c := range calls {
@@ -189,6 +189,26 @@ func TestSnapshotsAndList(t *testing.T) {
 	ids, err := e.List(context.Background(), "packs")
 	if err != nil || !slices.Equal(ids, []string{"p1", "p2"}) {
 		t.Fatalf("list = %q, %v", ids, err)
+	}
+}
+
+func TestLs(t *testing.T) {
+	e, dir := fake(t)
+	// restic 0.19.1: the snapshot, the listed dir itself, then its entries
+	out := `{"id":"ab","paths":["/src"],"message_type":"snapshot","struct_type":"snapshot"}
+{"name":"a","type":"dir","path":"/src/a","mtime":"2026-12-05T23:43:21.8+01:00","message_type":"node","struct_type":"node"}
+{"name":"f1.txt","type":"file","path":"/src/a/f1.txt","size":4,"mtime":"2026-12-05T23:43:21.8+01:00","message_type":"node","struct_type":"node"}
+{"name":"sub","type":"dir","path":"/src/a/sub","mtime":"2026-12-05T23:43:21.8+01:00","message_type":"node","struct_type":"node"}
+`
+	if err := os.WriteFile(filepath.Join(dir, "stdout"), []byte(out), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	n, err := e.Ls(context.Background(), "ab", "/src/a")
+	if err != nil || len(n) != 2 || n[0].Name != "f1.txt" || n[0].Size != 4 || n[0].MTime.Minute() != 43 || n[1].Type != "dir" || n[1].Path != "/src/a/sub" {
+		t.Fatalf("ls = %+v, %v", n, err)
+	}
+	if got, want := readLines(t, filepath.Join(dir, "args")), e.args(false, "ls", "--json", "--", "ab", "/src/a"); !slices.Equal(got, want) {
+		t.Errorf("argv = %q, want %q", got, want)
 	}
 }
 
@@ -333,5 +353,19 @@ func TestCancel(t *testing.T) {
 				t.Errorf("took %v", d)
 			}
 		})
+	}
+}
+
+func TestEscapePattern(t *testing.T) {
+	for in, want := range map[string]string{
+		"/a/b.jpg":        "/a/b.jpg",
+		"/a/[x]*?.jpg":    `/a/\[x]\*\?.jpg`,
+		`/a/back\slash`:   `/a/back\\slash`,
+		"/a/sp ace/ñ.md":  "/a/sp ace/ñ.md",
+		"/a/caf\xe9[.txt": "/a/caf\xe9\\[.txt", // Latin-1, not UTF-8: the bytes pass through
+	} {
+		if got := escapePattern(in); got != want {
+			t.Errorf("escapePattern(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

@@ -32,6 +32,8 @@ commands:
   prune [--max-repack-size <size>]
                          prune (tripwire-gated); default 0: delete unused packs only
   drill                  restore a sample to scratch and compare
+  restore                browse the sets, their versions (snapshots) and folders, and restore a
+                         file or folder into base_dir/restore after a confirmation (interactive)
   status                 last runs and their errors, seed progress, quota, verify coverage
   escrow export [-o file] | test [-i identity] [kit]
                          build the encrypted kit or test decrypting it
@@ -43,16 +45,17 @@ the binary (bin/internxt-offsite under base_dir), never the working directory.
 // commands run with a loaded, valid config; "config" and "install" are
 // dispatched apart because they must work without one.
 var commands = map[string]func(c *config.Config, args []string) error{
-	"doctor": cmdDoctor,
-	"init":   cmdInit,
-	"tick":   cmdTick,
-	"run":    cmdRun,
-	"verify": cmdVerify,
-	"forget": cmdForget,
-	"prune":  cmdPrune,
-	"drill":  cmdDrill,
-	"status": cmdStatus,
-	"escrow": cmdEscrow,
+	"doctor":  cmdDoctor,
+	"init":    cmdInit,
+	"tick":    cmdTick,
+	"run":     cmdRun,
+	"verify":  cmdVerify,
+	"forget":  cmdForget,
+	"prune":   cmdPrune,
+	"drill":   cmdDrill,
+	"restore": cmdRestore,
+	"status":  cmdStatus,
+	"escrow":  cmdEscrow,
 }
 
 func main() {
