@@ -167,7 +167,8 @@ func TestInstall(t *testing.T) {
 	if c == nil || c.General.BaseDir != base || len(c.Repos) != 2 {
 		t.Fatalf("starter config: %+v %v", c, err)
 	}
-	for _, w := range []string{"config.toml: starter written", "config, option l", "doctor", "every 15 minutes:\n   PATH=" + hooks.MinimalPath + " " +
+	nextSteps(&out, base)
+	for _, w := range []string{"config.toml: starter written", "bin/internxt-offsite setup", "config, option l", "doctor", "every 15 minutes:\n   PATH=" + hooks.MinimalPath + " " +
 		filepath.Join(base, "bin", "internxt-offsite") + " -c " + filepath.Join(base, "etc", "config.toml") + " tick >> " + filepath.Join(base, "logs", "tick.log") + " 2>&1\n"} {
 		if !strings.Contains(out.String(), w) {
 			t.Errorf("output lacks %q:\n%s", w, out.String())

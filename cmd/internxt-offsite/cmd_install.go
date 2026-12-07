@@ -85,7 +85,11 @@ func cmdInstall(args []string) error {
 	}
 	ctx, stop := signalContext()
 	defer stop()
-	return install(ctx, *base, *arch, os.Stdout)
+	if err := install(ctx, *base, *arch, os.Stdout); err != nil {
+		return err
+	}
+	nextSteps(os.Stdout, *base)
+	return nil
 }
 
 // install lays out base and places the binaries and a starter config.
@@ -156,7 +160,6 @@ func install(ctx context.Context, base, arch string, w io.Writer) error {
 	if err := checkTree(base); err != nil { // e.g. a base_dir made through a share, or files a user can replace
 		return fmt.Errorf("install: %w; tick runs these as root: make them root-owned and not group/other-writable", err)
 	}
-	nextSteps(w, base)
 	return nil
 }
 
@@ -296,12 +299,13 @@ func starterConfig(base string) *config.Config {
 	return c
 }
 
-// nextSteps pins the scheduler's PATH (btrfs, and docker for hooks) and keeps the tick output, which status only summarises.
-// shortcut: logs/tick.log is not rotated (a tick with nothing due prints nothing); add rotation if it ever grows large.
+// nextSteps are the manual steps that setup does by itself.
 func nextSteps(w io.Writer, base string) {
 	bin, cfg := filepath.Join(base, "bin", "internxt-offsite"), filepath.Join(base, "etc", "config.toml")
 	fmt.Fprintf(w, `
-Next steps (as root):
+Next: %[1]s setup  (does all of the steps below, asking only what it needs)
+
+By hand instead (as root):
 1. Edit the config: %[1]s -c %[2]s config
 2. Create the secrets with "umask 077" (files 0600, root):
    %[3]s/restic.pw     restic repo password, one line
@@ -311,7 +315,7 @@ Next steps (as root):
 4. Check: %[1]s -c %[2]s doctor
    then run "init crit" and "init main" if doctor reports a repo as not initialised.
 5. Schedule as root (cron, systemd timer or the NAS task scheduler), every 15 minutes:
-   PATH=%[4]s %[1]s -c %[2]s tick >> %[5]s 2>&1
-   (tick runs with this PATH, not your shell's: check "PATH=%[4]s command -v btrfs", and docker if your hooks use it)
-`, bin, cfg, filepath.Join(base, "secrets"), hooks.MinimalPath, filepath.Join(base, "logs", "tick.log"))
+   %[4]s
+   (tick runs with this PATH, not your shell's: check "PATH=%[5]s command -v btrfs", and docker if your hooks use it)
+`, bin, cfg, filepath.Join(base, "secrets"), tickCommand(base), hooks.MinimalPath)
 }

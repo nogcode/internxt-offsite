@@ -39,13 +39,14 @@ var (
 type abort struct{ err error }
 
 type wiz struct {
-	in     *bufio.Reader
-	tty    int // fd of in when it is a terminal, else -1
-	out    io.Writer
-	c      *config.Config
-	launch func(rclone, conf, stdin string, args ...string) error
-	restic atomic.Bool // Restore: a restic call is running
-	leave  func()      // Restore: after a signal, puts the terminal back and exits 130
+	in       *bufio.Reader
+	tty      int // fd of in when it is a terminal, else -1
+	out      io.Writer
+	c        *config.Config
+	launch   func(rclone, conf, stdin string, args ...string) error
+	mkRemote func(*config.Config) *transport.Remote // the login's remote; nil: transport.NewRemote
+	restic   atomic.Bool                            // Restore: a restic call is running
+	leave    func()                                 // Restore: after a signal, puts the terminal back and exits 130
 }
 
 const (
@@ -74,15 +75,7 @@ func Run(in io.Reader, out io.Writer, path string, launch func(rclone, conf, std
 	}
 	w := newWiz(in, out)
 	w.c, w.launch = c, launch
-	defer func() {
-		if r := recover(); r != nil {
-			a, ok := r.(abort)
-			if !ok {
-				panic(r)
-			}
-			err = a.err
-		}
-	}()
+	defer catch(&err)
 	for cur := 0; ; {
 		switch cur = w.pick(mainTitle, mainMenu, cur); cur {
 		case -1:
@@ -175,17 +168,17 @@ func (w *wiz) notify() (string, []item) {
 
 // login answers rclone's own login dialogue on its stdin, so the operator sees
 // only the wizard's questions, then checks the result: exit 0 is no proof
-// (with 2FA and no --all rclone exits 0 without a token).
-func (w *wiz) login() {
+// (with 2FA and no --all rclone exits 0 without a token). It reports whether the login works.
+func (w *wiz) login() bool {
 	if err := w.problems("general.base_dir"); err != nil {
 		fmt.Fprintf(w.out, "  %v\n", err)
-		return
+		return false
 	}
-	r := transport.NewRemote(w.c)
+	r := w.newRemote()
 	for _, p := range []string{r.Rclone, filepath.Dir(r.Conf)} {
 		if _, err := os.Stat(p); err != nil {
 			fmt.Fprintf(w.out, "  %s is missing: run install first\n", p)
-			return
+			return false
 		}
 	}
 	// reconnect keeps a working [inxt]; create would wipe it on the first answer
@@ -199,7 +192,7 @@ func (w *wiz) login() {
 		args = []string{"config", "create", "inxt", "internxt", "--all", "--no-output"}
 	case err != nil:
 		fmt.Fprintf(w.out, "  %s; login not started (for a new login, move the file away and choose Internxt login again)\n", firstLine(err))
-		return
+		return false
 	}
 	var pass string
 	if fresh {
@@ -209,16 +202,16 @@ func (w *wiz) login() {
 		}
 		if email == "" || pass == "" {
 			fmt.Fprintln(w.out, "  login cancelled")
-			return
+			return false
 		}
 		if strings.TrimSpace(pass) != pass {
 			fmt.Fprintln(w.out, "  login not started: rclone drops spaces at the ends of a password it reads from its input")
-			return
+			return false
 		}
 		if !utf8.ValidString(pass) {
 			// rclone asks again for such a password, which shifts every later answer
 			fmt.Fprintln(w.out, "  login not started: the password is not valid UTF-8")
-			return
+			return false
 		}
 		// --all order: email; "y" = type my own password; password; confirmation; "n" = no advanced config
 		answers = []string{email, "y", pass, pass, "n"}
@@ -237,7 +230,7 @@ func (w *wiz) login() {
 		} else {
 			fmt.Fprintf(w.out, "  login failed: %s; if the email or password changed, remove %s and choose Internxt login again\n", why, r.Conf)
 		}
-		return
+		return false
 	}
 	err = r.CheckConf()
 	if err == nil {
@@ -245,9 +238,17 @@ func (w *wiz) login() {
 	}
 	if err != nil {
 		fmt.Fprintf(w.out, "  %s\n", firstLine(err))
-		return
+		return false
 	}
 	fmt.Fprintln(w.out, "  login OK")
+	return true
+}
+
+func (w *wiz) newRemote() *transport.Remote {
+	if w.mkRemote != nil {
+		return w.mkRemote(w.c)
+	}
+	return transport.NewRemote(w.c)
 }
 
 // password reads one line without echo when the input is a terminal. The
