@@ -45,6 +45,7 @@ type wiz struct {
 	c      *config.Config
 	launch func(rclone, conf, stdin string, args ...string) error
 	restic atomic.Bool // Restore: a restic call is running
+	leave  func()      // Restore: after a signal, puts the terminal back and exits 130
 }
 
 const (

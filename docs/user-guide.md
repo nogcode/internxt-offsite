@@ -519,11 +519,13 @@ On the NAS, `restore` is an interactive browser of the copies; run it at a termi
 | Folder | `[restore this whole folder]`, subfolders, files with size and date | opens the subfolder, or asks to restore |
 | Confirmation | what, which version and where; `no` is preselected | `yes` restores |
 
-- Keys: ↑↓ or `j`/`k`, enter, esc/`q`/← to go back, Ctrl-C to leave.
+- Keys: ↑↓ or `j`/`k`, enter, esc/`q`/← to go back, Ctrl-C to leave (during a read or a restore too: then exit 130).
 - It never writes over the live data: a restore goes to `restore/<set>-<UTC date>-<id>/<path in the snapshot>`
   under `base_dir` (in a Btrfs set that path is `<vol>/.offsite-snap/<set>/<n>/…`). Copy it from there and delete it afterwards.
 - It restores with `--exclude-xattr 'security.*' --verify` through `--append-only`, and shows no progress.
   An error ends it with its exit code (section 7); choosing the same item again resumes.
+  A restore that wrote nothing is an error: a name that is not valid UTF-8 shows with `�` and cannot be
+  chosen alone; restore the folder that holds it.
 - It holds the run lock while it is open, so a `tick` in that time skips: close it when done.
 - Each screen is a read from Internxt (a restic start): about 10 s on a small repo.
 - Only the sets of the config are listed.

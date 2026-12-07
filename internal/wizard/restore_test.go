@@ -3,6 +3,8 @@ package wizard
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -17,6 +19,7 @@ type fakeRepo struct {
 	tree     map[string][]engine.Node
 	lsErr    error
 	restored []string // snapshot, target, path
+	nothing  bool     // Restore matches nothing and still succeeds, as restic does
 }
 
 func (f *fakeRepo) Snapshots(_ context.Context, args ...string) ([]engine.Snapshot, error) {
@@ -32,7 +35,10 @@ func (f *fakeRepo) Ls(_ context.Context, snapshot, dir string) ([]engine.Node, e
 
 func (f *fakeRepo) Restore(_ context.Context, snapshot, target string, include ...string) error {
 	f.restored = append(f.restored, snapshot, target, strings.Join(include, ","))
-	return nil
+	if f.nothing {
+		return nil
+	}
+	return os.MkdirAll(filepath.Join(target, include[0]), 0o700)
 }
 
 func TestRestore(t *testing.T) {
@@ -56,7 +62,8 @@ func TestRestore(t *testing.T) {
 			},
 		}
 	}
-	older := "/r/data-20261203T033000Z-aaaaaaaa"
+	dir := t.TempDir()
+	older := dir + "/data-20261203T033000Z-aaaaaaaa"
 	tests := []struct {
 		name, in string
 		want     []string // restored
@@ -82,7 +89,7 @@ func TestRestore(t *testing.T) {
 		{
 			"whole folder of the newest version",
 			keys(down, enter, enter, enter, down, enter, back, back, back),
-			[]string{"bbbbbbbb22", "/r/data-20261204T033000Z-bbbbbbbb", "/src"},
+			[]string{"bbbbbbbb22", dir + "/data-20261204T033000Z-bbbbbbbb", "/src"},
 			[]string{"  link  (symlink)\n"},
 		},
 		{"input ends in a menu", keys(down, enter, enter), nil, nil},
@@ -91,7 +98,7 @@ func TestRestore(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := newRepo()
-			src := Source{Sets: []string{"empty", "data"}, Repos: map[string]Repo{"empty": &fakeRepo{set: "empty"}, "data": repo}, Dir: "/r"}
+			src := Source{Sets: []string{"empty", "data"}, Repos: map[string]Repo{"empty": &fakeRepo{set: "empty"}, "data": repo}, Dir: dir}
 			var out strings.Builder
 			if err := Restore(context.Background(), strings.NewReader(tt.in), &out, src); err != nil {
 				t.Fatalf("Restore() = %v\n%s", err, out.String())
@@ -109,6 +116,16 @@ func TestRestore(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("a restore that wrote nothing is an error", func(t *testing.T) {
+		repo := newRepo()
+		repo.nothing = true
+		var out strings.Builder
+		err := Restore(context.Background(), strings.NewReader(keys(enter, down, enter, down, down, enter, down, enter)), &out, Source{Sets: []string{"data"}, Repos: map[string]Repo{"data": repo}, Dir: t.TempDir()})
+		if err == nil || !strings.Contains(err.Error(), "nothing was restored at ") || strings.Contains(out.String(), "Restored:") {
+			t.Errorf("Restore() = %v\n%s", err, out.String())
+		}
+	})
 
 	t.Run("a failed read ends it", func(t *testing.T) {
 		repo := newRepo()

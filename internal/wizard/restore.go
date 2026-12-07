@@ -38,9 +38,10 @@ func Restore(ctx context.Context, in io.Reader, out io.Writer, src Source) (err 
 	w := newWiz(in, out)
 	// A signal during a restic call stops restic, and the call's error ends Restore.
 	// In a menu nothing waits on ctx, so the signal ends the process from here.
+	// A signal that lands as a call ends is caught when busy's func clears the mark.
 	st, _ := term.GetState(w.tty) // nil off a terminal
-	defer context.AfterFunc(ctx, func() {
-		if w.restic.Load() {
+	w.leave = func() {
+		if ctx.Err() == nil {
 			return
 		}
 		if st != nil {
@@ -48,6 +49,11 @@ func Restore(ctx context.Context, in io.Reader, out io.Writer, src Source) (err 
 			fmt.Fprint(out, "\x1b[?25h\r\n")
 		}
 		os.Exit(130)
+	}
+	defer context.AfterFunc(ctx, func() {
+		if !w.restic.Load() {
+			w.leave()
+		}
 	})()
 	defer func() {
 		if r := recover(); r != nil {
@@ -164,6 +170,10 @@ func (w *wiz) restore(ctx context.Context, repo Repo, s engine.Snapshot, target,
 	if err != nil {
 		return err
 	}
+	// restic exits 0 when the include matches nothing: a name that is not UTF-8 is listed with U+FFFD
+	if _, err := os.Lstat(dst); err != nil {
+		return fmt.Errorf("nothing was restored at %s: if its name shows \ufffd, restore the folder that holds it", plain(dst))
+	}
 	fmt.Fprintf(w.out, "Restored: %s\n", plain(dst))
 	return nil
 }
@@ -172,11 +182,17 @@ func (w *wiz) restore(ctx context.Context, repo Repo, s engine.Snapshot, target,
 // returned func ends both, removing msg from a terminal.
 func (w *wiz) busy(msg string) func() {
 	w.restic.Store(true)
+	end := func() {
+		w.restic.Store(false)
+		if w.leave != nil {
+			w.leave() // a signal during the call (restic was stopped) or as it ended
+		}
+	}
 	if w.tty < 0 {
-		return func() { w.restic.Store(false) }
+		return end
 	}
 	fmt.Fprint(w.out, msg)
-	return func() { w.restic.Store(false); fmt.Fprint(w.out, "\r\x1b[K") }
+	return func() { fmt.Fprint(w.out, "\r\x1b[K"); end() }
 }
 
 // plain replaces control characters: a file name must not drive the terminal.
