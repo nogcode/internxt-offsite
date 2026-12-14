@@ -121,6 +121,7 @@ func recipients(ss []string) ([]age.Recipient, error) {
 	}
 	var rs []age.Recipient
 	for i, s := range ss {
+		//nolint:staticcheck // not ParsePostQuantumRecipients: it rejects the X25519 keys existing configs use; hybrid ones parse here too
 		if native, err := age.ParseRecipients(strings.NewReader(s)); err == nil {
 			rs = append(rs, native...)
 			continue
