@@ -70,7 +70,7 @@ func fixture(t *testing.T, recipients ...string) *config.Config {
 
 func newID(t *testing.T) *age.X25519Identity {
 	t.Helper()
-	id, err := age.GenerateX25519Identity()
+	id, err := age.GenerateX25519Identity() //nolint:staticcheck // the key type existing kits are sealed to
 	if err != nil {
 		t.Fatal(err)
 	}
