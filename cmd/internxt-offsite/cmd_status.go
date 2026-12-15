@@ -56,7 +56,11 @@ func status(ctx context.Context, c *config.Config, w io.Writer) error {
 	for _, a := range []string{schedule.Run, schedule.Verify, schedule.Maintenance} {
 		s := st[a]
 		line := fmt.Sprintf("  %-12s last %s", a, when(s.LastStart))
-		if !s.LastStart.IsZero() {
+		switch {
+		case s.LastStart.IsZero():
+		case s.LastFinish.Before(s.LastStart): // the seed's nested verify is recorded as started at the window end
+			line = fmt.Sprintf("  %-12s last %s, exit %d, covers slots until %s", a, when(s.LastFinish), s.LastResult, when(s.LastStart))
+		default:
 			line += fmt.Sprintf(", %s, exit %d", s.LastFinish.Sub(s.LastStart).Round(time.Second), s.LastResult)
 		}
 		if !s.NextRetry.IsZero() {

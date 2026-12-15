@@ -11,6 +11,7 @@ import (
 
 	"github.com/nogcode/internxt-offsite/internal/config"
 	"github.com/nogcode/internxt-offsite/internal/exitcode"
+	"github.com/nogcode/internxt-offsite/internal/schedule"
 	"github.com/nogcode/internxt-offsite/internal/state"
 	"github.com/nogcode/internxt-offsite/internal/transport"
 )
@@ -42,6 +43,10 @@ func TestStatus(t *testing.T) {
 	if err := state.WriteFile(filepath.Join(base, "state", "tripwire.json"), []byte(`{"block_deletes":true,"time":"2026-10-01T04:30:00Z","reasons":{"x":"repo crit: snapshot 1234 not made by this tool"}}`)); err != nil {
 		t.Fatal(err)
 	}
+	// the seed's nested verify: finished at t0, recorded as started at the window end
+	if err := schedule.Save(base, schedule.State{schedule.Verify: {LastStart: t0.Add(14 * time.Hour), LastFinish: t0}}); err != nil {
+		t.Fatal(err)
+	}
 	var b bytes.Buffer
 	if err := status(context.Background(), c, &b); err != nil {
 		t.Fatal(err)
@@ -49,6 +54,7 @@ func TestStatus(t *testing.T) {
 	out := b.String()
 	for _, want := range []string{
 		"run          last never",
+		"verify       last " + t0.Local().Format("2006-01-02 15:04") + ", exit 0, covers slots until " + t0.Add(14*time.Hour).Local().Format("2006-01-02 15:04") + "\n",
 		"run          2026-10-01", ", exit 3", // newest run report
 		"exit 3\n    set data: hook failed\n    drift: /x is not covered\n", // and why
 		"set crit       seed-complete (3/3)",
