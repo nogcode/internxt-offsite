@@ -62,12 +62,12 @@ type Prepared struct {
 	set      config.Set
 	cleanup  func() error
 	postDone bool
-	err      error // post hook failure after the snapshot; the backup still runs
+	err      error // post hook failure after the snapshot, or a missed sanity band; the backup still runs
 }
 
 // Prepare runs the pre hook, snapshots the set's paths and checks the sanity
-// band. On error it has already run the post hook and deleted the snapshot,
-// and the error concerns this set only.
+// band; a missed band is kept for Finish. On error it has already run the post
+// hook and deleted the snapshot, and the error concerns this set only.
 func (r *Runner) Prepare(ctx context.Context, s config.Set) (*Prepared, error) {
 	p := &Prepared{set: s, cleanup: func() error { return nil }}
 	resolved, ms, err := r.plan(ctx, s)
@@ -139,15 +139,18 @@ func (r *Runner) prepare(ctx context.Context, p *Prepared, ms []snapshot.Mapping
 	if p.Stats, err = walk(ctx, p.Paths); err != nil {
 		return err
 	}
-	if err := checkSanity(p.set.Sanity, p.Stats, last); err != nil {
-		return err
+	if p.Stats.Files == 0 { // how an unmounted share looks: nothing to back up
+		return errors.New("sanity: source is empty")
 	}
+	// a missed band does not skip the backup: older snapshots stay, and the set failing afterwards is the alert
+	p.err = errors.Join(p.err, checkSanity(p.set.Sanity, p.Stats, last))
 	p.ExcludeFile, err = r.writeExcludes(p.set, p.Paths)
 	return err
 }
 
 // Finish runs the post hook unless it already ran, deletes the snapshots and,
-// when backupErr is nil, records the stats as the set's last success. It keeps
+// when backupErr is nil, records the stats as the set's last success. It
+// returns what Prepare kept: a shrink is so reported once, against the last backup. It keeps
 // going after ctx is done (SIGTERM): post restarts what pre stopped.
 func (r *Runner) Finish(ctx context.Context, p *Prepared, backupErr error) error {
 	ctx = context.WithoutCancel(ctx)
@@ -239,13 +242,9 @@ func walk(ctx context.Context, paths []string) (Stats, error) {
 	return st, nil
 }
 
-// checkSanity compares a walk with the band and the last success. An empty
-// source always fails: it is how an unmounted share looks.
+// checkSanity compares a walk with the band and the last success.
 func checkSanity(s config.Sanity, cur, last Stats) error {
 	var errs []error
-	if cur.Files == 0 {
-		errs = append(errs, errors.New("sanity: source is empty"))
-	}
 	if cur.Files < int64(s.MinFiles) {
 		errs = append(errs, fmt.Errorf("sanity: %d files, min_files is %d", cur.Files, s.MinFiles))
 	}

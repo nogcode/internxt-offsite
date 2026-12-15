@@ -55,7 +55,6 @@ func TestCheckSanity(t *testing.T) {
 		want string // "" means ok
 	}{
 		{"no band", config.Sanity{}, Stats{Files: 1}, Stats{}, ""},
-		{"empty always fails", config.Sanity{}, Stats{}, Stats{}, "source is empty"},
 		{"min files", config.Sanity{MinFiles: 10}, Stats{Files: 9, Bytes: 1}, Stats{}, "9 files, min_files is 10"},
 		{"min files met", config.Sanity{MinFiles: 10}, Stats{Files: 10}, Stats{}, ""},
 		{"min bytes", config.Sanity{MinBytes: 100}, Stats{Files: 1, Bytes: 99}, Stats{}, "min_bytes is 100"},
@@ -192,11 +191,18 @@ func TestPrepareFinish(t *testing.T) {
 		t.Errorf("recorded stats = %+v", last)
 	}
 
-	// the next run compares with that success: losing the file breaks a 10% band
+	// the next run compares with that success: losing the file breaks a 10% band.
+	// The set is backed up all the same, fails afterwards and the new size is the next baseline.
 	s.Sanity.MaxShrinkPct = 10
 	must(t, os.Remove(filepath.Join(s.Paths[0], "a", "link")))
-	if _, err := r.Prepare(ctx, s); err == nil || !strings.Contains(err.Error(), "files shrank from 2 to 1") {
+	p, err = r.Prepare(ctx, s)
+	must(t, err)
+	if err := r.Finish(ctx, p, nil); err == nil || !strings.Contains(err.Error(), "files shrank from 2 to 1") {
 		t.Errorf("shrink: err = %v", err)
+	}
+	must(t, state.Read(filepath.Join(stateDir, "set-docs.json"), &last))
+	if last.Files != 1 {
+		t.Errorf("stats after a shrink = %+v, want the new size", last)
 	}
 }
 
@@ -234,7 +240,6 @@ func TestPrepareFailureRunsPost(t *testing.T) {
 			must(t, os.RemoveAll(filepath.Join(s.Paths[0], "a")))
 			must(t, os.Mkdir(filepath.Join(s.Paths[0], "a"), 0o000)) // unreadable
 		}, "sanity walk"},
-		{"min files", "0", func(_ *testing.T, _ *Runner, s *config.Set) { s.Sanity.MinFiles = 3 }, "2 files, min_files is 3"},
 		{"exclude file missing", "0", func(_ *testing.T, _ *Runner, s *config.Set) { s.ExcludeFile = "etc/nope" }, "exclude_file"},
 	}
 	for _, tt := range tests {

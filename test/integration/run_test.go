@@ -219,6 +219,16 @@ func TestRun(t *testing.T) {
 	}
 	_ = os.Remove(filepath.Join(state, "pre-fail"))
 
+	// a set under its sanity band is backed up all the same, and fails afterwards so the alert fires
+	orig, err := os.ReadFile(x.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runWrite(t, x.cfg, strings.Replace(string(orig), `name = "crit"`, "name = \"crit\"\nsanity = { min_files = 100000 }", 1), 0o600)
+	code, out = x.run("run", "crit")
+	runExpect(t, "run under the sanity band", code, out, 3, "OK    set crit: snapshot", "FAIL  set crit: sanity: ")
+	runWrite(t, x.cfg, string(orig), 0o600)
+
 	// SIGTERM mid-backup: restic stops and Finish still runs the post hook
 	// (Finish deletes btrfs snapshots the same way; see internal/sets and internal/snapshot tests)
 	engWriteTree(t, filepath.Join(src, "main"), map[string]int{"big.bin": 16 << 20})

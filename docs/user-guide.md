@@ -186,8 +186,11 @@ An entry without a day applies to all seven; each slot lasts until the next one,
 Weekdays at 2 MiB/s upload from 08:00 to 20:00 and no limit the rest of the time:
 `"Mon-08:00,2M:off Mon-20:00,off Tue-08:00,2M:off Tue-20:00,off Wed-08:00,2M:off Wed-20:00,off Thu-08:00,2M:off Thu-20:00,off Fri-08:00,2M:off Fri-20:00,off"`.
 
-Sanity: the set is **not backed up** (exit 3) if the source is empty, has fewer
-files or bytes than `min_files`/`min_bytes`, or shrinks more than `max_shrink_pct` % from the last success.
+Sanity: an empty source is **not backed up** (exit 3): it is how an unmounted share looks.
+A source with fewer files or bytes than `min_files`/`min_bytes`, or that shrinks more than
+`max_shrink_pct` % from the last success, is backed up and the set then ends in
+`FAIL  set X: sanity: ...` (exit 3, so the alert fires): the earlier versions stay in the repo.
+A shrink is reported once: the next run compares with this backup.
 
 ## 4. First start
 
