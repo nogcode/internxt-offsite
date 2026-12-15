@@ -136,6 +136,32 @@ without `..` (e.g. `etc/hooks/pre.sh`). You write them, for example to stop or d
 - `hook_timeout` per set (30 min by default); when it expires the hook is killed and counts as a failure.
 - With `btrfs`, `post_hook` runs as soon as the snapshot is taken; without btrfs, when the backup ends.
 
+Example: a `pre_hook` that dumps the SQLite databases of a container without stopping it. The image
+needs `sqlite3`, and the dumps must land below a path of the set:
+
+```sh
+#!/bin/sh
+set -eu
+docker exec <container> sh -euc '
+mkdir -p /config/db-dumps
+for db in /config/app.db /config/users.db; do
+  out=/config/db-dumps/${db##*/}
+  sqlite3 -readonly "$db" ".timeout 30000" ".backup $out.tmp"
+  mv "$out.tmp" "$out"
+done'
+```
+
+```toml
+pre_hook = "etc/hooks/dump.sh"   # in the [[set]]; chmod 755, owned by root
+```
+
+- It needs no `post_hook` or rotation: each run replaces the dump, and restic keeps the older versions.
+- Give two databases with the same file name different dump names.
+- If `docker` is not in the fixed `PATH`, write its absolute path.
+- If one dump fails (e.g. the container is stopped), the whole set is not backed up and the alert fires.
+- To restore: stop the app, copy each dump over its database, delete the old `-wal` and `-shm` files next to it
+  and give the file back to the app's user.
+
 ## 3. Configuration
 
 ### 3.1 `config` wizard
