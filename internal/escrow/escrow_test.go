@@ -61,7 +61,15 @@ func fixture(t *testing.T, recipients ...string) *config.Config {
 		confMarkers[0], confMarkers[1], confMarkers[2], confMarkers[3]), 0o600)
 	writeFile(t, filepath.Join(b, "bin/rclone"), fakeRclone, 0o700)
 	writeFile(t, filepath.Join(b, "bin/restic"), "#!/bin/sh\necho restic 0.19.1 compiled with go\n", 0o700)
+	writeFile(t, filepath.Join(b, "etc/config.toml"), "# CONFIG-MARKER\n", 0o600)
+	writeFile(t, filepath.Join(b, "etc/hooks/pre.sh"), "#!/bin/sh\n# HOOK-MARKER\n", 0o700)
+	writeFile(t, filepath.Join(b, "etc/docs.exclude"), "EXCLUDE-MARKER\n", 0o600)
+	writeFile(t, filepath.Join(b, "etc/rclone.conf.bak"), confMarkers[3], 0o600) // a stray file must stay out
 	c := config.Default()
+	c.Sets = []config.Set{ // the shared hook enters once
+		{Name: "docs", PreHook: "etc/hooks/pre.sh", ExcludeFile: "etc/docs.exclude"},
+		{Name: "photos", PreHook: "etc/hooks/./pre.sh"},
+	}
 	c.General.BaseDir = b
 	c.Repos = map[string]config.Repo{"main": {Remote: "offsite/restic-main"}}
 	c.Escrow.Recipients = recipients
@@ -123,7 +131,7 @@ func TestExportEachIdentityOpens(t *testing.T) {
 	}
 
 	wantNames := []string{
-		"RUNBOOK.txt", "repos/main/config", "repos/main/keys/" + keyA, "secrets/restic.pw", "versions.txt",
+		"RUNBOOK.txt", "etc/config.toml", "etc/docs.exclude", "etc/hooks/pre.sh", "repos/main/config", "repos/main/keys/" + keyA, "secrets/restic.pw", "versions.txt",
 	}
 	for _, id := range []age.Identity{a, b} {
 		ms, err := openKit(t, path, id)
@@ -157,10 +165,12 @@ func TestExportEachIdentityOpens(t *testing.T) {
 	// no secret reaches the output dir in plaintext
 	scan(t, filepath.Dir(path), append([]string{resticMarker}, confMarkers...)...)
 
-	// the decrypted kit carries restic.pw and nothing of rclone.conf
+	// the decrypted kit carries restic.pw and the settings, and nothing of rclone.conf
 	plain := decrypt(t, path, a)
-	if !bytes.Contains(plain, []byte(resticMarker)) {
-		t.Error("kit lacks restic.pw")
+	for _, m := range []string{resticMarker, "CONFIG-MARKER", "HOOK-MARKER", "EXCLUDE-MARKER"} {
+		if !bytes.Contains(plain, []byte(m)) {
+			t.Errorf("kit lacks %q", m)
+		}
 	}
 	for _, m := range append(confMarkers, "type = internxt") {
 		if bytes.Contains(plain, []byte(m)) {

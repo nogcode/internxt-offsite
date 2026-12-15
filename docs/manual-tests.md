@@ -123,7 +123,7 @@ That is the brake, not a failure.
 |---|---|
 | `ixo config`, `Escrow` › `recipients` › `+ add`, paste the `age1...` key, go back with `Esc` and `Save and quit` | config written |
 | `ixo escrow export` | `OK    escrow kit .../kit-YYYY-MM-DD.tar.age (1 recipients)` and its sha256 |
-| `ixo escrow test -i ~/ixo-test/id.txt` | one `OK` per member and `5 members match the manifest` |
+| `ixo escrow test -i ~/ixo-test/id.txt` | one `OK` per member and `6 members match the manifest` |
 | `ixo drill` | `OK    escrow crit: config and keys equal the escrow copy` |
 
 ### 2.6 Manual restore (as in `docs/dr-runbook.md` §5 and §6)

@@ -505,9 +505,10 @@ $BASE/bin/internxt-offsite verify
 
 ## 11. Escrow with YubiKey
 
-The kit holds a single secret, `secrets/restic.pw`, plus `versions.txt`, `RUNBOOK.txt`,
-`MANIFEST.sha256` and the copy of `config` and `keys/*` of each repo, encrypted with `age` to the
-two YubiKeys. It does not hold `rclone.conf`: another machine does a new login with the email, the
+From `secrets/` the kit holds only `restic.pw`. It also holds `etc/config.toml`, the `pre_hook`,
+`post_hook` and `exclude_file` of each set, `versions.txt`, `RUNBOOK.txt`, `MANIFEST.sha256` and the
+copy of `config` and `keys/*` of each repo, all encrypted with `age` to the two YubiKeys. Other files
+in `etc/`, such as a script that a hook calls, do not enter. It does not hold `rclone.conf`: another machine does a new login with the email, the
 password and the 2FA, which you keep elsewhere.
 
 1. **Recipients**: the two `age1yubikey1...` keys in `escrow.recipients` (wizard, `Escrow`).
@@ -528,7 +529,7 @@ password and the 2FA, which you keep elsewhere.
    $BASE/bin/internxt-offsite escrow test -i identity.txt FILE.tar.age    # without a YubiKey
    ```
 
-5. **Export again** when repos, binaries or `restic.pw` change.
+5. **Export again** when repos, binaries, `restic.pw`, `config.toml`, a hook or an exclude file change.
 
 ## 12. Routine operation
 

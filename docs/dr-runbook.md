@@ -26,13 +26,14 @@ After E1 or E2, section 8 to keep backing up.
 
 | Member | What it is |
 |---|---|
-| `secrets/restic.pw` | restic password (one for all repos). It is the kit's only secret; if it is lost, the data is lost |
+| `secrets/restic.pw` | restic password (one for all repos). The only file of `secrets/` in the kit; if it is lost, the data is lost |
+| `etc/config.toml` and the `pre_hook`, `post_hook` and `exclude_file` of each set | The NAS's settings, for section 8. Kits from before v0.3.1 do not have them |
 | `versions.txt` | `created = …`, `restic = …` and `rclone = …` with the sha256 of the NAS's binaries, and `repo <name> = rclone:inxt:<remote>` lines |
 | `repos/<repo>/config`, `repos/<repo>/keys/<id>` | Original copies (restic-encrypted) |
 | `RUNBOOK.txt` | Short version of this runbook |
 | `MANIFEST.sha256` | sha256 of each member (`sha256sum` format) |
 
-It does not hold `rclone.conf`, `config.toml` or `hc.url`. The owner keeps the Internxt
+It does not hold `rclone.conf`, `hc.url` or `hc.key`. The owner keeps the Internxt
 email, password and 2FA recovery codes apart. The set names are the snapshot
 tags.
 
@@ -164,7 +165,7 @@ restic -r <disk>/<repo> restore <id>:<subpath> --target <target> --exclude-xattr
 3. `internxt-offsite install --base-dir <BASE>` (guide, 2.1).
 4. Copy `config.toml`, `secrets/` and `state/` from the old NAS.
    If the NAS was lost (E2) there is no `state/` and the start is not equivalent (the plan does not cover this case):
-   - `restic.pw` from the kit; `config.toml` rebuilt with `config`, with the same remotes and set names; `secrets/hc.url` created again (it is not in the kit; without it `doctor` fails with `missing hc.url`).
+   - `restic.pw` from the kit; `etc/config.toml`, the hooks and the exclude files from the kit, at the same paths under `BASE`, owned by root and the hooks `chmod 755` (check `base_dir`, the data paths and the container names in them); with a kit from before v0.3.1, `config.toml` rebuilt with `config`, with the same remotes and set names; `secrets/hc.url` created again (it is not in the kit; without it `doctor` fails with `missing hc.url`).
    - Each set's seed is measured and planned again: it rereads everything and uploads very little.
    - All packs are unverified again. `forget` and `prune` delete nothing until all of them are read back, and every `run` and `verify` exits with 1 (`packs unverified longer than verify.seed_lag_weeks`) while any pack uploaded more than 4 weeks ago is left.
    - Once the seeds are planned again, every `run` reads them back until its window ends (03:30); `status` shows `unverified packs: 0` when it is done.

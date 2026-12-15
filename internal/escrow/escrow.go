@@ -53,7 +53,7 @@ func DefaultPath(baseDir string, now time.Time) string {
 // Export builds the kit for c, encrypts it to every escrow.recipients and
 // writes it to out (DefaultPath when empty) with mode 0600. Then it saves each
 // repo's remote config and keys/* to state/escrow/<repo>/ for the drill.
-// The only secret in the kit is restic.pw: rclone.conf (full account access)
+// From secrets/ only restic.pw enters the kit: rclone.conf (full account access)
 // stays out, and a new machine logs in afresh. It returns the written path
 // and its sha256.
 func Export(ctx context.Context, c *config.Config, out string) (path, sum string, err error) {
@@ -67,6 +67,11 @@ func Export(ctx context.Context, c *config.Config, out string) (path, sum string
 		return "", "", fmt.Errorf("escrow: %w", err)
 	}
 	members := []file{{"secrets/restic.pw", pw}}
+	settings, err := settingsFiles(c)
+	if err != nil {
+		return "", "", err
+	}
+	members = append(members, settings...)
 	// rclone reads the repo keys through it; stat only, its content never enters the kit
 	if _, err := os.Stat(filepath.Join(b, "secrets", "rclone.conf")); err != nil {
 		return "", "", fmt.Errorf("escrow: %w", err)
@@ -111,6 +116,28 @@ func Export(ctx context.Context, c *config.Config, out string) (path, sum string
 type file struct {
 	name string
 	data []byte
+}
+
+// settingsFiles returns etc/config.toml and the hooks and exclude files its sets
+// name: a fixed list, not all of etc/, so a stray secret there never enters the kit.
+func settingsFiles(c *config.Config) ([]file, error) {
+	names := []string{"etc/config.toml"}
+	for _, s := range c.Sets {
+		for _, f := range []string{s.PreHook, s.PostHook, s.ExcludeFile} {
+			if f = filepath.Clean(f); f != "." && !slices.Contains(names, f) { // "" cleans to "."
+				names = append(names, f)
+			}
+		}
+	}
+	files := make([]file, len(names))
+	for i, n := range names {
+		data, err := os.ReadFile(filepath.Join(c.General.BaseDir, n)) //nolint:gosec // root-owned config names them, relative to base_dir
+		if err != nil {
+			return nil, fmt.Errorf("escrow: %w", err)
+		}
+		files[i] = file{n, data}
+	}
+	return files, nil
 }
 
 // recipients parses native age recipients and plugin ones (age1yubikey1...),
@@ -389,7 +416,8 @@ func LatestKit(baseDir string) (string, error) {
 
 const runbook = `internxt-offsite disaster recovery (lost NAS). Long version: docs/dr-runbook.md
 in the repo. This kit holds secrets/restic.pw, each repo's config and keys/*,
-and versions.txt (pins and "repo <name> = rclone:inxt:<remote>" lines). The
+versions.txt (pins and "repo <name> = rclone:inxt:<remote>" lines), and
+etc/config.toml with the hooks and exclude files it names. The
 Internxt email, password and 2FA or recovery codes are NOT in it: the owner
 keeps them apart.
 
@@ -425,4 +453,6 @@ keeps them apart.
    them into that copy, then restic -r <disk>/<repo> check --read-data and
    restore from it.
 8. Secrets: secrets/restic.pw (losing it loses the data).
+9. New NAS: put etc/config.toml and the hooks back under base_dir, owned by
+   root, hooks chmod 755. Check paths, container names and base_dir in them.
 `
