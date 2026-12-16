@@ -39,7 +39,9 @@ func run(ctx context.Context, low bool, name string, args ...string) ([]byte, er
 	var stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...) //nolint:gosec // fixed tools, args built here
 	cmd.Stderr = &stderr
-	cmd.WaitDelay = 10 * time.Second // a child left holding the pipes must not hang the action
+	// SIGTERM, not SIGKILL: rsync then stops its children, which would hold the mount
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = 30 * time.Second // then SIGKILL; a child left holding the pipes must not hang the action
 	out, err := cmd.Output()
 	if err != nil {
 		lines := strings.Split(strings.TrimSpace(stderr.String()), "\n")

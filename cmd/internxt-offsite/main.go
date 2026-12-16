@@ -72,6 +72,9 @@ var commands = map[string]func(c *config.Config, args []string) error{
 	"restore":      cmdRestore,
 	"status":       cmdStatus,
 	"recovery-kit": cmdEscrow,
+	"disk":         cmdDisk,
+	"eject":        cmdEject,
+	"rclone":       cmdRclone,
 }
 
 // configPart is the part of the config a command needs besides the shared keys:

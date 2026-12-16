@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -44,11 +45,30 @@ func cmdTick(c *config.Config, args []string) error {
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
 		return usageError("usage: run-due")
 	}
+	ctx, stop := signalContext()
+	defer stop()
+	return runDue(ctx, c, &stamped{w: os.Stdout})
+}
+
+// runDue runs the remote half, then the disk half, whatever the remote half
+// did: each copy has its own lock and config errors. The remote's error wins.
+func runDue(ctx context.Context, c *config.Config, w io.Writer) error {
+	err := tickRemote(ctx, c, w)
+	if ctx.Err() != nil {
+		return err
+	}
+	return cmp.Or(err, tickDisk(ctx, c, w, time.Now()))
+}
+
+func tickRemote(ctx context.Context, c *config.Config, w io.Writer) error {
+	if c.RemoteErr != nil {
+		return &exitcode.Error{Code: exitcode.Usage, Err: c.RemoteErr}
+	}
 	// the run lock is shared with run and the manual actions: no overlap, and a busy lock just waits for the next tick
 	lock, err := acquire(c.General.BaseDir)
 	if exitcode.Code(err) == exitcode.Locked {
 		if term.IsTerminal(int(os.Stdout.Fd())) { //nolint:gosec // fd fits int
-			fmt.Fprintln(os.Stdout, "SKIP  run-due:", err) // in tick.log, a line every 15 min of a long run
+			fmt.Fprintln(w, "SKIP  run-due:", err) // in tick.log, a line every 15 min of a long run
 		}
 		return nil
 	}
@@ -56,9 +76,7 @@ func cmdTick(c *config.Config, args []string) error {
 		return err
 	}
 	defer lock.Close()
-	ctx, stop := signalContext()
-	defer stop()
-	return tick(ctx, c, &stamped{w: os.Stdout}, time.Now())
+	return tick(ctx, c, w, time.Now())
 }
 
 // stamped starts every line with the local time: tick.log gathers weeks of them.
