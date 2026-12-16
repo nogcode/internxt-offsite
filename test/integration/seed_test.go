@@ -214,6 +214,9 @@ func TestSeed(t *testing.T) {
 	seedRun(t, base, func(a *schedule.ActionState) { a.NextRetry = time.Now().Add(-time.Minute) })
 	code, out = seedTick(t, x, "tranche 3/4 started", func() {
 		time.Sleep(2 * time.Second)
+		if code, out := x.run("status"); code != 0 || !strings.Contains(out, "running: run since ") || !strings.Contains(out, "\n  set big, tranche 3/4") {
+			t.Errorf("status during tranche 3: exit %d\n%s", code, out)
+		}
 		engFault(t, base, "lsjson", faultTransport)
 		time.Sleep(3 * time.Second)
 		engFault(t, base, "lsjson", "")
