@@ -1,6 +1,7 @@
 package wizard
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -77,8 +78,14 @@ func Restore(ctx context.Context, in io.Reader, out io.Writer, src Source) (err 
 	}
 }
 
+// tagText is what the tags of the initial backup mean (seed.TagPartial, seed.TagComplete).
+var tagText = map[string]string{
+	"seed-partial":  "incomplete: the initial backup was not finished",
+	"seed-complete": "initial backup complete",
+}
+
 func (w *wiz) versions(ctx context.Context, repo Repo, set, base string) error {
-	done := w.busy("Reading from Internxt…")
+	done := w.busy("Reading from the remote…")
 	snaps, err := repo.Snapshots(ctx, "--tag", set)
 	done()
 	if err != nil {
@@ -92,8 +99,13 @@ func (w *wiz) versions(ctx context.Context, repo Repo, set, base string) error {
 	rows := make([]string, len(snaps))
 	for i, s := range snaps {
 		// the other tags say what the version is: seed-partial is an unfinished seed
-		tags := slices.DeleteFunc(slices.Clone(s.Tags), func(t string) bool { return t == set })
-		rows[i] = plain(strings.TrimSpace(fmt.Sprintf("%s  %s  %s", s.Time.Local().Format(stamp), engine.ShortID(s.ID), strings.Join(tags, " "))))
+		var tags []string
+		for _, t := range s.Tags {
+			if t != set {
+				tags = append(tags, cmp.Or(tagText[t], t))
+			}
+		}
+		rows[i] = plain(strings.TrimSpace(fmt.Sprintf("%s  %s  %s", s.Time.Local().Format(stamp), engine.ShortID(s.ID), strings.Join(tags, ", "))))
 	}
 	title := fmt.Sprintf("Set %s: which of its %d versions?", set, len(snaps))
 	for cur := 0; ; {
@@ -122,7 +134,7 @@ func (w *wiz) versions(ctx context.Context, repo Repo, set, base string) error {
 // dir shows a folder of the snapshot: a folder row opens it, a file row or the
 // first row restores.
 func (w *wiz) dir(ctx context.Context, repo Repo, s engine.Snapshot, target, dir string) error {
-	done := w.busy("Reading from Internxt…")
+	done := w.busy("Reading from the remote…")
 	nodes, err := repo.Ls(ctx, s.ID, dir)
 	done()
 	if err != nil {

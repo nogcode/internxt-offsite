@@ -55,7 +55,7 @@ const (
 )
 
 var mainMenu = []string{
-	"General", "Repos", "Sets", "Schedule", "Bandwidth", "Notify", "Escrow",
+	"General", "Repos", "Backup sets", "Schedule", "Bandwidth", "Alerts", "Recovery kit",
 	"Internxt login", "Save and quit", "Quit without saving",
 }
 
@@ -75,6 +75,11 @@ func Run(in io.Reader, out io.Writer, path string, launch func(rclone, conf, std
 	}
 	w := newWiz(in, out)
 	w.c, w.launch = c, launch
+	before := make([]config.Set, len(c.Sets))
+	for i, s := range c.Sets {
+		s.Paths = slices.Clone(s.Paths)
+		before[i] = s
+	}
 	defer catch(&err)
 	for cur := 0; ; {
 		switch cur = w.pick(mainTitle, mainMenu, cur); cur {
@@ -98,13 +103,17 @@ func Run(in io.Reader, out io.Writer, path string, launch func(rclone, conf, std
 			w.login()
 		case 8:
 			if err := c.Validate(); err != nil {
-				fmt.Fprintf(out, "Not written:\n%v\n", err)
+				fmt.Fprintf(out, "Not saved, fix this first:\n%v\n", err)
 				continue
 			}
 			if err := config.Write(path, c); err != nil {
 				return err
 			}
 			fmt.Fprintln(out, "Config written to", path)
+			for _, name := range strange(before, c.Sets) {
+				fmt.Fprintf(out, "Note: the snapshots that set %q already has stay in the remote, but they no longer match the config: "+
+					"the deletion check will stop forget and prune until you review it (status says how).\n", name)
+			}
 			return nil
 		case 9:
 			return nil
@@ -112,43 +121,58 @@ func Run(in io.Reader, out io.Writer, path string, launch func(rclone, conf, std
 	}
 }
 
+// strange names the sets of before whose snapshots the deletion check will not
+// recognise under after: renamed, removed, moved to another repo or with a path less.
+func strange(before, after []config.Set) []string {
+	var names []string
+	for _, o := range before {
+		i := slices.IndexFunc(after, func(s config.Set) bool { return s.Name == o.Name && s.Repo == o.Repo })
+		if i < 0 || slices.ContainsFunc(o.Paths, func(p string) bool { return !slices.Contains(after[i].Paths, p) }) {
+			names = append(names, o.Name)
+		}
+	}
+	return names
+}
+
 func (w *wiz) general() (string, []item) {
 	c := w.c
 	return "General", []item{
-		w.text("general.base_dir", "base_dir (absolute)", &c.General.BaseDir),
-		w.many("general.monitored_folders", "drift roots", "drift root", &c.General.DriftRoots),
-		w.many("general.unmonitored_paths", "drift ignore", "drift ignore path", &c.General.DriftIgnore),
-		w.duration("initial_backup.batch_upload_time", "seed tranche target", &c.Seed.TrancheTarget),
-		w.retention("retention.default", "default retention", &c.Retention.Default),
+		w.text("general.base_dir", "Install folder (base_dir, full path)", &c.General.BaseDir),
+		w.many("general.monitored_folders", "Monitored folders", "monitored folder", &c.General.DriftRoots),
+		w.many("general.unmonitored_paths", "Unmonitored paths", "unmonitored path", &c.General.DriftIgnore),
+		w.duration("initial_backup.batch_upload_time", "Initial backup: time per batch", &c.Seed.TrancheTarget),
+		w.retention("retention.default", "Default retention", &c.Retention.Default),
 	}
 }
+
+const cronHint = " (cron: minute hour day month weekday)"
 
 func (w *wiz) schedule() (string, []item) {
 	s := &w.c.Schedule
 	return "Schedule", []item{
-		w.text("schedule.backup", "backup cron", &s.Run),
-		w.text("schedule.verify", "verify cron", &s.Verify),
-		w.text("schedule.maintenance", "maintenance cron", &s.Maintenance),
+		w.text("schedule.backup", "Backup schedule"+cronHint, &s.Run),
+		w.text("schedule.verify", "Verification schedule"+cronHint, &s.Verify),
+		w.text("schedule.maintenance", "Maintenance schedule (cron: minute hour day month weekday; runs only in the first 7 days of the month)", &s.Maintenance),
 	}
 }
 
 func (w *wiz) bandwidth() (string, []item) {
 	b := &w.c.Bandwidth
 	return "Bandwidth", []item{
-		w.text("bandwidth.speed_limits", "bwlimit timetable (e.g. 08:00,5M 23:00,25M)", &b.Timetable),
-		number(w, "bandwidth.connections", "connections (1-8)", &b.Connections),
+		w.text("bandwidth.speed_limits", "Speed limits (e.g. 08:00,5M 23:00,25M)", &b.Timetable),
+		number(w, "bandwidth.connections", "Connections (1-8)", &b.Connections),
 	}
 }
 
 func (w *wiz) escrow() (string, []item) {
-	return "Escrow", []item{w.many("recovery_kit.public_keys", "recipients", "recipient (age1... or age1yubikey1...)", &w.c.Escrow.Recipients)}
+	return "Recovery kit", []item{w.many("recovery_kit.public_keys", "Public keys", "public key (age1... or age1yubikey1...)", &w.c.Escrow.Recipients)}
 }
 
 func (w *wiz) notify() (string, []item) {
 	n := &w.c.Notify
-	items := []item{{label: "notifier", value: n.Type, key: "alerts.type", do: func() bool {
+	items := []item{{label: "Alert service", value: n.Type, key: "alerts.type", do: func() bool {
 		types := []string{"healthchecks", "none"}
-		if i := w.pick("notifier", types, max(slices.Index(types, n.Type), 0)); i >= 0 {
+		if i := w.pick("Alert service", types, max(slices.Index(types, n.Type), 0)); i >= 0 {
 			n.Type = types[i]
 		}
 		switch {
@@ -161,9 +185,9 @@ func (w *wiz) notify() (string, []item) {
 	}}}
 	if n.Type == "healthchecks" {
 		items = append(items, w.text("alerts.ping_urls_file",
-			`URL file (under secrets/, one "<check> <ping-url>" line per check: daily, seed, tripwire, verify, monthly)`, &n.URLFile))
+			`Ping URLs file (under secrets/, one "<check> <ping-url>" line per check: daily, seed, tripwire, verify, monthly)`, &n.URLFile))
 	}
-	return "Notify", items
+	return "Alerts", items
 }
 
 // login answers rclone's own login dialogue on its stdin, so the operator sees
@@ -367,14 +391,14 @@ func (w *wiz) repos() (string, []item) {
 			return false
 		}})
 	}
-	return "Repos", append(items, item{label: "+ add repo", do: func() bool { w.addRepo(); return false }})
+	return "Repos", append(items, item{label: "+ Add repo", do: func() bool { w.addRepo(); return false }})
 }
 
 func (w *wiz) repo(name string) (string, []item) {
 	return "Repos › " + name, []item{
-		{label: "remote folder", value: w.c.Repos[name].Remote, key: "repos." + name + ".remote", do: func() bool { w.remote(name); return false }},
-		{label: "delete repo", do: func() bool {
-			ok := w.confirm("delete repo " + name + "?")
+		{label: "Remote folder", value: w.c.Repos[name].Remote, key: "repos." + name + ".remote", do: func() bool { w.remote(name); return false }},
+		{label: "Remove repo", do: func() bool {
+			ok := w.confirm("Remove repo '" + name + "'?")
 			if ok {
 				delete(w.c.Repos, name)
 			}
@@ -384,7 +408,7 @@ func (w *wiz) repo(name string) (string, []item) {
 }
 
 func (w *wiz) remote(name string) {
-	w.field("repos."+name+".remote", "remote folder on the drive", w.c.Repos[name].Remote, func(s string) error {
+	w.field("repos."+name+".remote", "Remote folder", w.c.Repos[name].Remote, func(s string) error {
 		w.c.Repos[name] = config.Repo{Remote: s}
 		return nil
 	})
@@ -393,12 +417,12 @@ func (w *wiz) remote(name string) {
 // addRepo asks a new repo's name (blank cancels) and its remote folder.
 func (w *wiz) addRepo() {
 	var name string
-	w.field("", "new repo name ([a-z0-9-])", "", func(s string) error {
+	w.field("", "New repo name (a-z, 0-9 and -)", "", func(s string) error {
 		if _, dup := w.c.Repos[s]; dup {
 			return fmt.Errorf("repo %q exists", s)
 		}
 		if s != "" && !config.NameRE.MatchString(s) {
-			return errors.New("name must match [a-z0-9-]+")
+			return errors.New("use only a-z, 0-9 and -")
 		}
 		name = s
 		return nil
@@ -424,7 +448,7 @@ func (w *wiz) sets() (string, []item) {
 			},
 		})
 	}
-	return "Sets", append(items, item{label: "+ add set", do: func() bool { w.addSet(); return false }})
+	return "Backup sets", append(items, item{label: "+ Add backup set", do: func() bool { w.addSet(); return false }})
 }
 
 // addSet asks a new set's name (blank cancels) and repo, then opens it.
@@ -450,24 +474,24 @@ func (w *wiz) set(i int) (string, []item) {
 	k := fmt.Sprintf("set[%d]", i)
 	s := &w.c.Sets[i]
 	items := []item{
-		{label: "name", value: s.Name, key: k + ".name", do: func() bool { w.setName(i); return false }},
-		{label: "repo", value: s.Repo, key: k + ".repo", do: func() bool { w.setRepo(s); return false }},
-		number(w, k+".order", "order (lower seeds first)", &s.Order),
-		w.many(k+".paths", "paths", "path", &s.Paths),
-		w.text(k+".exclude_file", "exclude file (relative to base_dir)", &s.ExcludeFile),
-		toggle(k+".snapshot", "btrfs snapshot", s.Snapshot == "btrfs", func(on bool) {
+		{label: "Name", value: s.Name, key: k + ".name", do: func() bool { w.setName(i); return false }},
+		{label: "Repo", value: s.Repo, key: k + ".repo", do: func() bool { w.setRepo(s); return false }},
+		number(w, k+".order", "Backup order (lowest first)", &s.Order),
+		w.many(k+".paths", "Paths", "path", &s.Paths),
+		w.text(k+".exclude_file", "Exclude file (relative to base_dir)", &s.ExcludeFile),
+		toggle(k+".snapshot", "Btrfs snapshot", s.Snapshot == "btrfs", func(on bool) {
 			s.Snapshot = ""
 			if on {
 				s.Snapshot = "btrfs"
 			}
 		}),
-		w.text(k+".pre_hook", "pre hook (relative to base_dir)", &s.PreHook),
-		w.text(k+".post_hook", "post hook (relative to base_dir)", &s.PostHook),
-		w.duration(k+".hook_timeout", "hook timeout", &s.HookTimeout),
-		number(w, k+".expected_size.min_files", "sanity: min files (0 = off)", &s.Sanity.MinFiles),
-		number(w, k+".expected_size.min_bytes", "sanity: min bytes (0 = off)", &s.Sanity.MinBytes),
-		number(w, k+".expected_size.max_shrink_pct", "sanity: max shrink % (0 = off)", &s.Sanity.MaxShrinkPct),
-		toggle("", "own retention (replaces the default)", s.Retention != nil, func(on bool) {
+		w.text(k+".pre_hook", "Pre hook (relative to base_dir)", &s.PreHook),
+		w.text(k+".post_hook", "Post hook (relative to base_dir)", &s.PostHook),
+		w.duration(k+".hook_timeout", "Hook timeout", &s.HookTimeout),
+		number(w, k+".expected_size.min_files", "Minimum files (0 = off)", &s.Sanity.MinFiles),
+		number(w, k+".expected_size.min_bytes", "Minimum bytes (0 = off)", &s.Sanity.MinBytes),
+		number(w, k+".expected_size.max_shrink_pct", "Shrink limit % (0 = off)", &s.Sanity.MaxShrinkPct),
+		toggle("", "Custom retention (replaces the default)", s.Retention != nil, func(on bool) {
 			s.Retention = nil
 			if on {
 				r := w.c.Retention.Default
@@ -476,10 +500,10 @@ func (w *wiz) set(i int) (string, []item) {
 		}),
 	}
 	if s.Retention != nil {
-		items = append(items, w.retention(k+".retention", "retention", s.Retention))
+		items = append(items, w.retention(k+".retention", "Retention", s.Retention))
 	}
-	return "Sets › " + s.Name, append(items, item{label: "delete set", do: func() bool {
-		ok := w.confirm("delete set " + s.Name + "?")
+	return "Backup sets › " + s.Name, append(items, item{label: "Remove backup set", do: func() bool {
+		ok := w.confirm("Remove backup set '" + s.Name + "'?")
 		if ok {
 			w.c.Sets = slices.Delete(w.c.Sets, i, i+1)
 		}
@@ -489,7 +513,7 @@ func (w *wiz) set(i int) (string, []item) {
 
 func (w *wiz) setName(i int) {
 	s := &w.c.Sets[i]
-	w.field(fmt.Sprintf("set[%d].name", i), "set name ([a-z0-9-])", s.Name, func(v string) error {
+	w.field(fmt.Sprintf("set[%d].name", i), "Set name (a-z, 0-9 and -)", s.Name, func(v string) error {
 		for j, o := range w.c.Sets {
 			if j != i && o.Name == v {
 				return fmt.Errorf("set %q exists", v)
@@ -506,7 +530,7 @@ func (w *wiz) setRepo(s *config.Set) {
 		fmt.Fprintln(w.out, "  add a repo first")
 		return
 	}
-	if j := w.pick("repo", repos, max(slices.Index(repos, s.Repo), 0)); j >= 0 {
+	if j := w.pick("Repo", repos, max(slices.Index(repos, s.Repo), 0)); j >= 0 {
 		s.Repo = repos[j]
 	}
 }
@@ -553,7 +577,7 @@ func (w *wiz) form(menu func() (string, []item)) {
 	}
 }
 
-// row is a prompt label's part before " (": "order (lower seeds first)" shows as "order".
+// row is a prompt label's part before " (": "Backup order (lowest first)" shows as "order".
 func row(label string) string {
 	r, _, _ := strings.Cut(label, " (")
 	return r
@@ -606,6 +630,9 @@ func (w *wiz) list(title, entry, key string, p *[]string) {
 // (or adds nothing), "-" removes it, and a value Validate refuses is asked again.
 func (w *wiz) entry(label, key string, p *[]string, i int) {
 	old := *p
+	if i < len(old) {
+		label += " (Enter keeps it, - removes it)"
+	}
 	for {
 		cur := ""
 		if i < len(old) {

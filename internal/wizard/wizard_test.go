@@ -78,7 +78,7 @@ func TestRun(t *testing.T) {
 		{
 			name:    "create from scratch",
 			input:   scratch,
-			wantOut: []string{"must be an absolute clean path", "restic would split", "name must match", `repo "main" exists`, `overlaps never-backed-up path "/etc"`, "must be 1..8", "Config written"},
+			wantOut: []string{"must be a full path", "restic would split", "use only a-z", `repo "main" exists`, `overlaps never-backed-up path "/etc"`, "must be 1..8", "Config written"},
 			check: func(t *testing.T, c *config.Config) {
 				s := c.Sets[0]
 				if s.Name != "data" || s.Repo != "main" || s.Order != 1 || s.Paths[0] != "/srv/data" || s.HookTimeout != config.DefaultHookTimeout {
@@ -119,7 +119,7 @@ func TestRun(t *testing.T) {
 			),
 			wantOut: []string{
 				`"x" is not a whole number`, "must be 0..100", "not an age public key",
-				"Sets › data\n", "› [x] btrfs snapshot\n", "notifier\n  healthchecks\n› none\n",
+				"Backup sets › data\n", "› [x] Btrfs snapshot\n", "Alert service\n  healthchecks\n› none\n",
 			},
 			check: func(t *testing.T, c *config.Config) {
 				s := c.Sets[0]
@@ -147,7 +147,7 @@ func TestRun(t *testing.T) {
 			name:     "a blank answer leaves a field as it was",
 			existing: minimal,
 			input:    keys(enter, enter, "relative\n", "\n", back, up, up, enter),
-			wantOut:  []string{"must be an absolute clean path"},
+			wantOut:  []string{"must be a full path"},
 			check: func(t *testing.T, c *config.Config) {
 				if c.General.BaseDir != "/srv/internxt-offsite" {
 					t.Errorf("base_dir = %q", c.General.BaseDir)
@@ -158,7 +158,7 @@ func TestRun(t *testing.T) {
 			name:     "repo menu starts on the set's repo",
 			existing: strings.NewReplacer("[repos.main]", "[repos.a]\nremote = \"offsite/a\"\n[repos.2]", `repo = "main"`, `repo = "2"`).Replace(minimal),
 			input:    keys(down, down, enter, enter, down, enter, enter, back, back, rep(down, 6), enter),
-			wantOut:  []string{"repo\n› 2\n  a\n"},
+			wantOut:  []string{"Repo\n› 2\n  a\n"},
 			check: func(t *testing.T, c *config.Config) {
 				if c.Sets[0].Repo != "2" {
 					t.Errorf("repo = %q, want 2", c.Sets[0].Repo)
@@ -169,7 +169,7 @@ func TestRun(t *testing.T) {
 			name:     "list entry edited, blank keeps one",
 			existing: minimal + recipients,
 			input:    keys(rep(down, 6), enter, enter, enter, "age1ddd\n", down, enter, "\n", back, back, down, down, enter),
-			wantOut:  []string{"recipient (age1... or age1yubikey1...) [age1ccc]> "},
+			wantOut:  []string{"public key (age1... or age1yubikey1...) (Enter keeps it, - removes it) [age1ccc]> "},
 			check: func(t *testing.T, c *config.Config) {
 				if !slices.Equal(c.Escrow.Recipients, []string{"age1ddd", "age1ccc"}) {
 					t.Errorf("recipients = %q", c.Escrow.Recipients)
@@ -200,7 +200,7 @@ func TestRun(t *testing.T) {
 			name:     "invalid config is not written",
 			existing: minimal,
 			input:    keys(down, down, enter, enter, up, up, enter, down, enter, back, rep(down, 6), enter, down, enter),
-			wantOut:  []string{"delete set data?\n› no\n", "Not written", "at least one [[set]] is required"},
+			wantOut:  []string{"Remove backup set 'data'?\n› no\n", "Not saved", "at least one [[set]] is required"},
 		},
 		{
 			name:     "arrows and esc",
@@ -263,6 +263,37 @@ func TestRun(t *testing.T) {
 	}
 }
 
+// Only a set whose snapshots the deletion check would take for someone else's is named.
+func TestStrange(t *testing.T) {
+	before := []config.Set{{Name: "a", Repo: "main", Paths: []string{"/a", "/b"}}}
+	for name, tt := range map[string]struct {
+		after []config.Set
+		want  int
+	}{
+		"same":         {before, 0},
+		"path added":   {[]config.Set{{Name: "a", Repo: "main", Paths: []string{"/a", "/b", "/c"}}, {Name: "new"}}, 0},
+		"path dropped": {[]config.Set{{Name: "a", Repo: "main", Paths: []string{"/a"}}}, 1},
+		"renamed":      {[]config.Set{{Name: "z", Repo: "main", Paths: []string{"/a", "/b"}}}, 1},
+		"other repo":   {[]config.Set{{Name: "a", Repo: "crit", Paths: []string{"/a", "/b"}}}, 1},
+		"removed":      {nil, 1},
+	} {
+		if got := strange(before, tt.after); len(got) != tt.want {
+			t.Errorf("%s: strange = %q, want %d", name, got, tt.want)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte(minimal), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder // Backup sets, data, Name
+	if err := Run(strings.NewReader(keys(down, down, enter, enter, enter, "files\n", back, back, rep(down, 6), enter)), &out, path, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), `Note: the snapshots that set "data" already has stay`) {
+		t.Errorf("no note about the renamed set:\n%s", out.String())
+	}
+}
+
 // TestScreen: a menu is a title, one row per item with the cursor on one, and the key hint.
 func TestScreen(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
@@ -273,14 +304,14 @@ func TestScreen(t *testing.T) {
 	if err := Run(strings.NewReader(keys("x", enter, back, back, enter)), &out, path, nil); err != nil {
 		t.Fatal(err)
 	}
-	main := mainTitle + "\n› General\n  Repos\n  Sets\n  Schedule\n  Bandwidth\n  Notify\n  Escrow\n" +
+	main := mainTitle + "\n› General\n  Repos\n  Backup sets\n  Schedule\n  Bandwidth\n  Alerts\n  Recovery kit\n" +
 		"  Internxt login\n  Save and quit\n  Quit without saving\n" + hint + "\n"
 	want := main + `General
-› base_dir             /srv/internxt-offsite
-  drift roots          /srv
-  drift ignore         -
-  seed tranche target  20h
-  default retention    14 daily, 4 weekly, 12 monthly, 2 yearly
+› Install folder                  /srv/internxt-offsite
+  Monitored folders               /srv
+  Unmonitored paths               -
+  Initial backup: time per batch  20h
+  Default retention               14 daily, 4 weekly, 12 monthly, 2 yearly
   ‹ back
 ` + hint + "\n" + main + strings.NewReplacer("› General", "  General", "  Quit without saving", "› Quit without saving").Replace(main)
 	if out.String() != want {

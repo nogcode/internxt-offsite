@@ -196,7 +196,7 @@ func (w *wiz) resticPassword(base string) error {
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	if w.pick("Do you already have backups in Internxt from an earlier install?", []string{
+	if w.pick("Do you already have backups from an earlier install?", []string{
 		"No, this is the first install: make a new password",
 		"Yes: type their backup password",
 	}, 0) == 1 {
@@ -246,7 +246,7 @@ func (w *wiz) keepFolders() bool {
 }
 
 // chooseFolders makes one set per folder, the important ones in repo crit and
-// first; their parent folders become drift roots and what lies next to them,
+// first; their parent folders become monitored_folders and what lies next to them,
 // once confirmed, unmonitored_paths.
 func (w *wiz) chooseFolders(ctx context.Context, d Deps) error {
 	var paths []string
@@ -325,7 +325,7 @@ func (w *wiz) markImportant(paths []string) []bool {
 			}
 			rows = append(rows, box+p)
 		}
-		title := "Mark the most important: they upload first, and keep backing up if Internxt fills up"
+		title := "Mark the most important: they upload first, and keep backing up if the remote fills up"
 		if cur = w.pick(title, append(rows, "Continue ›"), cur); cur < 0 || cur == len(paths) {
 			return on
 		}
@@ -335,7 +335,7 @@ func (w *wiz) markImportant(paths []string) []bool {
 
 var notName = regexp.MustCompile(`[^a-z0-9]+`)
 
-// buildSets replaces the sets, the repos they use and the drift roots; a set
+// buildSets replaces the sets, the repos they use and the monitored folders; a set
 // holding the compose files of running apps gets hooks that stop and start them.
 func (w *wiz) buildSets(ctx context.Context, paths []string, important []bool, d Deps) error {
 	c := w.c
@@ -396,14 +396,14 @@ func appsIn(apps []App, dir string) []string {
 
 // appHooks writes etc/hooks/<set>-pre.sh and -post.sh to stop and start apps
 // around the snapshot, or around the whole backup when there is none, which
-// is asked first: the first upload can take days.
+// is asked first: the initial backup can take days.
 func (w *wiz) appHooks(s *config.Set, apps []string) error {
 	if len(apps) == 0 {
 		return nil
 	}
 	list := strings.Join(apps, ", ")
 	if s.Snapshot == "" && w.pick("Apps "+list+" keep their data in "+s.Paths[0]+". Stop them while it is backed up?", []string{
-		"Yes, stop them: a safe copy, but they are offline meanwhile (the first upload takes days)",
+		"Yes, stop them: a safe copy, but they are offline meanwhile (the initial backup takes days)",
 		"No, keep them running: files being written may be copied half-done",
 	}, 0) != 0 {
 		return nil
@@ -489,7 +489,7 @@ func (w *wiz) alerts(ctx context.Context, base string, create func(context.Conte
 		prompt = "API key (Enter keeps them as they are)"
 		fmt.Fprintf(w.out, `  Your alerts were set up by hand. With an API key, setup recreates them:
     the checks with the slugs %s are updated in place (same ping URLs),
-    and the daily grace is shortened on its own once the first upload ends.
+    and the daily alert reacts sooner on its own once the initial backup ends.
     In your project: Settings › API Access › Create API key (not the read-only one)
 `, notify.CheckName("*"))
 	} else {

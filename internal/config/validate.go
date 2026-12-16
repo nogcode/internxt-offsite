@@ -73,7 +73,7 @@ func (c *Config) validate(file string, lines map[string]int) error {
 	if isAbs(base) {
 		never = append(never, base, filepath.Join(base, "secrets"))
 	} else {
-		v.add("general.base_dir", "must be an absolute clean path, got %q", base)
+		v.add("general.base_dir", "must be a full path like /srv/photos, without \"..\" or a final \"/\", got %q", base)
 	}
 	if err := SplitSafe(base); err != nil {
 		v.add("general.base_dir", "%v", err)
@@ -85,7 +85,7 @@ func (c *Config) validate(file string, lines map[string]int) error {
 	}{{"general.monitored_folders", c.General.DriftRoots}, {"general.unmonitored_paths", c.General.DriftIgnore}} {
 		for i, p := range f.paths {
 			if !isAbs(p) {
-				v.add(fmt.Sprintf("%s[%d]", f.key, i), "must be an absolute clean path, got %q", p)
+				v.add(fmt.Sprintf("%s[%d]", f.key, i), "must be a full path like /srv/photos, without \"..\" or a final \"/\", got %q", p)
 			}
 		}
 	}
@@ -98,11 +98,11 @@ func (c *Config) validate(file string, lines map[string]int) error {
 	for i, name := range names {
 		k := "repos." + name
 		if !NameRE.MatchString(name) {
-			v.add(k, "name must match [a-z0-9-]+")
+			v.add(k, "use only a-z, 0-9 and - in the name")
 		}
 		r := c.Repos[name].Remote
 		if !filepath.IsLocal(r) || filepath.Clean(r) != r || r == "." {
-			v.add(k+".remote", "must be a clean relative folder inside the drive, got %q", r)
+			v.add(k+".remote", "must be a folder inside the remote like offsite/photos, without a leading or final \"/\", got %q", r)
 			continue
 		}
 		for _, o := range names[:i] {
@@ -141,9 +141,9 @@ func (c *Config) validate(file string, lines map[string]int) error {
 	for i, s := range c.Sets {
 		k := fmt.Sprintf("set[%d]", i)
 		if !NameRE.MatchString(s.Name) {
-			v.add(k+".name", "must match [a-z0-9-]+, got %q", s.Name)
+			v.add(k+".name", "use only a-z, 0-9 and -, got %q", s.Name)
 		} else if slices.Contains(ReservedTags, s.Name) {
-			v.add(k+".name", "%q is a tag the tool sets itself", s.Name)
+			v.add(k+".name", "%q is reserved by the tool: choose another name", s.Name)
 		} else if seen[s.Name] {
 			v.add(k+".name", "duplicate set name %q", s.Name)
 		}
@@ -157,7 +157,7 @@ func (c *Config) validate(file string, lines map[string]int) error {
 		for j, p := range s.Paths {
 			pk := fmt.Sprintf("%s.paths[%d]", k, j)
 			if !isAbs(p) {
-				v.add(pk, "must be an absolute clean path, got %q", p)
+				v.add(pk, "must be a full path like /srv/photos, without \"..\" or a final \"/\", got %q", p)
 				continue
 			}
 			for _, n := range never {
@@ -243,7 +243,7 @@ func checkCron(expr string) error {
 	}
 	unset := func(s string) bool { return s == "*" || s == "?" } // "*/2" restricts the field, so cron still ORs it
 	if !unset(f[2]) && !unset(f[4]) {
-		return errors.New("day-of-month and day-of-week both set; cron ORs them")
+		return errors.New("set the day of the month or the day of the week, not both: cron would run on either")
 	}
 	_, err := cron.ParseStandard(expr)
 	return err

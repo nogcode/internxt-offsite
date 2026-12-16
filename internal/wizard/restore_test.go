@@ -78,7 +78,7 @@ func TestRestore(t *testing.T) {
 				enter, down, enter), // a.txt: yes
 			[]string{"aaaaaaaa11", older, "/src/docs/a.txt"},
 			[]string{
-				"Set data: which of its 2 versions?\n› " + day(4).Local().Format(stamp) + "  bbbbbbbb  seed-partial\n  " + day(3).Local().Format(stamp) + "  aaaaaaaa\n",
+				"Set data: which of its 2 versions?\n› " + day(4).Local().Format(stamp) + "  bbbbbbbb  incomplete: the initial backup was not finished\n  " + day(3).Local().Format(stamp) + "  aaaaaaaa\n",
 				"  evil?[2J.txt  1.5 KiB  " + mt.Local().Format(stamp) + "\n",
 				"  a.txt  3 B  ",
 				"Not restored.\n",
