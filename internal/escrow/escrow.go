@@ -25,6 +25,7 @@ import (
 	"filippo.io/age/plugin"
 
 	"github.com/nogcode/internxt-offsite/internal/config"
+	"github.com/nogcode/internxt-offsite/internal/disk"
 	"github.com/nogcode/internxt-offsite/internal/engine"
 	"github.com/nogcode/internxt-offsite/internal/state"
 	"github.com/nogcode/internxt-offsite/internal/verify"
@@ -81,7 +82,11 @@ func Export(ctx context.Context, c *config.Config, out string) (path, sum string
 	if err != nil {
 		return "", "", err
 	}
-	members = append(members, file{"versions.txt", versions}, file{"RUNBOOK.txt", []byte(runbook)})
+	rb := runbook
+	if c.Disk != nil {
+		rb += "\nThe rotated disk (RESTORE.txt on it says the same):\n\n" + disk.RestoreText
+	}
+	members = append(members, file{"versions.txt", versions}, file{"RUNBOOK.txt", []byte(rb)})
 
 	names := slices.Sorted(maps.Keys(c.Repos))
 	fetched := map[string][]file{}
