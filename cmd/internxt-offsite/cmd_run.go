@@ -291,7 +291,7 @@ func (x *runState) job(ctx context.Context, j runJob) error {
 	return x.prepared(ctx, j.set, func(p *sets.Prepared) error { return x.tranches(ctx, eng, j.set, p) })
 }
 
-// tranches sizes and plans the set on its first seed, then backs up tranche
+// tranches plans the set on its first seed, then backs up tranche
 // K+1, K+2, ... until the window ends; the tranche it cuts goes on in the next run.
 func (x *runState) tranches(ctx context.Context, eng *engine.Engine, s config.Set, p *sets.Prepared) error {
 	target := time.Duration(x.c.Seed.TrancheTarget)
@@ -299,24 +299,6 @@ func (x *runState) tranches(ctx context.Context, eng *engine.Engine, s config.Se
 	defer cancel()
 	windowEnded := func(err error) bool {
 		return ctx.Err() == nil && wctx.Err() != nil && exitcode.Code(err) != exitcode.Transport
-	}
-	st, err := x.store.State(s.Name)
-	if err != nil {
-		return err
-	}
-	if st.N == 0 && st.SizedAt.IsZero() {
-		added, err := x.store.Size(wctx, eng, s.Name, backupOpts(s, p))
-		if err == nil {
-			fmt.Fprintf(x.w, "SEED  set %s: dry run would add %d bytes\n", s.Name, added)
-		}
-		if err != nil && windowEnded(err) {
-			fmt.Fprintf(x.w, "SEED  set %s: window ended while sizing; next run\n", s.Name)
-			x.closed = true
-			return nil
-		}
-		if err != nil {
-			return err
-		}
 	}
 	rate, err := x.store.Rate(x.c.Bandwidth.Timetable, time.Now())
 	if err != nil {
@@ -326,30 +308,14 @@ func (x *runState) tranches(ctx context.Context, eng *engine.Engine, s config.Se
 	if err != nil {
 		return err
 	}
-	if st, err = x.store.State(s.Name); err != nil { // a new plan restarts K
+	st, err := x.store.State(s.Name) // after Plan: a new plan restarts K
+	if err != nil {
 		return err
 	}
 	n := plan.N()
 	for k := st.K + 1; k <= n; k++ {
 		if rate, err = x.store.Rate(x.c.Bandwidth.Timetable, time.Now()); err != nil {
 			return err
-		}
-		est, left := plan.Estimate(k, rate), time.Until(x.window)
-		// used grows while the run uploads: the start-of-run gate alone can overshoot
-		up := int64(est.Seconds() * rate)
-		if u, err := x.remote.Usage(ctx); err != nil {
-			x.fail(exitcode.Fail, "quota probe", err)
-		} else if pct := percent(u.Used+up, u.Limit); pct > quotaNoTranches {
-			fmt.Fprintf(x.w, "SKIP  set %s: quota %.1f of %.1f GiB used, tranche %d/%d of about %.1f GiB would reach %d%% (above %d%%); next run\n",
-				s.Name, transport.GiB(u.Used), transport.GiB(u.Limit), k, n, transport.GiB(up), pct, quotaNoTranches)
-			x.closed = true
-			return nil
-		}
-		if !seed.Admit(est, left) {
-			fmt.Fprintf(x.w, "SEED  set %s: %s left in the window, too little to start tranche %d/%d; next run\n",
-				s.Name, max(left, 0).Round(time.Second), k, n)
-			x.closed = true
-			return nil
 		}
 		ex, err := x.store.Excludes(s.Name, k, p.Paths)
 		if err != nil {
@@ -358,6 +324,36 @@ func (x *runState) tranches(ctx context.Context, eng *engine.Engine, s config.Se
 		o := backupOpts(s, p)
 		o.ExcludeFiles = append(o.ExcludeFiles, ex)
 		o.Tags = append(o.Tags, seed.Tag(k, n))
+		up := plan.Tranches[k-1].Bytes
+		// used grows while the run uploads: the start-of-run gate alone can overshoot
+		u, err := x.remote.Usage(ctx)
+		if err != nil {
+			x.fail(exitcode.Fail, "quota probe", err)
+		} else if percent(u.Used+up, u.Limit) > quotaNoTranches {
+			// on disk counts excluded and already uploaded data too: a dry run says what really goes up
+			up, err = x.store.Size(wctx, eng, s.Name, o)
+			if err != nil && windowEnded(err) {
+				fmt.Fprintf(x.w, "SEED  set %s: window ended while sizing tranche %d/%d; next run\n", s.Name, k, n)
+				x.closed = true
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+		}
+		if pct := percent(u.Used+up, u.Limit); pct > quotaNoTranches {
+			fmt.Fprintf(x.w, "SKIP  set %s: quota %.1f of %.1f GiB used, tranche %d/%d of about %.1f GiB would reach %d%% (above %d%%); next run\n",
+				s.Name, transport.GiB(u.Used), transport.GiB(u.Limit), k, n, transport.GiB(up), pct, quotaNoTranches)
+			x.closed = true
+			return nil
+		}
+		est, left := time.Duration(float64(up)/rate*float64(time.Second)), time.Until(x.window)
+		if !seed.Admit(est, left) {
+			fmt.Fprintf(x.w, "SEED  set %s: %s left in the window, too little to start tranche %d/%d; next run\n",
+				s.Name, max(left, 0).Round(time.Second), k, n)
+			x.closed = true
+			return nil
+		}
 		fmt.Fprintf(x.w, "SEED  set %s: tranche %d/%d started, about %s\n", s.Name, k, n, est.Round(time.Second))
 		var last engine.Status
 		start := time.Now()

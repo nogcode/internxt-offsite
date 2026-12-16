@@ -178,7 +178,7 @@ func TestSeed(t *testing.T) {
 	// 1. restic killed mid-tranche 2: the set fails (3), tranche 1 stays committed; no retry, the next slot resumes
 	seedSchedule(t, base)
 	code, out = seedTick(t, x, "tranche 2/4 started", killRestic)
-	runExpect(t, "tick with restic killed", code, out, 3, "dry run would add", "OK    set big: snapshot", "tranche 1/4", "FAIL  set big")
+	runExpect(t, "tick with restic killed", code, out, 3, "OK    set big: snapshot", "tranche 1/4", "FAIL  set big")
 	if st := seedState(t, base); st.K != 1 || st.N != 4 {
 		t.Fatalf("after restic kill: %+v, want k 1 of 4", st)
 	}

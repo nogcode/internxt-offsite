@@ -39,7 +39,7 @@ type Store struct{ BaseDir string }
 type State struct {
 	K           int       `json:"k"`           // last tranche that completed with a snapshot
 	N           int       `json:"n"`           // tranches in the plan; 0 until planned
-	AddedBytes  int64     `json:"added_bytes"` // restic dry-run "would be added"
+	AddedBytes  int64     `json:"added_bytes"` // what tranche K+1 would add (Size)
 	SizedAt     time.Time `json:"sized_at,omitzero"`
 	OrphanBytes int64     `json:"orphan_bytes"` // estimated uploads lost to cut tranches, until the first prune
 }
@@ -73,8 +73,16 @@ func (s Store) update(set string, fn func(*State) error) error {
 	return state.Write(s.statePath(set), st)
 }
 
-// Size runs o as a restic dry run and records what it would add.
+// sizeFor is how long a measured size holds: the dry run reads the whole
+// tranche, too much for every night that the quota refuses it.
+const sizeFor = 7 * 24 * time.Hour
+
+// Size returns what o, the backup of tranche K+1, would add: a restic dry run,
+// whose result is kept for sizeFor or until the tranche lands.
 func (s Store) Size(ctx context.Context, e *engine.Engine, set string, o engine.BackupOpts) (int64, error) {
+	if st, err := s.State(set); err != nil || time.Since(st.SizedAt) < sizeFor {
+		return st.AddedBytes, err
+	}
 	o.DryRun = true
 	sum, err := e.Backup(ctx, o, nil)
 	// exit 3 (unreadable files) still sizes: the tranche backups report those files again
@@ -105,11 +113,7 @@ func (s Store) Plan(ctx context.Context, set string, paths []string, target time
 		// a crash between writing the plan and recording N would otherwise make every Commit fail
 		return &p, s.update(set, func(st *State) error { st.N = p.N(); return nil })
 	}
-	st, err := s.State(set)
-	if err != nil {
-		return nil, err
-	}
-	np, err := Build(ctx, paths, int64(math.Max(target.Seconds()*rate, 1)), st.AddedBytes)
+	np, err := Build(ctx, paths, int64(math.Max(target.Seconds()*rate, 1)))
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +121,10 @@ func (s Store) Plan(ctx context.Context, set string, paths []string, target time
 		return nil, err
 	}
 	// a new plan restarts at tranche 1: K counted the old plan's tranches (landed ones dedup)
-	return np, s.update(set, func(st *State) error { st.K, st.N = 0, np.N(); return nil })
+	return np, s.update(set, func(st *State) error {
+		st.K, st.N, st.AddedBytes, st.SizedAt = 0, np.N(), 0, time.Time{}
+		return nil
+	})
 }
 
 // stale is the error for a stored plan built for other paths than the set's.
@@ -163,7 +170,7 @@ func (s Store) Commit(set string, k int) error {
 		if k < st.K || k > st.N {
 			return fmt.Errorf("seed commit %s: tranche %d outside %d..%d", set, k, st.K, st.N)
 		}
-		st.K = k
+		st.K, st.AddedBytes, st.SizedAt = k, 0, time.Time{}
 		return nil
 	})
 }

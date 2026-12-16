@@ -262,7 +262,6 @@ nohup $BASE/bin/internxt-offsite run > "$BASE/logs/first-run.txt" 2>&1 &
 
 | Line | Means |
 |---|---|
-| `SEED  set X: dry run would add N bytes` | sizing; the tranche plan is fixed |
 | `SEED  set X: tranche k/N started, about T` | tranche k of N starts |
 | `OK    set X: snapshot ID, ..., tranche k/N` | tranche uploaded, with snapshot |
 | `SEED  set X: R left in the window, too little to start tranche k/N; next run` | under 30 min left; continues on the next run |
@@ -291,6 +290,8 @@ nohup $BASE/bin/internxt-offsite run > "$BASE/logs/first-run.txt" 2>&1 &
   (measured: reading back at 75 MB/s instead of 26).
 - Quota > 85 %: no new tranches. > 95 %: only the repo of the first set in order.
   Before each tranche the quota is read again: if used space plus the tranche goes past 85 %, the seed continues on the next run.
+  The tranche counts with its size on disk; only if that does not fit, a restic dry run reads it to leave out what is excluded
+  or already uploaded (hours for a large tranche; the result is kept for 7 days).
 - A cut leaves orphaned what was uploaded since the last index save (about 10 min); `status` adds it up.
 - Complete when `status` shows `seed-complete (N/N)` on every set and `unverified packs: 0`.
 

@@ -36,15 +36,29 @@ func TestSize(t *testing.T) {
 		t.Errorf("state = %+v %v", st, err)
 	}
 
+	// kept: the next run the quota refuses does not read the whole tranche again
+	must(t, os.Remove(filepath.Join(dir, "args")))
+	if n, err := s.Size(context.Background(), e, "photos", engine.BackupOpts{Host: "nas", Paths: []string{"/src"}}); err != nil || n != 12345 {
+		t.Errorf("kept size = %d %v", n, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "args")); err == nil {
+		t.Error("a kept size ran restic again")
+	}
+	expire := func() {
+		must(t, s.update("photos", func(st *State) error { st.SizedAt = st.SizedAt.Add(-sizeFor); return nil }))
+	}
+
 	// exit 3 (some files unreadable) still records the size
+	expire()
 	e3 := &engine.Engine{Restic: fake, Repo: "r", Env: []string{"FAKE_DIR=" + dir, "FAKE_EXIT=3"}}
 	if n, err := s.Size(context.Background(), e3, "photos", engine.BackupOpts{Host: "nas", Paths: []string{"/src"}}); err != nil || n != 12345 {
 		t.Errorf("Size on exit 3 = %d %v", n, err)
 	}
-	if st, err := s.State("photos"); err != nil || st.SizedAt.IsZero() {
+	if st, err := s.State("photos"); err != nil || time.Since(st.SizedAt) > time.Minute {
 		t.Errorf("state after exit 3 = %+v %v", st, err)
 	}
 
+	expire()
 	must(t, os.WriteFile(filepath.Join(dir, "stdout"), nil, 0o600))
 	if _, err := s.Size(context.Background(), e, "photos", engine.BackupOpts{Host: "nas", Paths: []string{"/src"}}); err == nil {
 		t.Error("no summary: want error")
@@ -113,7 +127,11 @@ func TestSeedLifecycle(t *testing.T) {
 		t.Errorf("exclude file =\n%s\nwant\n%s", data, want)
 	}
 
+	must(t, s.update("photos", func(st *State) error { st.AddedBytes, st.SizedAt = 7, time.Now(); return nil }))
 	must(t, s.Commit("photos", 1))
+	if st, _ := s.State("photos"); st.AddedBytes != 0 || !st.SizedAt.IsZero() {
+		t.Errorf("tranche 1's size kept for tranche 2: %+v", st)
+	}
 	must(t, s.Commit("photos", 1)) // a retried commit is a no-op
 	if err := s.Commit("photos", 0); err == nil {
 		t.Error("commit backwards: want error")

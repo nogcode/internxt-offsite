@@ -29,7 +29,6 @@ type Plan struct {
 	Paths      []string  `json:"paths"`        // restic path arguments the plan was built on
 	Target     int64     `json:"target_bytes"` // on-disk bytes per tranche
 	TotalBytes int64     `json:"total_bytes"`  // on-disk bytes when planned
-	AddedBytes int64     `json:"added_bytes"`  // dry-run "would be added" when planned; 0 if unsized
 	Created    time.Time `json:"created"`
 	Tranches   []Tranche `json:"tranches"` // tranche k is Tranches[k-1]
 }
@@ -49,19 +48,17 @@ type node struct {
 }
 
 // Build walks paths and groups their directories newest mtime first into
-// tranches of about upload bytes to send. With added (the dry-run "would be
-// added", 0 if unsized) below the walked total, tranches hold proportionally
-// more on-disk bytes: dedup and excludes shrink the upload. It descends into
-// a directory only when that directory alone exceeds the target. Files
-// directly inside a root or a descended directory cannot be excluded by
+// tranches of about target on-disk bytes. What goes up may be less: dedup and
+// excludes are not counted. It descends into a directory only when that
+// directory alone exceeds the target. Files directly inside a root or a descended directory cannot be excluded by
 // directory, so they count towards tranche 1. A directory with no
 // subdirectories over the target becomes one oversized tranche (see Admit).
 // shortcut: oversized flat dirs are not split by file; split them if one ever stalls a seed for days.
-func Build(ctx context.Context, paths []string, upload, added int64) (*Plan, error) {
-	if upload <= 0 || len(paths) == 0 {
+func Build(ctx context.Context, paths []string, target int64) (*Plan, error) {
+	if target <= 0 || len(paths) == 0 {
 		return nil, errors.New("seed plan: target and paths are required")
 	}
-	p := &Plan{Paths: slices.Clone(paths), Target: upload, AddedBytes: added, Created: time.Now().UTC()}
+	p := &Plan{Paths: slices.Clone(paths), Target: target, Created: time.Now().UTC()}
 	roots := make([]*node, len(paths))
 	for i, root := range paths {
 		n, err := scan(ctx, root)
@@ -70,9 +67,6 @@ func Build(ctx context.Context, paths []string, upload, added int64) (*Plan, err
 		}
 		roots[i] = n
 		p.TotalBytes += n.bytes
-	}
-	if added > 0 && p.TotalBytes > added {
-		p.Target = int64(float64(upload) * float64(p.TotalBytes) / float64(added))
 	}
 	var units []*node
 	var loose int64
@@ -171,19 +165,6 @@ func latest(a, b time.Time) time.Time {
 
 // N is the number of tranches.
 func (p *Plan) N() int { return len(p.Tranches) }
-
-// Estimate is how long tranche k takes at rate bytes/s, scaling its on-disk
-// bytes by the dry-run ratio (dedup, excludes) when the set was sized.
-func (p *Plan) Estimate(k int, rate float64) time.Duration {
-	if k < 1 || k > p.N() || rate <= 0 {
-		return 0
-	}
-	b := float64(p.Tranches[k-1].Bytes)
-	if p.AddedBytes > 0 && p.TotalBytes > 0 {
-		b *= float64(p.AddedBytes) / float64(p.TotalBytes)
-	}
-	return time.Duration(b / rate * float64(time.Second))
-}
 
 // Excludes lists what a backup of tranches 1..k must leave out: every
 // directory of the later tranches, plus root entries that appeared after

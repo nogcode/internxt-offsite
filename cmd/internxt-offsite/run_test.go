@@ -454,9 +454,9 @@ func TestTranchesCut(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			// sizing and tranche 1 (seed-partial) land; tranche 2 reports progress and uploads until stopped
+			// tranche 1 (seed-partial) lands; tranche 2 reports progress and uploads until stopped
 			restic := `case "$*" in
-*--dry-run*) echo '{"message_type":"summary","data_added":0}' ;;
+*--dry-run*) echo 'sized without need' >&2; exit 1 ;;
 *seed-partial*) echo '{"message_type":"summary","snapshot_id":"5ca1ab1e"}' ;;
 *) echo '{"message_type":"status","seconds_elapsed":1,"bytes_done":4096}'; exec sleep 60 ;;
 esac
@@ -491,6 +491,56 @@ esac
 			if !errors.Is(err, tt.wantErr) || serr != nil || st.K != 1 || st.N != 2 || st.OrphanBytes != 4096 || x.closed != tt.closed ||
 				strings.Contains(b.String(), "SEED  set big: window ended in tranche 2/2; about 4096 bytes to upload again") != tt.closed {
 				t.Errorf("err %v, state %+v (%v), closed %v; output:\n%s", err, st, serr, x.closed, b.String())
+			}
+		})
+	}
+}
+
+// The quota gate counts a tranche's bytes on disk; when those do not fit, a dry
+// run (which leaves out excluded and already uploaded data) decides.
+func TestTranchesQuotaSize(t *testing.T) {
+	for name, tt := range map[string]struct {
+		added int
+		k     int
+		line  string
+	}{
+		"fits once measured": {10, 1, "OK    set big: snapshot 5ca1ab1e"},
+		"does not fit":       {20, 0, "SKIP  set big: quota 0.0 of 0.0 GiB used, tranche 1/1 of about 0.0 GiB would reach 90% (above 85%); next run"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			base, src := t.TempDir(), t.TempDir()
+			if err := os.WriteFile(filepath.Join(src, "f"), make([]byte, 50), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Join(base, "bin"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			restic := fmt.Sprintf(`#!/bin/sh
+case "$*" in
+*--dry-run*) echo '{"message_type":"summary","data_added":%d}' ;;
+*) echo '{"message_type":"summary","snapshot_id":"5ca1ab1e"}' ;;
+esac
+`, tt.added)
+			if err := os.WriteFile(filepath.Join(base, "bin", "restic"), []byte(restic), 0o755); err != nil { //nolint:gosec // test script
+				t.Fatal(err)
+			}
+			c := config.Default()
+			c.General.BaseDir = base
+			c.Repos = map[string]config.Repo{"main": {Remote: "offsite/restic-main"}}
+			s := config.Set{Name: "big", Repo: "main", Paths: []string{src}}
+			eng, err := engine.New(c, "main")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var b strings.Builder
+			x := &runState{
+				env:   &env{c: c, remote: fakeRemote(t, `{"total":100,"used":70}`, "", 0), w: &b, report: &state.Report{}},
+				store: seed.Store{BaseDir: base}, window: time.Now().Add(time.Hour),
+			}
+			err = x.tranches(context.Background(), eng, s, &sets.Prepared{Paths: s.Paths})
+			st, serr := x.store.State(s.Name)
+			if err != nil || serr != nil || st.K != tt.k || !strings.Contains(b.String(), tt.line) {
+				t.Errorf("err %v, state %+v (%v); output:\n%s", err, st, serr, b.String())
 			}
 		})
 	}

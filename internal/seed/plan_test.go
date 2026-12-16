@@ -62,74 +62,67 @@ func TestBuild(t *testing.T) {
 		name   string
 		files  []file
 		target int64
-		added  int64
 		want   []string
 	}{
 		{
 			"newest first, packed to target",
 			[]file{{"a/f", 10, 30}, {"b/f", 10, 1}, {"c/f", 10, 10}},
-			20, 0,
+			20,
 			[]string{"20:b:c", "10:a"},
 		},
 		{
 			"ties by path",
 			[]file{{"b/f", 10, 5}, {"a/f", 10, 5}},
-			10, 0,
+			10,
 			[]string{"10:a", "10:b"},
 		},
 		{
 			"newest file deep inside counts",
 			[]file{{"a/x/y/f", 1, 1}, {"a/g", 1, 50}, {"b/f", 1, 3}},
-			2, 0,
+			2,
 			[]string{"2:a", "1:b"},
 		},
 		{
 			"descends only into a dir over target",
 			[]file{{"big/x/f", 15, 1}, {"big/y/f", 15, 3}, {"big/loose", 2, 1}, {"small/f", 5, 2}},
-			20, 0,
+			20,
 			[]string{"17:big/x", "20:small:big/y"},
 		},
 		{
 			"deep tree descends level by level",
 			[]file{{"u/aa/00/f", 8, 1}, {"u/aa/01/f", 8, 2}, {"u/bb/00/f", 8, 3}, {"u/bb/01/f", 8, 4}},
-			10, 0,
+			10,
 			[]string{"8:u/aa/00", "8:u/aa/01", "8:u/bb/00", "8:u/bb/01"},
 		},
 		{
 			"single huge flat dir is one oversized tranche",
 			[]file{{"huge/a", 50, 1}, {"huge/b", 50, 2}, {"tiny/f", 1, 9}},
-			20, 0,
+			20,
 			[]string{"100:huge", "1:tiny"},
 		},
 		{
 			"root loose files start tranche 1",
 			[]file{{"loose", 25, 1}, {"a/f", 5, 1}},
-			20, 0,
+			20,
 			[]string{"25", "5:a"},
 		},
 		{
 			"empty dirs pack last",
 			[]file{{"a/f", 5, 1}, {"e/", 0, 0}},
-			20, 0,
+			20,
 			[]string{"5:a:e"},
 		},
 		{
 			"no dirs is one tranche",
 			[]file{{"f", 5, 1}},
-			20, 0,
+			20,
 			[]string{"5"},
 		},
-		{
-			"dry run ratio grows the disk target",
-			[]file{{"a/f", 10, 1}, {"b/f", 10, 2}, {"c/f", 10, 3}, {"d/f", 10, 4}},
-			10, 20,
-			[]string{"20:a:b", "20:c:d"},
-		}, // half would upload: 10 upload bytes = 20 on disk
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			root := tree(t, tt.files...)
-			p, err := Build(context.Background(), []string{root}, tt.target, tt.added)
+			p, err := Build(context.Background(), []string{root}, tt.target)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -149,13 +142,13 @@ func TestBuildErrors(t *testing.T) {
 		paths  []string
 		target int64
 	}{{nil, 10}, {[]string{root}, 0}, {[]string{filepath.Join(root, "missing")}, 10}} {
-		if _, err := Build(context.Background(), tc.paths, tc.target, 0); err == nil {
+		if _, err := Build(context.Background(), tc.paths, tc.target); err == nil {
 			t.Errorf("Build(%q, %d): want error", tc.paths, tc.target)
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := Build(ctx, []string{root}, 10, 0); err == nil {
+	if _, err := Build(ctx, []string{root}, 10); err == nil {
 		t.Error("cancelled: want error")
 	}
 }
@@ -163,7 +156,7 @@ func TestBuildErrors(t *testing.T) {
 func TestBuildMultipleRootsAndFileRoot(t *testing.T) {
 	r1 := tree(t, file{"a/f", 10, 5})
 	r2 := tree(t, file{"b/f", 10, 1}, file{"one", 3, 1})
-	p, err := Build(context.Background(), []string{r1, filepath.Join(r2, "one"), filepath.Join(r2, "b")}, 10, 0)
+	p, err := Build(context.Background(), []string{r1, filepath.Join(r2, "one"), filepath.Join(r2, "b")}, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +172,7 @@ func TestBuildMultipleRootsAndFileRoot(t *testing.T) {
 
 func TestExcludes(t *testing.T) {
 	root := tree(t, file{"a/f", 10, 1}, file{"b/x/f", 15, 2}, file{"b/y/f", 15, 3}, file{"c/f", 10, 4})
-	p, err := Build(context.Background(), []string{root}, 20, 0)
+	p, err := Build(context.Background(), []string{root}, 20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,29 +216,6 @@ func TestPattern(t *testing.T) {
 	for _, tt := range tests {
 		if got := pattern(tt.in); got != tt.want {
 			t.Errorf("pattern(%q) = %q, want %q", tt.in, got, tt.want)
-		}
-	}
-}
-
-func TestEstimate(t *testing.T) {
-	p := &Plan{TotalBytes: 400, Tranches: []Tranche{{Bytes: 100}, {Bytes: 300}}}
-	tests := []struct {
-		added int64
-		k     int
-		rate  float64
-		want  time.Duration
-	}{
-		{0, 1, 10, 10 * time.Second},
-		{0, 2, 10, 30 * time.Second},
-		{200, 2, 10, 15 * time.Second}, // half uploads
-		{0, 0, 10, 0},
-		{0, 3, 10, 0},
-		{0, 1, 0, 0},
-	}
-	for _, tt := range tests {
-		p.AddedBytes = tt.added
-		if got := p.Estimate(tt.k, tt.rate); got != tt.want {
-			t.Errorf("Estimate(%d, %v) added %d = %v, want %v", tt.k, tt.rate, tt.added, got, tt.want)
 		}
 	}
 }
