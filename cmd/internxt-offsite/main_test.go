@@ -44,6 +44,8 @@ func TestRun(t *testing.T) {
 		{[]string{"-x"}, exitcode.Usage},
 		{[]string{"-c"}, exitcode.Usage},
 		{[]string{"-c", good, "bogus"}, exitcode.Usage},
+		{[]string{"-c", missing, "version"}, exitcode.OK},
+		{[]string{"version", "extra"}, exitcode.Usage},
 		{[]string{"-c", missing, "status"}, exitcode.Usage},
 		{[]string{"-c", bad, "status"}, exitcode.Usage},
 		{[]string{"-c", good, "status"}, exitcode.Fail},

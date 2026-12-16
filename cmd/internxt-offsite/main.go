@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"syscall"
 
 	"github.com/nogcode/internxt-offsite/internal/config"
@@ -40,12 +41,13 @@ commands:
   status                 last runs and their errors, seed progress, quota, verify coverage
   escrow export [-o file] | test [-i identity] [kit]
                          build the encrypted kit or test decrypting it
+  version                print the version of this binary
 
 The config path defaults to $INTERNXT_OFFSITE_CONFIG, else ../etc/config.toml next to
 the binary (bin/internxt-offsite under base_dir), never the working directory.
 `
 
-// commands run with a loaded, valid config; "config", "install" and "setup" are
+// commands run with a loaded, valid config; "config", "install", "setup" and "version" are
 // dispatched apart because they must work without one.
 var commands = map[string]func(c *config.Config, args []string) error{
 	"doctor":  cmdDoctor,
@@ -104,6 +106,16 @@ func dispatch(path string, args []string) error {
 		return cmdInstall(args)
 	case "setup":
 		return cmdSetup(args)
+	case "version":
+		if len(args) > 0 {
+			return usageError("usage: version")
+		}
+		bi, ok := debug.ReadBuildInfo()
+		if !ok {
+			return errors.New("version: the binary has no build info")
+		}
+		fmt.Fprintln(os.Stdout, "internxt-offsite", bi.Main.Version) // go stamps the git tag
+		return nil
 	}
 	if path == "" {
 		return usageError("no config path: use -c or INTERNXT_OFFSITE_CONFIG")
