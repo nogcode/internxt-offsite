@@ -20,11 +20,11 @@ type Config struct {
 	Repos     map[string]Repo `toml:"repos"`
 	Schedule  Schedule        `toml:"schedule"`
 	Bandwidth Bandwidth       `toml:"bandwidth"`
-	Seed      Seed            `toml:"seed"`
+	Seed      Seed            `toml:"initial_backup"`
 	Retention Retention       `toml:"retention"`
 	Sets      []Set           `toml:"set"`
-	Notify    Notify          `toml:"notify"`
-	Escrow    Escrow          `toml:"escrow"`
+	Notify    Notify          `toml:"alerts"`
+	Escrow    Escrow          `toml:"recovery_kit"`
 	Verify    Verify          `toml:"verify"`
 }
 
@@ -32,8 +32,8 @@ type General struct {
 	BaseDir string `toml:"base_dir"`
 	// DriftRoots (at least one) are dirs whose top-level entries must each be
 	// covered by a set path, a never path or DriftIgnore; others are alerted as drift.
-	DriftRoots  []string `toml:"drift_roots,omitempty"`
-	DriftIgnore []string `toml:"drift_ignore,omitempty"`
+	DriftRoots  []string `toml:"monitored_folders,omitempty"`
+	DriftIgnore []string `toml:"unmonitored_paths,omitempty"`
 }
 
 type Repo struct {
@@ -43,18 +43,18 @@ type Repo struct {
 // Schedule holds 5-field cron expressions. Maintenance means the first Sunday:
 // cron ORs day-of-month with day-of-week, so tick must add the day <= 7 check.
 type Schedule struct {
-	Run         string `toml:"run"`
+	Run         string `toml:"backup"`
 	Verify      string `toml:"verify"`
 	Maintenance string `toml:"maintenance"`
 }
 
 type Bandwidth struct {
-	Timetable   string `toml:"timetable"` // rclone --bwlimit syntax
+	Timetable   string `toml:"speed_limits"` // rclone --bwlimit syntax
 	Connections int    `toml:"connections"`
 }
 
 type Seed struct {
-	TrancheTarget Duration `toml:"tranche_target"`
+	TrancheTarget Duration `toml:"batch_upload_time"`
 }
 
 type Retention struct {
@@ -79,7 +79,7 @@ type Set struct {
 	PreHook     string   `toml:"pre_hook,omitempty"`
 	PostHook    string   `toml:"post_hook,omitempty"`
 	HookTimeout Duration `toml:"hook_timeout"`
-	Sanity      Sanity   `toml:"sanity,inline,omitempty"`
+	Sanity      Sanity   `toml:"expected_size,inline,omitempty"`
 	Retention   *Keep    `toml:"retention,inline,omitempty"` // nil: retention.default; replaces it whole
 }
 
@@ -91,12 +91,12 @@ type Sanity struct {
 
 type Notify struct {
 	Type    string `toml:"type"` // healthchecks or none
-	URLFile string `toml:"url_file,omitempty"`
-	Payload string `toml:"payload"`
+	URLFile string `toml:"ping_urls_file,omitempty"`
+	Payload string `toml:"payload,omitempty"` // gone: its one value, "exit-code", is still read and dropped
 }
 
 type Escrow struct {
-	Recipients []string `toml:"recipients,omitempty"`
+	Recipients []string `toml:"public_keys,omitempty"`
 }
 
 // Duration is a time.Duration written as a Go duration string ("20h").
@@ -128,7 +128,6 @@ func Default() *Config {
 		Bandwidth: Bandwidth{Timetable: "00:00,25M", Connections: 4},
 		Seed:      Seed{TrancheTarget: Duration(20 * time.Hour)},
 		Retention: Retention{Default: Keep{Daily: 14, Weekly: 4, Monthly: 12, Yearly: 2}},
-		Notify:    Notify{Payload: "exit-code"},
 		Verify:    defaultVerify(),
 	}
 }
@@ -140,9 +139,13 @@ func Load(path string) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read config: %w", err)
 	}
+	data = renameKeys(data)
 	c := Default()
 	if err := toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields().Decode(c); err != nil {
 		return nil, decodeError(path, err)
+	}
+	if c.Notify.Payload == "exit-code" {
+		c.Notify.Payload = ""
 	}
 	lines := keyLines(data)
 	for i := range c.Sets {

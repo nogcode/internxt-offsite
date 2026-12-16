@@ -2,28 +2,28 @@
 
 [general]
 base_dir = "/srv/internxt-offsite"  # absolute, no spaces, quotes, backslashes or commas; never backed up
-# Each top-level entry of a drift root must be in a set, on the never list or in drift_ignore;
-# any other is alerted and the run ends with exit 3.
-drift_roots = ["/srv"]
-drift_ignore = ["/srv/<re-obtainable-media>"]
+# You get an alert (and the backup ends with exit 3) when something directly inside a monitored
+# folder is in no set, unless it is listed in unmonitored_paths.
+monitored_folders = ["/srv"]
+unmonitored_paths = ["/srv/<re-obtainable-media>"]
 
 [repos.crit]
-remote = "offsite/restic-crit"  # folder inside the Internxt drive
+remote = "offsite/restic-crit"  # folder inside the remote
 
 [repos.main]
 remote = "offsite/restic-main"
 
 [schedule]
-run = "30 4 * * *"
+backup = "30 4 * * *"
 verify = "0 6 * * 0"
-maintenance = "0 7 * * 0"  # forget, prune, drill on the first Sunday (tick adds day <= 7; cron ORs the day fields)
+maintenance = "0 7 * * 0"  # forget, prune and restore-test; only on the first Sunday of the month
 
 [bandwidth]
-timetable = "00:00,25M"  # rclone --bwlimit syntax
+speed_limits = "00:00,25M"  # rclone --bwlimit syntax
 connections = 4
 
-[seed]
-tranche_target = "20h"  # of measured upload rate
+[initial_backup]
+batch_upload_time = "20h"  # at the measured upload speed
 
 [retention.default]
 daily = 14
@@ -32,11 +32,11 @@ monthly = 12
 yearly = 2
 
 [verify]
-seed_lag_weeks = 4      # alert when a pack stays unverified longer
-subset_t = 52           # weekly check --read-data-subset n/T; pick clamp(ceil(repo_bytes / (rate * 21600)), 52, 256); changing T restarts the cycle
-full_read = ["crit"]    # repos read in full (--read-data) every week instead
-drill_files = 20        # random files restored per set by drill
-drill_bytes = 2147483648  # cap on their total size per set (2 GiB)
+max_unverified_weeks = 4  # alert when a pack stays unverified longer
+reread_cycle_weeks = 52   # weeks to reread all the data, a part each week; pick clamp(ceil(repo_bytes / (rate * 21600)), 52, 256); changing it restarts the cycle
+full_reread_repos = ["crit"]  # repos reread in full every week instead
+restore_test_files = 20   # random files restored per set by restore-test
+restore_test_max_bytes = 2147483648  # cap on their total size per set (2 GiB)
 
 [[set]]
 name = "photos"
@@ -46,13 +46,12 @@ paths = ["/srv/photos"]
 snapshot = "btrfs"
 # pre_hook = "etc/hooks/pre.sh"    # optional, runs before the snapshot
 # post_hook = "etc/hooks/post.sh"  # optional, runs after it
-sanity = { min_files = 1000, max_shrink_pct = 10 }
+expected_size = { min_files = 1000, max_shrink_pct = 10 }
 
-[notify]
+[alerts]
 type = "healthchecks"
-url_file = "secrets/hc.url"
-payload = "exit-code"
+ping_urls_file = "secrets/hc.url"
 
-[escrow]
+[recovery_kit]
 # age1... or age1yubikey1... public keys; uncomment and fill in.
-# recipients = ["age1yubikey1<key-1>", "age1yubikey1<key-2>"]
+# public_keys = ["age1yubikey1<key-1>", "age1yubikey1<key-2>"]

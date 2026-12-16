@@ -111,7 +111,7 @@ func TestDailyGrace(t *testing.T) {
 	base := t.TempDir()
 	c := config.Default()
 	c.General.BaseDir = base
-	c.Notify = config.Notify{Type: "healthchecks", URLFile: "secrets/hc.url", Payload: "exit-code"}
+	c.Notify = config.Notify{Type: "healthchecks", URLFile: "secrets/hc.url"}
 	finished, planned, fail := false, true, error(nil)
 	var calls []string
 	savedGrace, savedDone, savedSeeded := setGrace, seedDone, seeded

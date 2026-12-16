@@ -103,7 +103,7 @@ func runAction(ctx context.Context, e *env, selected []config.Set) int {
 	// before the remote: a remote failure must not hide the drift alert
 	drift, err := sets.Drift(e.c)
 	for _, d := range drift {
-		x.fail(exitcode.Partial, "drift", fmt.Errorf("%s is not backed up: add it to a set, or to drift_ignore if that is on purpose", d))
+		x.fail(exitcode.Partial, "drift", fmt.Errorf("%s is not backed up: add it to a set, or to unmonitored_paths if that is on purpose", d))
 	}
 	if err != nil {
 		x.fail(exitcode.Partial, "drift", err)

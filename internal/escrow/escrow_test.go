@@ -327,8 +327,8 @@ func TestExportFailsEarly(t *testing.T) {
 		mutate  func(c *config.Config)
 		wantErr string
 	}{
-		{"no recipients", func(c *config.Config) { c.Escrow.Recipients = nil }, "escrow.recipients is empty"},
-		{"bad recipient", func(c *config.Config) { c.Escrow.Recipients = []string{"bogus"} }, "escrow.recipients[0]"},
+		{"no recipients", func(c *config.Config) { c.Escrow.Recipients = nil }, "recovery_kit.public_keys is empty"},
+		{"bad recipient", func(c *config.Config) { c.Escrow.Recipients = []string{"bogus"} }, "recovery_kit.public_keys[0]"},
 		{"missing secret", func(c *config.Config) { os.Remove(filepath.Join(c.General.BaseDir, "secrets/restic.pw")) }, "restic.pw"},
 		{"missing rclone.conf", func(c *config.Config) { os.Remove(filepath.Join(c.General.BaseDir, "secrets/rclone.conf")) }, "secrets/rclone.conf: no such file"},
 		{"remote unreachable", func(c *config.Config) {

@@ -158,11 +158,11 @@ func Record(st State, a Action, start, finish time.Time, code int, fatal bool) {
 func WindowEnd(now time.Time, c *config.Config) (time.Time, error) {
 	sched, err := cron.ParseStandard(c.Schedule.Run)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("schedule.run: %w", err)
+		return time.Time{}, fmt.Errorf("schedule.backup: %w", err)
 	}
 	n := sched.Next(now)
 	if n.IsZero() {
-		return time.Time{}, errors.New("schedule.run: expression never fires")
+		return time.Time{}, errors.New("schedule.backup: expression never fires")
 	}
 	return n.Add(-windowMargin), nil
 }

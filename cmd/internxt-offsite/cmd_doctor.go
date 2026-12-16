@@ -150,18 +150,18 @@ func remoteChecks(ctx context.Context, k *checks, r *transport.Remote) bool {
 	return true
 }
 
-// notifyChecks parses the healthchecks url_file as run does, so a bad one fails
+// notifyChecks parses the healthchecks ping_urls_file as run does, so a bad one fails
 // here instead of silencing every ping from the first run.
 func notifyChecks(k *checks, c *config.Config) {
 	if c.Notify.Type != "healthchecks" {
 		return
 	}
 	n, err := notify.New(c.Notify, c.General.BaseDir)
-	if !k.report("notify", "healthchecks url_file valid", err) {
+	if !k.report("notify", "healthchecks ping_urls_file valid", err) {
 		return
 	}
 	for _, check := range n.(*notify.Healthchecks).Missing() {
-		k.note("WARN", "notify", "no "+check+" ping URL in url_file: that check is never pinged")
+		k.note("WARN", "notify", "no "+check+" ping URL in ping_urls_file: that check is never pinged")
 	}
 }
 

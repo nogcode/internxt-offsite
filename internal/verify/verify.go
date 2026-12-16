@@ -36,8 +36,8 @@ import (
 // truncation on the remote. It is critical; the file is never deleted here.
 var errMismatch = errors.New("read-back: sha256 differs from the file name")
 
-// errLag means packs stayed unverified longer than verify.seed_lag_weeks.
-var errLag = errors.New("read-back: packs unverified longer than verify.seed_lag_weeks")
+// errLag means packs stayed unverified longer than verify.max_unverified_weeks.
+var errLag = errors.New("read-back: packs unverified longer than verify.max_unverified_weeks")
 
 // Critical reports whether err must be notified as critical (a read-back mismatch).
 func Critical(err error) bool { return errors.Is(err, errMismatch) }
@@ -187,7 +187,7 @@ type ReadBackResult struct {
 // back before, and checks sha256 == name. Verified IDs are appended to the state files at once.
 // A non-zero until stops the reading there (Cut), without error: the next call goes on.
 // It keeps going past a mismatch and then returns errMismatch (exit 1,
-// Critical); errLag joins it when a pack is unverified past seed_lag_weeks.
+// Critical); errLag joins it when a pack is unverified past max_unverified_weeks.
 func (r *Repo) ReadBack(ctx context.Context, spot bool, until, now time.Time) (*ReadBackResult, error) {
 	packs, unverified, err := r.unverified(ctx)
 	if err != nil {

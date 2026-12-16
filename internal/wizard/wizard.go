@@ -116,9 +116,9 @@ func (w *wiz) general() (string, []item) {
 	c := w.c
 	return "General", []item{
 		w.text("general.base_dir", "base_dir (absolute)", &c.General.BaseDir),
-		w.many("general.drift_roots", "drift roots", "drift root", &c.General.DriftRoots),
-		w.many("general.drift_ignore", "drift ignore", "drift ignore path", &c.General.DriftIgnore),
-		w.duration("seed.tranche_target", "seed tranche target", &c.Seed.TrancheTarget),
+		w.many("general.monitored_folders", "drift roots", "drift root", &c.General.DriftRoots),
+		w.many("general.unmonitored_paths", "drift ignore", "drift ignore path", &c.General.DriftIgnore),
+		w.duration("initial_backup.batch_upload_time", "seed tranche target", &c.Seed.TrancheTarget),
 		w.retention("retention.default", "default retention", &c.Retention.Default),
 	}
 }
@@ -126,7 +126,7 @@ func (w *wiz) general() (string, []item) {
 func (w *wiz) schedule() (string, []item) {
 	s := &w.c.Schedule
 	return "Schedule", []item{
-		w.text("schedule.run", "backup cron", &s.Run),
+		w.text("schedule.backup", "backup cron", &s.Run),
 		w.text("schedule.verify", "verify cron", &s.Verify),
 		w.text("schedule.maintenance", "maintenance cron", &s.Maintenance),
 	}
@@ -135,18 +135,18 @@ func (w *wiz) schedule() (string, []item) {
 func (w *wiz) bandwidth() (string, []item) {
 	b := &w.c.Bandwidth
 	return "Bandwidth", []item{
-		w.text("bandwidth.timetable", "bwlimit timetable (e.g. 08:00,5M 23:00,25M)", &b.Timetable),
+		w.text("bandwidth.speed_limits", "bwlimit timetable (e.g. 08:00,5M 23:00,25M)", &b.Timetable),
 		number(w, "bandwidth.connections", "connections (1-8)", &b.Connections),
 	}
 }
 
 func (w *wiz) escrow() (string, []item) {
-	return "Escrow", []item{w.many("escrow.recipients", "recipients", "recipient (age1... or age1yubikey1...)", &w.c.Escrow.Recipients)}
+	return "Escrow", []item{w.many("recovery_kit.public_keys", "recipients", "recipient (age1... or age1yubikey1...)", &w.c.Escrow.Recipients)}
 }
 
 func (w *wiz) notify() (string, []item) {
 	n := &w.c.Notify
-	items := []item{{label: "notifier", value: n.Type, key: "notify.type", do: func() bool {
+	items := []item{{label: "notifier", value: n.Type, key: "alerts.type", do: func() bool {
 		types := []string{"healthchecks", "none"}
 		if i := w.pick("notifier", types, max(slices.Index(types, n.Type), 0)); i >= 0 {
 			n.Type = types[i]
@@ -160,7 +160,7 @@ func (w *wiz) notify() (string, []item) {
 		return false
 	}}}
 	if n.Type == "healthchecks" {
-		items = append(items, w.text("notify.url_file",
+		items = append(items, w.text("alerts.ping_urls_file",
 			`URL file (under secrets/, one "<check> <ping-url>" line per check: daily, seed, tripwire, verify, monthly)`, &n.URLFile))
 	}
 	return "Notify", items
@@ -464,9 +464,9 @@ func (w *wiz) set(i int) (string, []item) {
 		w.text(k+".pre_hook", "pre hook (relative to base_dir)", &s.PreHook),
 		w.text(k+".post_hook", "post hook (relative to base_dir)", &s.PostHook),
 		w.duration(k+".hook_timeout", "hook timeout", &s.HookTimeout),
-		number(w, k+".sanity.min_files", "sanity: min files (0 = off)", &s.Sanity.MinFiles),
-		number(w, k+".sanity.min_bytes", "sanity: min bytes (0 = off)", &s.Sanity.MinBytes),
-		number(w, k+".sanity.max_shrink_pct", "sanity: max shrink % (0 = off)", &s.Sanity.MaxShrinkPct),
+		number(w, k+".expected_size.min_files", "sanity: min files (0 = off)", &s.Sanity.MinFiles),
+		number(w, k+".expected_size.min_bytes", "sanity: min bytes (0 = off)", &s.Sanity.MinBytes),
+		number(w, k+".expected_size.max_shrink_pct", "sanity: max shrink % (0 = off)", &s.Sanity.MaxShrinkPct),
 		toggle("", "own retention (replaces the default)", s.Retention != nil, func(on bool) {
 			s.Retention = nil
 			if on {

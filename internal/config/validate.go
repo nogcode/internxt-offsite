@@ -82,7 +82,7 @@ func (c *Config) validate(file string, lines map[string]int) error {
 	for _, f := range []struct {
 		key   string
 		paths []string
-	}{{"general.drift_roots", c.General.DriftRoots}, {"general.drift_ignore", c.General.DriftIgnore}} {
+	}{{"general.monitored_folders", c.General.DriftRoots}, {"general.unmonitored_paths", c.General.DriftIgnore}} {
 		for i, p := range f.paths {
 			if !isAbs(p) {
 				v.add(fmt.Sprintf("%s[%d]", f.key, i), "must be an absolute clean path, got %q", p)
@@ -91,7 +91,7 @@ func (c *Config) validate(file string, lines map[string]int) error {
 	}
 
 	if len(c.General.DriftRoots) == 0 { // new top-level folders under these roots must be alerted
-		v.add("general.drift_roots", "list at least one root whose top-level entries every set must cover (e.g. /srv)")
+		v.add("general.monitored_folders", "list at least one folder to monitor (e.g. /srv): you get an alert when something directly inside it is in no set")
 	}
 
 	names := slices.Sorted(maps.Keys(c.Repos))
@@ -113,7 +113,7 @@ func (c *Config) validate(file string, lines map[string]int) error {
 	}
 
 	for _, s := range []struct{ key, expr string }{
-		{"schedule.run", c.Schedule.Run},
+		{"schedule.backup", c.Schedule.Run},
 		{"schedule.verify", c.Schedule.Verify},
 		{"schedule.maintenance", c.Schedule.Maintenance},
 	} {
@@ -123,13 +123,13 @@ func (c *Config) validate(file string, lines map[string]int) error {
 	}
 
 	if err := checkTimetable(c.Bandwidth.Timetable); err != nil {
-		v.add("bandwidth.timetable", "%v", err)
+		v.add("bandwidth.speed_limits", "%v", err)
 	}
 	if n := c.Bandwidth.Connections; n < 1 || n > 8 {
 		v.add("bandwidth.connections", "must be 1..8, got %d", n)
 	}
 	if c.Seed.TrancheTarget <= 0 {
-		v.add("seed.tranche_target", "must be a positive duration")
+		v.add("initial_backup.batch_upload_time", "must be a positive duration")
 	}
 	v.keep("retention.default", c.Retention.Default)
 	v.verify(c)
@@ -181,13 +181,13 @@ func (c *Config) validate(file string, lines map[string]int) error {
 			v.add(k+".hook_timeout", "must be a positive duration")
 		}
 		if s.Sanity.MinFiles < 0 {
-			v.add(k+".sanity.min_files", "must be >= 0")
+			v.add(k+".expected_size.min_files", "must be >= 0")
 		}
 		if s.Sanity.MinBytes < 0 {
-			v.add(k+".sanity.min_bytes", "must be >= 0")
+			v.add(k+".expected_size.min_bytes", "must be >= 0")
 		}
 		if p := s.Sanity.MaxShrinkPct; p < 0 || p > 100 {
-			v.add(k+".sanity.max_shrink_pct", "must be 0..100, got %d", p)
+			v.add(k+".expected_size.max_shrink_pct", "must be 0..100, got %d", p)
 		}
 		if s.Retention != nil {
 			v.keep(k+".retention", *s.Retention)
@@ -197,18 +197,18 @@ func (c *Config) validate(file string, lines map[string]int) error {
 	switch c.Notify.Type {
 	case "healthchecks":
 		if f := filepath.Clean(c.Notify.URLFile); !filepath.IsLocal(f) || !strings.HasPrefix(f, "secrets/") {
-			v.add("notify.url_file", "must be a file under secrets/, got %q", f)
+			v.add("alerts.ping_urls_file", "must be a file under secrets/, got %q", f)
 		}
 	case "none":
 	default:
-		v.add("notify.type", "must be \"healthchecks\" or \"none\", got %q", c.Notify.Type)
+		v.add("alerts.type", "must be \"healthchecks\" or \"none\", got %q", c.Notify.Type)
 	}
-	if c.Notify.Payload != "exit-code" {
-		v.add("notify.payload", "must be \"exit-code\", got %q", c.Notify.Payload)
+	if c.Notify.Payload != "" {
+		v.add("alerts.payload", "no longer exists: delete the line")
 	}
 	for i, r := range c.Escrow.Recipients {
 		if !ageRE.MatchString(r) {
-			v.add(fmt.Sprintf("escrow.recipients[%d]", i), "not an age recipient (age1... or age1yubikey1...)")
+			v.add(fmt.Sprintf("recovery_kit.public_keys[%d]", i), "not an age public key (age1... or age1yubikey1...)")
 		}
 	}
 
@@ -269,7 +269,7 @@ func Within(p, root string) bool {
 func checkTimetable(s string) error {
 	f := strings.Fields(s)
 	if len(f) == 0 {
-		return errors.New("empty timetable")
+		return errors.New("empty: write a rate (25M) or HH:MM,RATE entries")
 	}
 	if len(f) == 1 && !strings.Contains(f[0], ",") {
 		return checkRate(f[0])
@@ -340,7 +340,7 @@ func join(prefix, k string) string {
 	return prefix + "." + k
 }
 
-// keyLines maps key paths ("general.base_dir", "set[0].sanity.min_files") to
+// keyLines maps key paths ("general.base_dir", "set[0].expected_size.min_files") to
 // their line in data, so validation errors can point into the file.
 func keyLines(data []byte) map[string]int {
 	m := map[string]int{}

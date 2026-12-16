@@ -295,7 +295,7 @@ func starterConfig(base string) *config.Config {
 	c := config.Default()
 	c.General.BaseDir = base
 	c.Repos = map[string]config.Repo{"crit": {Remote: "offsite/restic-crit"}, "main": {Remote: "offsite/restic-main"}}
-	c.Notify = config.Notify{Type: "healthchecks", URLFile: "secrets/hc.url", Payload: "exit-code"}
+	c.Notify = config.Notify{Type: "healthchecks", URLFile: "secrets/hc.url"}
 	return c
 }
 

@@ -59,15 +59,15 @@ func runWrite(t *testing.T, path, data string, mode os.FileMode) {
 func runConfig(base, src, timetable string) string {
 	return strings.NewReplacer("BASE", base, "SRC", src, "TT", timetable).Replace(`[general]
 base_dir = "BASE"
-drift_roots = ["SRC"]
+monitored_folders = ["SRC"]
 [repos.crit]
 remote = "offsite/restic-crit"
 [repos.main]
 remote = "offsite/restic-main"
 [bandwidth]
-timetable = "TT"
+speed_limits = "TT"
 [schedule]
-run = "0 0 1 1 *" # the seed window then ends next Jan 1, whenever the test runs
+backup = "0 0 1 1 *" # the seed window then ends next Jan 1, whenever the test runs
 verify = "0 0 2 1 *" # after that window: no verify inside the seed run
 [[set]]
 name = "crit"
@@ -86,7 +86,7 @@ name = "empty"
 repo = "main"
 order = 3
 paths = ["SRC/empty"]
-[notify]
+[alerts]
 type = "none"
 `)
 }
@@ -224,7 +224,7 @@ func TestRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runWrite(t, x.cfg, strings.Replace(string(orig), `name = "crit"`, "name = \"crit\"\nsanity = { min_files = 100000 }", 1), 0o600)
+	runWrite(t, x.cfg, strings.Replace(string(orig), `name = "crit"`, "name = \"crit\"\nexpected_size = { min_files = 100000 }", 1), 0o600)
 	code, out = x.run("run", "crit")
 	runExpect(t, "run under the sanity band", code, out, 3, "OK    set crit: snapshot", "FAIL  set crit: sanity: ")
 	runWrite(t, x.cfg, string(orig), 0o600)

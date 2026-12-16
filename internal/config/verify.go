@@ -5,13 +5,13 @@ import (
 	"slices"
 )
 
-// Verify tunes read-back, the weekly rotation and the drill.
+// Verify tunes read-back, the weekly reread and the restore test.
 type Verify struct {
-	SeedLagWeeks int      `toml:"seed_lag_weeks"`      // alert when a pack stays unverified longer
-	SubsetT      int      `toml:"subset_t"`            // weekly check reads subset n/T
-	FullRead     []string `toml:"full_read,omitempty"` // repos checked with --read-data every week instead
-	DrillFiles   int      `toml:"drill_files"`         // random files restored per set
-	DrillBytes   int64    `toml:"drill_bytes"`         // cap on their total size per set
+	SeedLagWeeks int      `toml:"max_unverified_weeks"`        // alert when a pack stays unverified longer
+	SubsetT      int      `toml:"reread_cycle_weeks"`          // weekly check reads subset n/T
+	FullRead     []string `toml:"full_reread_repos,omitempty"` // repos checked with --read-data every week instead
+	DrillFiles   int      `toml:"restore_test_files"`          // random files restored per set
+	DrillBytes   int64    `toml:"restore_test_max_bytes"`      // cap on their total size per set
 }
 
 func defaultVerify() Verify {
@@ -21,13 +21,13 @@ func defaultVerify() Verify {
 func (v *checker) verify(c *Config) {
 	f := c.Verify
 	if f.SeedLagWeeks < 1 {
-		v.add("verify.seed_lag_weeks", "must be >= 1, got %d", f.SeedLagWeeks)
+		v.add("verify.max_unverified_weeks", "must be >= 1, got %d", f.SeedLagWeeks)
 	}
 	if f.SubsetT < 1 || f.SubsetT > 256 {
-		v.add("verify.subset_t", "must be 1..256, got %d", f.SubsetT)
+		v.add("verify.reread_cycle_weeks", "must be 1..256, got %d", f.SubsetT)
 	}
 	for i, r := range f.FullRead {
-		k := fmt.Sprintf("verify.full_read[%d]", i)
+		k := fmt.Sprintf("verify.full_reread_repos[%d]", i)
 		if _, ok := c.Repos[r]; !ok {
 			v.add(k, "unknown repo %q", r)
 		} else if slices.Index(f.FullRead, r) != i {
@@ -35,9 +35,9 @@ func (v *checker) verify(c *Config) {
 		}
 	}
 	if f.DrillFiles < 1 {
-		v.add("verify.drill_files", "must be >= 1, got %d", f.DrillFiles)
+		v.add("verify.restore_test_files", "must be >= 1, got %d", f.DrillFiles)
 	}
 	if f.DrillBytes < 1 {
-		v.add("verify.drill_bytes", "must be >= 1, got %d", f.DrillBytes)
+		v.add("verify.restore_test_max_bytes", "must be >= 1, got %d", f.DrillBytes)
 	}
 }

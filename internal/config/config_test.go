@@ -11,7 +11,7 @@ import (
 
 const valid = `[general]
 base_dir = "/srv/internxt-offsite"
-drift_roots = ["/srv"]
+monitored_folders = ["/srv"]
 
 [repos.crit]
 remote = "offsite/restic-crit"
@@ -26,7 +26,7 @@ paths = ["/srv/photos"]
 exclude_file = "etc/photos.exclude"
 snapshot = "btrfs"
 pre_hook = "etc/hooks/pre.sh"
-sanity = { min_files = 1000, max_shrink_pct = 10 }
+expected_size = { min_files = 1000, max_shrink_pct = 10 }
 
 [[set]]
 name = "crit"
@@ -34,9 +34,9 @@ repo = "crit"
 paths = ["/srv/backups"]
 retention = { daily = 30 }
 
-[notify]
+[alerts]
 type = "healthchecks"
-url_file = "secrets/hc.url"
+ping_urls_file = "secrets/hc.url"
 `
 
 func write(t *testing.T, s string) string {
@@ -55,7 +55,7 @@ func TestLoadDefaults(t *testing.T) {
 	}
 	want := Default()
 	if c.Schedule != want.Schedule || c.Bandwidth != want.Bandwidth || c.Seed != want.Seed ||
-		c.Retention != want.Retention || c.Notify.Payload != "exit-code" {
+		c.Retention != want.Retention {
 		t.Errorf("defaults not applied: %+v", c)
 	}
 	if c.Sets[0].HookTimeout != DefaultHookTimeout || c.Sets[1].Retention == nil || c.Sets[1].Retention.Daily != 30 {
@@ -68,11 +68,11 @@ func TestLoadDecodeErrors(t *testing.T) {
 		name, doc, want string
 	}{
 		{"syntax", "[general\n", ":1:"},
-		{"unknown key", valid + "bogus = 1\n", ":29:1: unknown key notify.bogus"},
+		{"unknown key", valid + "bogus = 1\n", ":29:1: unknown key alerts.bogus"},
 		{"inline password", "[general]\nbase_dir = \"/x\"\npassword = \"p\"\n", ":3:1: general.password: inline secret not allowed"},
 		{"type mismatch", "[bandwidth]\nconnections = \"two\"\n", ":2:"},
-		{"bad duration", "[seed]\ntranche_target = \"20 hours\"\n", ":2:"},
-		{"secret duration", "[seed]\ntranche_target = \"https://hc-ping.com/LEAKED\"\n", ":2:"},
+		{"bad duration", "[initial_backup]\ntranche_target = \"20 hours\"\n", ":2:"},
+		{"secret duration", "[initial_backup]\ntranche_target = \"https://hc-ping.com/LEAKED\"\n", ":2:"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -154,6 +154,88 @@ func TestDurationText(t *testing.T) {
 		b, _ := Duration(in).MarshalText()
 		if string(b) != want {
 			t.Errorf("%v -> %q, want %q", in, b, want)
+		}
+	}
+}
+
+// old is a config with every key that 0.5.0 renamed.
+const old = `[general]
+base_dir = "/srv/internxt-offsite"
+drift_roots = ["/srv"]
+drift_ignore = ["/srv/media"]
+[repos]
+seed = { remote = "offsite/seed" } # a repo may be named like an old key
+[schedule]
+run = "15 3 * * *"
+[bandwidth]
+timetable = "5M"
+[seed]
+tranche_target = "8h"
+[verify]
+seed_lag_weeks = 6
+subset_t = 104
+full_read = ["seed"]
+drill_files = 3
+drill_bytes = 100
+[[set]]
+name = "photos"
+repo = "seed"
+paths = ["/srv/photos"]
+sanity = { min_files = 7, max_shrink_pct = 10 }
+[[set]]
+name = "docs"
+repo = "seed"
+paths = ["/srv/docs"]
+[set.sanity]
+min_bytes = 9
+[notify]
+type = "healthchecks"
+url_file = "secrets/hc.url"
+payload = "exit-code"
+[escrow]
+recipients = ["age1qexample"]
+`
+
+func TestLoadOldKeys(t *testing.T) {
+	c, err := Load(write(t, old))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Default()
+	want.General = General{BaseDir: "/srv/internxt-offsite", DriftRoots: []string{"/srv"}, DriftIgnore: []string{"/srv/media"}}
+	want.Repos = map[string]Repo{"seed": {Remote: "offsite/seed"}}
+	want.Schedule.Run, want.Bandwidth.Timetable, want.Seed.TrancheTarget = "15 3 * * *", "5M", Duration(8*time.Hour)
+	want.Verify = Verify{SeedLagWeeks: 6, SubsetT: 104, FullRead: []string{"seed"}, DrillFiles: 3, DrillBytes: 100}
+	want.Sets = []Set{
+		{Name: "photos", Repo: "seed", Paths: []string{"/srv/photos"}, HookTimeout: DefaultHookTimeout, Sanity: Sanity{MinFiles: 7, MaxShrinkPct: 10}},
+		{Name: "docs", Repo: "seed", Paths: []string{"/srv/docs"}, HookTimeout: DefaultHookTimeout, Sanity: Sanity{MinBytes: 9}},
+	}
+	want.Notify = Notify{Type: "healthchecks", URLFile: "secrets/hc.url"}
+	want.Escrow.Recipients = []string{"age1qexample"}
+	if !reflect.DeepEqual(c, want) {
+		t.Errorf("Load:\n got %+v\nwant %+v", c, want)
+	}
+
+	p := filepath.Join(t.TempDir(), "new.toml")
+	if err := Write(p, c); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(p)
+	if got := renameKeys(b); string(got) != string(b) || strings.Contains(string(b), "payload") {
+		t.Errorf("Write kept old keys:\n%s", b)
+	}
+	if got, err := Load(p); err != nil || !reflect.DeepEqual(got, c) {
+		t.Errorf("reload = %+v, %v", got, err)
+	}
+
+	for name, tt := range map[string]struct{ doc, want string }{
+		"both names":       {strings.Replace(old, "[seed]\n", "[seed]\nbatch_upload_time = \"9h\"\n", 1), ":13:"},
+		"error line":       {strings.Replace(old, "subset_t = 104", "subset_t = 999", 1), ":15: verify.reread_cycle_weeks: must be"},
+		"unknown payload":  {strings.Replace(old, "exit-code", "full", 1), ":33: alerts.payload: no longer exists"},
+		"unknown old name": {strings.Replace(old, "drill_files", "drill_file", 1), ":17:1: unknown key verify.drill_file"},
+	} {
+		if _, err := Load(write(t, tt.doc)); err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%s: error = %v, want %q", name, err, tt.want)
 		}
 	}
 }

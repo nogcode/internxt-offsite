@@ -314,7 +314,7 @@ func mapPattern(line string, from, to []string) string {
 }
 
 // Drift returns the top-level entries of the drift roots that no set path,
-// never entry or drift_ignore path covers. An entry counts as covered when it
+// never entry or unmonitored_paths path covers. An entry counts as covered when it
 // is inside such a path or holds one. The caller alerts and ends with exit 3.
 func Drift(c *config.Config) ([]string, error) {
 	covered := append([]string{c.General.BaseDir}, c.General.DriftIgnore...)

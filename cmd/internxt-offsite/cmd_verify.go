@@ -43,7 +43,7 @@ func manualAction(c *config.Config, name string, fn func(context.Context, *env) 
 
 // verifyAction is the weekly verification of every repo: read-back of the
 // unverified packs (a spot check while any set still seeds), restic's
-// structural check and the rotation subset (the whole data of full_read repos).
+// structural check and the rotation subset (the whole data of full_reread_repos repos).
 func verifyAction(ctx context.Context, e *env) int {
 	k := &checks{w: e.w}
 	now := time.Now()

@@ -27,25 +27,25 @@ import (
 )
 
 // seedConfig is one set of 4 directories of 6 MiB with 8 MiB tranches
-// (tranche_target 8s at the 1 MiB/s cap): 4 tranches of about 6 s each.
+// (batch_upload_time 8s at the 1 MiB/s cap): 4 tranches of about 6 s each.
 func seedConfig(base, src string) string {
 	return strings.NewReplacer("BASE", base, "SRC", src).Replace(`[general]
 base_dir = "BASE"
-drift_roots = ["SRC/seed"]
+monitored_folders = ["SRC/seed"]
 [repos.main]
 remote = "offsite/restic-main"
 [bandwidth]
-timetable = "1M"
-[seed]
-tranche_target = "8s"
+speed_limits = "1M"
+[initial_backup]
+batch_upload_time = "8s"
 [schedule]
-run = "0 0 1 1 *"
+backup = "0 0 1 1 *"
 verify = "0 0 2 1 *"
 [[set]]
 name = "big"
 repo = "main"
 paths = ["SRC/seed/data"]
-[notify]
+[alerts]
 type = "none"
 `)
 }
@@ -89,7 +89,7 @@ func seedState(t *testing.T, base string) seed.State {
 
 // seedFast lifts cfg's 1 MiB/s cap, which only exists to make a tranche last long enough to be cut.
 func seedFast(cfg string) string {
-	return strings.Replace(cfg, `timetable = "1M"`, `timetable = "100M"`, 1)
+	return strings.Replace(cfg, `speed_limits = "1M"`, `speed_limits = "100M"`, 1)
 }
 
 // seedTick starts a tick; at fires once when a line containing marker appears.
@@ -187,7 +187,7 @@ func TestSeed(t *testing.T) {
 	}
 	seedDropCut(t, remote)
 
-	// 2. next slot (a year on: schedule.run fires on Jan 1); the remote stops answering mid-tranche 3:
+	// 2. next slot (a year on: schedule.backup fires on Jan 1); the remote stops answering mid-tranche 3:
 	// the watchdog stops restic within its threshold (10). restic still uploads here, so a 3 s
 	// threshold keeps the trip inside the 6 s tranche.
 	seedRun(t, base, func(a *schedule.ActionState) { a.LastStart = a.LastStart.AddDate(-1, 0, 0) })
@@ -306,8 +306,8 @@ func TestSeedCutCount(t *testing.T) {
 	const lead = 20 * time.Second
 	end := time.Now().Add(lead + time.Minute).Truncate(time.Minute)
 	next := end.Add(time.Hour) // the window ends 1 h before the next run
-	runWrite(t, x.cfg, strings.Replace(seedConfig(base, src), `run = "0 0 1 1 *"`,
-		fmt.Sprintf(`run = "%d %d %d %d *"`, next.Minute(), next.Hour(), next.Day(), int(next.Month())), 1), 0o600)
+	runWrite(t, x.cfg, strings.Replace(seedConfig(base, src), `backup = "0 0 1 1 *"`,
+		fmt.Sprintf(`backup = "%d %d %d %d *"`, next.Minute(), next.Hour(), next.Day(), int(next.Month())), 1), 0o600)
 	time.Sleep(time.Until(end) - lead)
 	code, out = x.run("run")
 	runExpect(t, "run cut by the window", code, out, 0, "tranche 1/1 paused, the upload window ended", "out of time, the next run goes on with the rest")

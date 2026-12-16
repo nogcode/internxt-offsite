@@ -14,7 +14,7 @@ import (
 // is a slot on every day); on the same slot the later entry wins.
 func UploadRate(timetable string, t time.Time) (float64, error) {
 	if err := checkTimetable(timetable); err != nil {
-		return 0, fmt.Errorf("bandwidth.timetable: %w", err)
+		return 0, fmt.Errorf("bandwidth.speed_limits: %w", err)
 	}
 	rate := timetable
 	if strings.Contains(timetable, ",") {
@@ -65,7 +65,7 @@ func parseRate(r string) (float64, error) {
 	}
 	v, err := strconv.ParseFloat(r, 64)
 	if err != nil {
-		return 0, fmt.Errorf("bandwidth.timetable: invalid rate %q: %w", r, err)
+		return 0, fmt.Errorf("bandwidth.speed_limits: invalid rate %q: %w", r, err)
 	}
 	return v * mult, nil
 }

@@ -13,14 +13,14 @@ import (
 
 const minimal = `[general]
 base_dir = "/srv/internxt-offsite"
-drift_roots = ["/srv"]
+monitored_folders = ["/srv"]
 [repos.main]
 remote = "offsite/restic-main"
 [[set]]
 name = "data"
 repo = "main"
 paths = ["/srv/data"]
-[notify]
+[alerts]
 type = "none"
 `
 

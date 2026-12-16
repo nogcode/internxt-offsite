@@ -152,14 +152,14 @@ func TestTripwireCLI(t *testing.T) {
 	runExpect(t, "prune", code, out, 0, "OK    prune repo crit")
 	code, out = x.run("drill")
 	runExpect(t, "drill", code, out, 0, "OK    drill set crit: snapshot ", ": 2 files equal the source, 0 skipped", "WARN  escrow crit")
-	// every file over drill_bytes: nothing is compared, which is no proof of a restore
+	// every file over restore_test_max_bytes: nothing is compared, which is no proof of a restore
 	b, err = os.ReadFile(x.cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	runWrite(t, x.cfg, strings.Replace(string(b), "subset_t = 2", "subset_t = 2\ndrill_bytes = 100", 1), 0o600)
+	runWrite(t, x.cfg, strings.Replace(string(b), "reread_cycle_weeks = 2", "reread_cycle_weeks = 2\nrestore_test_max_bytes = 100", 1), 0o600)
 	code, out = x.run("drill")
-	runExpect(t, "drill with every file over drill_bytes", code, out, 1, "FAIL  drill set crit: nothing compared: 0 skipped; check drill_bytes and the source")
+	runExpect(t, "drill with every file over restore_test_max_bytes", code, out, 1, "FAIL  drill set crit: nothing compared: 0 skipped; check restore_test_max_bytes and the source")
 }
 
 // TestDeleteGates checks the delete gates through the CLI: forget waits for a
@@ -175,7 +175,7 @@ func TestDeleteGates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runWrite(t, x.cfg, strings.Replace(string(b), "subset_t = 2", "subset_t = 2\nfull_read = [\"crit\"]", 1), 0o600)
+	runWrite(t, x.cfg, strings.Replace(string(b), "reread_cycle_weeks = 2", "reread_cycle_weeks = 2\nfull_reread_repos = [\"crit\"]", 1), 0o600)
 	vfyReadBack(t, v)
 	refused := "FAIL  forget set crit: retention: repo crit refused: nothing is deleted until a structural check and a read-data subset have passed: "
 

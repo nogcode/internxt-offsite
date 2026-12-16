@@ -16,7 +16,7 @@ import (
 	"github.com/nogcode/internxt-offsite/internal/engine"
 )
 
-// vfy is a CLI with repo crit initialised, set crit backed up and seed-complete, and subset_t = 2.
+// vfy is a CLI with repo crit initialised, set crit backed up and seed-complete, and reread_cycle_weeks = 2.
 type vfy struct {
 	*runCLI
 	base, remote string // base_dir and the remote's root dir
@@ -29,19 +29,19 @@ func vfySetup(t *testing.T) vfy {
 	// one repo and one set: every restic call here is paced by --tpslimit 3
 	runWrite(t, x.cfg, strings.NewReplacer("BASE", base, "SRC", src).Replace(`[general]
 base_dir = "BASE"
-drift_roots = ["SRC"]
+monitored_folders = ["SRC"]
 [repos.crit]
 remote = "offsite/restic-crit"
 [bandwidth]
-timetable = "00:00,100M 23:59,100M"
+speed_limits = "00:00,100M 23:59,100M"
 [[set]]
 name = "crit"
 repo = "crit"
 paths = ["SRC/crit"]
-[notify]
+[alerts]
 type = "none"
 [verify]
-subset_t = 2
+reread_cycle_weeks = 2
 `), 0o600)
 	code, out := x.run("init", "crit")
 	runExpect(t, "init crit", code, out, 0)

@@ -40,7 +40,7 @@ func cmdEscrow(c *config.Config, args []string) error {
 
 func escrowExport(ctx context.Context, c *config.Config, out string) error {
 	if len(c.Escrow.Recipients) == 0 {
-		return usageError("escrow export: escrow.recipients is empty (add them with config)")
+		return usageError("escrow export: recovery_kit.public_keys is empty (add them with config)")
 	}
 	// the repo config and keys/* are read with rclone under the run lock, like every other remote access
 	lock, err := acquire(c.General.BaseDir)

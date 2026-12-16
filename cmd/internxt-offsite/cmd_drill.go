@@ -34,7 +34,7 @@ func drillAction(ctx context.Context, e *env) int {
 			switch {
 			case len(d.Mismatches) > 0: // reported through err below
 			case d.Compared == 0:
-				k.report("drill set "+d.Set, "", fmt.Errorf("nothing compared: %d skipped; check drill_bytes and the source", d.Skipped))
+				k.report("drill set "+d.Set, "", fmt.Errorf("nothing compared: %d skipped; check restore_test_max_bytes and the source", d.Skipped))
 			default:
 				k.report("drill set "+d.Set, fmt.Sprintf("snapshot %s: %d files equal the source, %d skipped (changed or not in the snapshot)", engine.ShortID(d.Snapshot), d.Compared, d.Skipped), nil)
 			}

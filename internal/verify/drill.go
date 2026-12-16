@@ -42,7 +42,7 @@ type sample struct {
 	size        int64
 }
 
-// Drill restores verify.drill_files random files (at most verify.drill_bytes)
+// Drill restores verify.restore_test_files random files (at most verify.restore_test_max_bytes)
 // of the latest snapshot of each set of this repo into <base_dir>/restore/.drill,
 // compares each with its source file when the source's size and mtime equal
 // the restored ones (restic restores the snapshot's mtime), and deletes the

@@ -23,7 +23,7 @@ func subset(now time.Time, t int) int {
 	return int(now.Unix()/int64(week/time.Second)%int64(t)) + 1
 }
 
-// T is the number of subsets the repo's data is read in: 1 for a verify.full_read repo.
+// T is the number of subsets the repo's data is read in: 1 for a verify.full_reread_repos repo.
 func (r *Repo) T() int {
 	if slices.Contains(r.Verify.FullRead, r.Name) {
 		return 1
@@ -136,7 +136,7 @@ func (r *Repo) CoverageWeeks(now time.Time) (int, error) {
 	return coverageWeeks(es, r.Name, r.T(), now), err
 }
 
-// Rotate runs the weekly data check: check --read-data for a full_read repo,
+// Rotate runs the weekly data check: check --read-data for a full_reread_repos repo,
 // else --read-data-subset n/T with n from next. Never --with-cache: restic
 // would read the tree packs from its cache instead of from Internxt. It logs
 // the attempt to state/verify-subsets.tsv and returns the "n/T" it checked.

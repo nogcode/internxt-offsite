@@ -50,7 +50,7 @@ func DefaultPath(baseDir string, now time.Time) string {
 	return filepath.Join(baseDir, "escrow", "kit-"+now.Format("2006-01-02")+".tar.age")
 }
 
-// Export builds the kit for c, encrypts it to every escrow.recipients and
+// Export builds the kit for c, encrypts it to every recovery_kit.public_keys and
 // writes it to out (DefaultPath when empty) with mode 0600. Then it saves each
 // repo's remote config and keys/* to state/escrow/<repo>/ for the drill.
 // From secrets/ only restic.pw enters the kit: rclone.conf (full account access)
@@ -144,7 +144,7 @@ func settingsFiles(c *config.Config) ([]file, error) {
 // and checks each plugin binary is on PATH before anything is fetched.
 func recipients(ss []string) ([]age.Recipient, error) {
 	if len(ss) == 0 {
-		return nil, errors.New("escrow: escrow.recipients is empty")
+		return nil, errors.New("escrow: recovery_kit.public_keys is empty")
 	}
 	var rs []age.Recipient
 	for i, s := range ss {
@@ -155,10 +155,10 @@ func recipients(ss []string) ([]age.Recipient, error) {
 		}
 		r, err := plugin.NewRecipient(s, ui)
 		if err != nil {
-			return nil, fmt.Errorf("escrow.recipients[%d]: %w", i, err)
+			return nil, fmt.Errorf("recovery_kit.public_keys[%d]: %w", i, err)
 		}
 		if _, err := exec.LookPath("age-plugin-" + r.Name()); err != nil {
-			return nil, fmt.Errorf("escrow.recipients[%d]: %w", i, err)
+			return nil, fmt.Errorf("recovery_kit.public_keys[%d]: %w", i, err)
 		}
 		rs = append(rs, r)
 	}

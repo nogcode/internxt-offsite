@@ -19,18 +19,18 @@ import (
 
 const minimal = `[general]
 base_dir = "/srv/internxt-offsite"
-drift_roots = ["/srv"]
+monitored_folders = ["/srv"]
 [repos.main]
 remote = "offsite/restic-main"
 [[set]]
 name = "data"
 repo = "main"
 paths = ["/srv/data"]
-[notify]
+[alerts]
 type = "none"
 `
 
-const recipients = "[escrow]\nrecipients = [\"age1aaa\", \"age1ccc\"]\n"
+const recipients = "[recovery_kit]\npublic_keys = [\"age1aaa\", \"age1ccc\"]\n"
 
 // lines joins script lines into wizard input, one answer per line.
 func lines(l ...string) string { return strings.Join(l, "\n") + "\n" }
@@ -118,7 +118,7 @@ func TestRun(t *testing.T) {
 				rep(down, 7), enter,
 			),
 			wantOut: []string{
-				`"x" is not a whole number`, "must be 0..100", "not an age recipient",
+				`"x" is not a whole number`, "must be 0..100", "not an age public key",
 				"Sets › data\n", "› [x] btrfs snapshot\n", "notifier\n  healthchecks\n› none\n",
 			},
 			check: func(t *testing.T, c *config.Config) {

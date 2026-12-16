@@ -247,7 +247,7 @@ func (w *wiz) keepFolders() bool {
 
 // chooseFolders makes one set per folder, the important ones in repo crit and
 // first; their parent folders become drift roots and what lies next to them,
-// once confirmed, drift_ignore.
+// once confirmed, unmonitored_paths.
 func (w *wiz) chooseFolders(ctx context.Context, d Deps) error {
 	var paths []string
 	for {
@@ -506,7 +506,7 @@ func (w *wiz) alerts(ctx context.Context, base string, create func(context.Conte
 		}
 		if key == "" {
 			if w.pick("Without alerts nobody tells you when backups stop. Skip them?", []string{"No, go back", "Yes, skip alerts"}, 0) == 1 {
-				w.c.Notify = config.Notify{Type: "none", Payload: "exit-code"}
+				w.c.Notify = config.Notify{Type: "none"}
 				return nil
 			}
 			continue
@@ -537,7 +537,7 @@ func (w *wiz) createAlerts(ctx context.Context, base, key string, create func(co
 	if err := os.Remove(filepath.Join(base, notify.GraceMark)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	w.c.Notify = config.Notify{Type: "healthchecks", URLFile: "secrets/hc.url", Payload: "exit-code"}
+	w.c.Notify = config.Notify{Type: "healthchecks", URLFile: "secrets/hc.url"}
 	w.done("Alerts created: you get an email when a backup fails or stops")
 	return nil
 }

@@ -226,11 +226,11 @@ func TestNotifyChecks(t *testing.T) {
 	}{
 		{
 			"two checks, read-only", "daily https://h/d\nseed https://h/s\n", 0o400,
-			"OK    notify: healthchecks url_file valid\nWARN  notify: no verify ping URL in url_file: that check is never pinged\n" +
-				"WARN  notify: no monthly ping URL in url_file: that check is never pinged\nWARN  notify: no tripwire ping URL in url_file: that check is never pinged\n",
+			"OK    notify: healthchecks ping_urls_file valid\nWARN  notify: no verify ping URL in ping_urls_file: that check is never pinged\n" +
+				"WARN  notify: no monthly ping URL in ping_urls_file: that check is never pinged\nWARN  notify: no tripwire ping URL in ping_urls_file: that check is never pinged\n",
 		},
-		{"not https", "daily http://h/d\n", 0o600, "FAIL  notify: notify url_file: line 1: daily ping URL must be https, without query or fragment\n"},
-		{"loose mode", "daily https://h/d\n", 0o644, "FAIL  notify: notify url_file "},
+		{"not https", "daily http://h/d\n", 0o600, "FAIL  notify: notify ping_urls_file: line 1: daily ping URL must be https, without query or fragment\n"},
+		{"loose mode", "daily https://h/d\n", 0o644, "FAIL  notify: notify ping_urls_file "},
 	} {
 		base := t.TempDir()
 		if err := os.WriteFile(filepath.Join(base, "hc.url"), []byte(tt.file), tt.mode); err != nil {
@@ -259,7 +259,7 @@ func TestDoctorReportsNotify(t *testing.T) {
 	c := &config.Config{General: config.General{BaseDir: t.TempDir()}, Notify: config.Notify{Type: "healthchecks", URLFile: "secrets/hc.url"}}
 	var b bytes.Buffer
 	_ = doctor(context.Background(), c, &b)
-	if !strings.Contains(b.String(), "\nFAIL  notify: notify url_file: open ") {
+	if !strings.Contains(b.String(), "\nFAIL  notify: notify ping_urls_file: open ") {
 		t.Errorf("no notify line:\n%s", b.String())
 	}
 	if !strings.Contains(b.String(), "\nWARN  escrow: no recipients") {
