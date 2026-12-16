@@ -149,7 +149,7 @@ func status(ctx context.Context, c *config.Config, w io.Writer) error {
 	return nil
 }
 
-// reportSummary holds the newest report per action and the newest with quota or verify data.
+// reportSummary holds the newest report per action, the newest with quota data and the last to end with verify data.
 type reportSummary struct {
 	byAction      map[string]*state.Report
 	quota, verify *state.Report
@@ -183,7 +183,8 @@ func latestReports(base string) (reportSummary, error) {
 		if s.quota == nil && r.Quota != nil {
 			s.quota = r
 		}
-		if s.verify == nil && r.Verify != nil {
+		// by end, not start: the seed's nested verify starts after its run but ends hours before it
+		if r.Verify != nil && (s.verify == nil || r.End.After(s.verify.End)) {
 			s.verify = r
 		}
 	}

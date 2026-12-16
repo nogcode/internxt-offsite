@@ -25,8 +25,10 @@ func TestStatus(t *testing.T) {
 	t0 := time.Date(2026, 10, 1, 4, 30, 0, 0, time.UTC)
 	for i, r := range []state.Report{
 		{Action: "run", Start: t0, End: t0, Quota: &state.Quota{Used: 2 << 30, Limit: 10 << 30}, Verify: &state.VerifyReport{Unverified: 7}},
-		{Action: "run", Start: t0.Add(time.Hour), End: t0.Add(time.Hour), ExitCode: 3, Error: "set data: hook failed\ndrift: /x is not covered", Verify: &state.VerifyReport{Unverified: 4, Mismatches: 1}},
+		{Action: "run", Start: t0.Add(time.Hour), End: t0.Add(15 * time.Hour), ExitCode: 3, Error: "set data: hook failed\ndrift: /x is not covered", Verify: &state.VerifyReport{Unverified: 4, Mismatches: 1}},
 		{Action: "verify", Start: t0.Add(-time.Hour), End: t0.Add(-time.Hour)},
+		// the seed's nested verify: starts after the run that ends last, with a count from before its uploads
+		{Action: "verify", Start: t0.Add(time.Hour + time.Minute), End: t0.Add(time.Hour + 2*time.Minute), Verify: &state.VerifyReport{}},
 	} {
 		if _, err := state.WriteReport(base, &r); err != nil {
 			t.Fatal(i, err)
