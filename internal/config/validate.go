@@ -32,12 +32,46 @@ var (
 func redact(s string) string { return secretRE.ReplaceAllString(s, "<redacted>") }
 
 // Validate checks c; every error names its key.
-func (c *Config) Validate() error { return c.validate("", nil) }
+func (c *Config) Validate() error { return errors.Join(c.check("", nil).errs...) }
 
 type checker struct {
 	file  string
 	lines map[string]int
 	errs  []error
+	keys  []string // the key of each error
+}
+
+type keyErr struct {
+	key string
+	err error
+}
+
+// The parts of the config: an error in one stops only the commands that need it.
+const (
+	shared = iota
+	remote
+	disk
+)
+
+// remoteKeys are the keys only the remote copy reads; disk.* only the disk copy.
+var remoteKeys = []string{
+	"repos", "schedule", "bandwidth", "initial_backup", "retention", "verify", "recovery_kit",
+	"alerts.ping_urls_file", "general.monitored_folders", "general.unmonitored_paths", "set.repo", "set.retention",
+}
+
+var indexRE = regexp.MustCompile(`\[\d+\]`)
+
+// partOf says which part a key ("set[2].retention.daily") belongs to.
+func partOf(key string) int {
+	key = indexRE.ReplaceAllString(key, "")
+	under := func(k string) bool { return key == k || strings.HasPrefix(key, k+".") }
+	switch {
+	case under("disk"):
+		return disk
+	case slices.ContainsFunc(remoteKeys, under):
+		return remote
+	}
+	return shared
 }
 
 func (v *checker) add(key, format string, args ...any) {
@@ -47,7 +81,7 @@ func (v *checker) add(key, format string, args ...any) {
 	} else if v.file != "" {
 		msg = v.file + ": " + msg
 	}
-	v.errs = append(v.errs, errors.New(msg))
+	v.errs, v.keys = append(v.errs, errors.New(msg)), append(v.keys, key)
 }
 
 // line finds key or its nearest parent ("set[1].paths[0]" -> "set[1].paths" -> "set[1]").
@@ -64,8 +98,11 @@ func (v *checker) line(key string) int {
 	}
 }
 
-func (c *Config) validate(file string, lines map[string]int) error {
+func (c *Config) check(file string, lines map[string]int) *checker {
 	v := &checker{file: file, lines: lines}
+	for _, u := range c.unknown {
+		v.errs, v.keys = append(v.errs, u.err), append(v.keys, u.key)
+	}
 
 	base := c.General.BaseDir
 	// Lexical only: runtime must re-check with filepath.EvalSymlinks before backing up.
@@ -148,7 +185,11 @@ func (c *Config) validate(file string, lines map[string]int) error {
 			v.add(k+".name", "duplicate set name %q", s.Name)
 		}
 		seen[s.Name] = true
-		if _, ok := c.Repos[s.Repo]; !ok {
+		if s.Repo == "" {
+			if c.Disk == nil || !slices.Contains(c.Disk.Sets, s.Name) {
+				v.add(k+".repo", "name a repo, or list the set in disk.sets to copy it only to the disk")
+			}
+		} else if _, ok := c.Repos[s.Repo]; !ok {
 			v.add(k+".repo", "unknown repo %q", s.Repo)
 		}
 		if len(s.Paths) == 0 {
@@ -212,12 +253,64 @@ func (c *Config) validate(file string, lines map[string]int) error {
 		}
 	}
 
+	if c.Disk != nil {
+		v.disk(c)
+	}
+
 	strs(reflect.ValueOf(c).Elem(), "", func(key, s string) {
 		if secretRE.MatchString(s) {
 			v.add(key, "looks like an inline secret; store it in a file under secrets/")
 		}
 	})
-	return errors.Join(v.errs...)
+	return v
+}
+
+var accountRE = regexp.MustCompile(`^[A-Za-z0-9_-]+:(.*)$`)
+
+func (v *checker) disk(c *Config) {
+	d := c.Disk
+	if d.Label == "" {
+		v.add("disk.label", "write the filesystem label the rotated disks share")
+	}
+	if m := d.MountPoint; !isAbs(m) || m == "/" {
+		v.add("disk.mount_point", "must be a full path like /mnt/offline, without \"..\" or a final \"/\", got %q", m)
+	} else {
+		// the tool writes under it: never into what it copies or into itself
+		taken := []string{c.General.BaseDir}
+		for _, s := range c.Sets {
+			if slices.Contains(d.Sets, s.Name) {
+				taken = append(taken, s.Paths...)
+			}
+		}
+		for _, p := range taken {
+			if Within(m, p) || Within(p, m) {
+				v.add("disk.mount_point", "%q overlaps %q", m, p)
+			}
+		}
+	}
+	for i, name := range d.Sets {
+		if !slices.ContainsFunc(c.Sets, func(s Set) bool { return s.Name == name }) {
+			v.add(fmt.Sprintf("disk.sets[%d]", i), "unknown set %q", name)
+		}
+	}
+	for i, a := range d.CloudAccounts {
+		m := accountRE.FindStringSubmatch(a)
+		if m == nil || m[1] != "" && (!filepath.IsLocal(m[1]) || filepath.Clean(m[1]) != m[1]) {
+			v.add(fmt.Sprintf("disk.cloud_accounts[%d]", i), "write name: or name:folder, the folder inside the account without \"..\" or a leading or final \"/\", got %q", a)
+		}
+	}
+	if d.Schedule != "" {
+		if err := checkCron(d.Schedule); err != nil {
+			v.add("disk.schedule", "invalid cron expression %q: %v", d.Schedule, err)
+		}
+	}
+	if f := d.URLFile; f != "" && !filepath.IsLocal(f) {
+		v.add("disk.ping_urls_file", "must be a path relative to base_dir without \"..\", got %q", f)
+	}
+	v.keep("disk.retention", d.Retention)
+	if d.Retention.Yearly != 0 {
+		v.add("disk.retention.yearly", "the disk keeps no yearly snapshots: delete the line")
+	}
 }
 
 func (v *checker) keep(key string, k Keep) {

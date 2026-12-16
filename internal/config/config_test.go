@@ -68,8 +68,6 @@ func TestLoadDecodeErrors(t *testing.T) {
 		name, doc, want string
 	}{
 		{"syntax", "[general\n", ":1:"},
-		{"unknown key", valid + "bogus = 1\n", ":29:1: unknown key alerts.bogus"},
-		{"inline password", "[general]\nbase_dir = \"/x\"\npassword = \"p\"\n", ":3:1: general.password: inline secret not allowed"},
 		{"type mismatch", "[bandwidth]\nconnections = \"two\"\n", ":2:"},
 		{"bad duration", "[initial_backup]\ntranche_target = \"20 hours\"\n", ":2:"},
 		{"secret duration", "[initial_backup]\ntranche_target = \"https://hc-ping.com/LEAKED\"\n", ":2:"},
@@ -92,6 +90,8 @@ func TestLoadValidationPosition(t *testing.T) {
 	tests := []struct{ name, doc, want string }{
 		{"in file", strings.Replace(valid, `repo = "crit"`, `repo = "nope"`, 1), ":22: set[1].repo: unknown repo"},
 		{"not in file", "", ": general.base_dir: must be"},
+		{"unknown key", valid + "bogus = 1\n", ":29:1: unknown key alerts.bogus"},
+		{"inline password", "[general]\nbase_dir = \"/x\"\npassword = \"p\"\n", ":3:1: general.password: inline secret not allowed"},
 		{"explicit zero hook timeout", valid + "[[set]]\nname = \"x\"\nrepo = \"crit\"\npaths = [\"/srv/x\"]\nhook_timeout = \"0s\"\n", ":33: set[2].hook_timeout: must be a positive"},
 	}
 	for _, tt := range tests {
@@ -236,6 +236,41 @@ func TestLoadOldKeys(t *testing.T) {
 	} {
 		if _, err := Load(write(t, tt.doc)); err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%s: error = %v, want %q", name, err, tt.want)
+		}
+	}
+}
+
+// An error stops only the part of the config it is in; Write keeps [disk].
+func TestLoadParts(t *testing.T) {
+	disk := valid + "\n[disk]\nlabel = \"offline\"\nmount_point = \"/mnt/offline\"\nsets = [\"photos\", \"media\"]\n" +
+		"retention = { daily = 30, weekly = 12, monthly = 6 }\n\n[[set]]\nname = \"media\"\npaths = [\"/srv/media\"]\n"
+	c, err := Load(write(t, disk))
+	if err != nil || c.Disk == nil || c.Sets[2].Repo != "" {
+		t.Fatalf("Load = %+v, %v", c, err)
+	}
+	p := filepath.Join(t.TempDir(), "out.toml")
+	if err := Write(p, c); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Load(p); err != nil || !reflect.DeepEqual(got, c) {
+		t.Errorf("reload = %+v, %v", got, err)
+	}
+
+	for name, tt := range map[string]struct {
+		doc                  string
+		shared, remote, disk bool // which errors are set
+	}{
+		"disk value":   {strings.Replace(disk, `label = "offline"`, `label = ""`, 1), false, false, true},
+		"disk key":     {strings.Replace(disk, "[disk]\n", "[disk]\nbogus = 1\n", 1), false, false, true},
+		"repos value":  {strings.Replace(disk, `remote = "offsite/restic-crit"`, `remote = "/x"`, 1), false, true, false},
+		"set repo":     {strings.Replace(disk, `repo = "crit"`, `repo = "nope"`, 1), false, true, false},
+		"schedule key": {disk + "[schedule]\nbogus = 1\n", false, true, false},
+		"shared value": {strings.Replace(disk, `type = "healthchecks"`, `type = "x"`, 1), true, false, false},
+		"shared key":   {strings.Replace(disk, "[general]\n", "[general]\nbogus = 1\n", 1), true, false, false},
+	} {
+		c, err := Load(write(t, tt.doc))
+		if c == nil || err == nil || (c.SharedErr != nil) != tt.shared || (c.RemoteErr != nil) != tt.remote || (c.DiskErr != nil) != tt.disk {
+			t.Errorf("%s: shared %v, remote %v, disk %v; err %v", name, c.SharedErr, c.RemoteErr, c.DiskErr, err)
 		}
 	}
 }

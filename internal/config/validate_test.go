@@ -18,6 +18,13 @@ func base() *Config {
 	return c
 }
 
+func withDisk(edit func(c *Config)) func(c *Config) {
+	return func(c *Config) {
+		c.Disk = &Disk{Label: "offline", MountPoint: "/mnt/offline", Sets: []string{"photos"}, Retention: Keep{Daily: 30, Weekly: 12, Monthly: 6}}
+		edit(c)
+	}
+}
+
 func TestValidate(t *testing.T) {
 	tests := []struct {
 		name string
@@ -25,6 +32,22 @@ func TestValidate(t *testing.T) {
 		want string // substring of the error; "" means valid
 	}{
 		{"valid", func(*Config) {}, ""},
+		{"disk", withDisk(func(*Config) {}), ""},
+		{"disk-only set", withDisk(func(c *Config) { c.Sets[0].Repo = "" }), ""},
+		{"no repo, not on the disk", withDisk(func(c *Config) { c.Sets[1].Repo = "" }), "set[1].repo: name a repo"},
+		{"disk no label", withDisk(func(c *Config) { c.Disk.Label = "" }), "disk.label"},
+		{"disk mount root", withDisk(func(c *Config) { c.Disk.MountPoint = "/" }), "disk.mount_point: must be a full path"},
+		{"disk mount in base", withDisk(func(c *Config) { c.Disk.MountPoint = "/srv/internxt-offsite/mnt" }), "disk.mount_point: \"/srv/internxt-offsite/mnt\" overlaps"},
+		{"disk mount in set", withDisk(func(c *Config) { c.Disk.MountPoint = "/srv/photos/mnt" }), "disk.mount_point"},
+		{"disk mount in other set", withDisk(func(c *Config) { c.Disk.MountPoint = "/srv/crit/mnt" }), ""},
+		{"disk unknown set", withDisk(func(c *Config) { c.Disk.Sets = []string{"nope"} }), "disk.sets[0]: unknown set"},
+		{"disk account", withDisk(func(c *Config) { c.Disk.CloudAccounts = []string{"acct"} }), "disk.cloud_accounts[0]"},
+		{"disk account escapes", withDisk(func(c *Config) { c.Disk.CloudAccounts = []string{"acct:../x"} }), "disk.cloud_accounts[0]"},
+		{"disk account folder", withDisk(func(c *Config) { c.Disk.CloudAccounts = []string{"acct:", "my-acct2:Docs/A"} }), ""},
+		{"disk cron", withDisk(func(c *Config) { c.Disk.Schedule = "0 1 * *" }), "disk.schedule: invalid cron"},
+		{"disk ping file", withDisk(func(c *Config) { c.Disk.URLFile = "/x" }), "disk.ping_urls_file"},
+		{"disk yearly", withDisk(func(c *Config) { c.Disk.Retention.Yearly = 1 }), "disk.retention.yearly"},
+		{"disk no retention", withDisk(func(c *Config) { c.Disk.Retention = Keep{} }), "disk.retention: at least one"},
 		{"no sets", func(c *Config) { c.Sets = nil }, "set: at least one"},
 		{"bad set name", func(c *Config) { c.Sets[0].Name = "Photos" }, "set[0].name: use only a-z"},
 		{"empty set name", func(c *Config) { c.Sets[0].Name = "" }, "set[0].name: use only a-z"},

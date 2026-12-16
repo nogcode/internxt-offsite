@@ -26,6 +26,24 @@ type Config struct {
 	Notify    Notify          `toml:"alerts"`
 	Escrow    Escrow          `toml:"recovery_kit"`
 	Verify    Verify          `toml:"verify"`
+	Disk      *Disk           `toml:"disk,omitempty"`
+
+	// Load splits its errors by the part of the config they stop (partOf):
+	// the shared keys stop every command, the others only their copy.
+	SharedErr, RemoteErr, DiskErr error    `toml:"-"`
+	unknown                       []keyErr // unknown keys, kept so that Validate refuses to drop them
+}
+
+// Disk is the copy to rotated Btrfs disks found by their label.
+type Disk struct {
+	Label         string   `toml:"label"`
+	MountPoint    string   `toml:"mount_point"`
+	Sets          []string `toml:"sets,omitempty"`           // a set without a repo goes only to the disk
+	CloudAccounts []string `toml:"cloud_accounts,omitempty"` // "name:" or "name:folder" in secrets/rclone-cloud.conf
+	CloudExclude  []string `toml:"cloud_exclude,omitempty"`  // rclone --exclude patterns, for every account
+	Schedule      string   `toml:"schedule,omitempty"`       // cron; empty: only by hand
+	URLFile       string   `toml:"ping_urls_file,omitempty"` // checks disk and rotation
+	Retention     Keep     `toml:"retention,inline"`         // of the day snapshots; no yearly
 }
 
 type General struct {
@@ -141,8 +159,15 @@ func Load(path string) (*Config, error) {
 	}
 	data = renameKeys(data)
 	c := Default()
-	if err := toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields().Decode(c); err != nil {
+	if err := toml.Unmarshal(data, c); err != nil {
 		return nil, decodeError(path, err)
+	}
+	// strict again into a throwaway: unknown keys are errors of the part they name, not of all
+	var se *toml.StrictMissingError
+	if errors.As(toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields().Decode(Default()), &se) {
+		for _, e := range se.Errors {
+			c.unknown = append(c.unknown, keyErr{strings.Join(e.Key(), "."), unknownKey(path, &e)})
+		}
 	}
 	if c.Notify.Payload == "exit-code" {
 		c.Notify.Payload = ""
@@ -154,26 +179,28 @@ func Load(path string) (*Config, error) {
 			c.Sets[i].HookTimeout = DefaultHookTimeout
 		}
 	}
-	return c, c.validate(path, lines)
+	v := c.check(path, lines)
+	var errs [3][]error
+	for i, e := range v.errs {
+		errs[partOf(v.keys[i])] = append(errs[partOf(v.keys[i])], e)
+	}
+	c.SharedErr, c.RemoteErr, c.DiskErr = errors.Join(errs[shared]...), errors.Join(errs[remote]...), errors.Join(errs[disk]...)
+	return c, errors.Join(v.errs...)
 }
 
 var secretKey = regexp.MustCompile(`(?i)pass|secret|token|api_?key|otp|mnemonic`)
 
-func decodeError(path string, err error) error {
-	var se *toml.StrictMissingError
-	if errors.As(err, &se) {
-		var errs []error
-		for _, e := range se.Errors {
-			row, col := e.Position()
-			k := strings.Join(e.Key(), ".")
-			msg := "unknown key " + k
-			if secretKey.MatchString(e.Key()[len(e.Key())-1]) {
-				msg = k + ": inline secret not allowed; store it in a file under secrets/"
-			}
-			errs = append(errs, fmt.Errorf("%s:%d:%d: %s", path, row, col, redact(msg)))
-		}
-		return errors.Join(errs...)
+func unknownKey(path string, e *toml.DecodeError) error {
+	row, col := e.Position()
+	k := strings.Join(e.Key(), ".")
+	msg := "unknown key " + k
+	if secretKey.MatchString(e.Key()[len(e.Key())-1]) {
+		msg = k + ": inline secret not allowed; store it in a file under secrets/"
 	}
+	return fmt.Errorf("%s:%d:%d: %s", path, row, col, redact(msg))
+}
+
+func decodeError(path string, err error) error {
 	var de *toml.DecodeError
 	if errors.As(err, &de) {
 		row, col := de.Position()
