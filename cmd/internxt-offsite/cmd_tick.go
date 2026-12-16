@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -18,6 +19,7 @@ import (
 	"github.com/nogcode/internxt-offsite/internal/schedule"
 	"github.com/nogcode/internxt-offsite/internal/sets"
 	"github.com/nogcode/internxt-offsite/internal/state"
+	"golang.org/x/term"
 )
 
 // tickAction is a scheduled action's Healthchecks check and body.
@@ -45,7 +47,9 @@ func cmdTick(c *config.Config, args []string) error {
 	// the run lock is shared with run and the manual actions: no overlap, and a busy lock just waits for the next tick
 	lock, err := schedule.Acquire(c.General.BaseDir)
 	if exitcode.Code(err) == exitcode.Locked {
-		fmt.Fprintln(os.Stdout, "SKIP  tick: another run holds the lock")
+		if term.IsTerminal(int(os.Stdout.Fd())) { //nolint:gosec // fd fits int
+			fmt.Fprintln(os.Stdout, "SKIP  tick: another run holds the lock") // in tick.log, a line every 15 min of a long run
+		}
 		return nil
 	}
 	if err != nil {
@@ -54,7 +58,28 @@ func cmdTick(c *config.Config, args []string) error {
 	defer lock.Close()
 	ctx, stop := signalContext()
 	defer stop()
-	return tick(ctx, c, os.Stdout, time.Now())
+	return tick(ctx, c, &stamped{w: os.Stdout}, time.Now())
+}
+
+// stamped starts every line with the local time: tick.log gathers weeks of them.
+type stamped struct {
+	w   io.Writer
+	mid bool // the last write ended inside a line
+}
+
+func (s *stamped) Write(p []byte) (int, error) {
+	var b bytes.Buffer
+	for l := range bytes.Lines(p) {
+		if !s.mid {
+			b.WriteString(time.Now().Format(time.DateTime) + " ")
+		}
+		b.Write(l)
+		s.mid = !bytes.HasSuffix(l, []byte("\n"))
+	}
+	if _, err := s.w.Write(b.Bytes()); err != nil {
+		return 0, err
+	}
+	return len(p), nil
 }
 
 // tick runs every due action one after the other and records each outcome

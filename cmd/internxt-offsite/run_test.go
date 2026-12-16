@@ -545,3 +545,40 @@ esac
 		})
 	}
 }
+
+func TestStamped(t *testing.T) {
+	var b strings.Builder
+	w := &stamped{w: &b}
+	for _, s := range []string{"OK    a\n", "FAIL  b: x\ntail\n", "half", " line\n"} {
+		if n, err := io.WriteString(w, s); n != len(s) || err != nil {
+			t.Fatalf("Write(%q) = %d, %v", s, n, err)
+		}
+	}
+	at := `\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} `
+	if re := "^" + at + "OK    a\n" + at + "FAIL  b: x\n" + at + "tail\n" + at + "half line\n$"; !regexp.MustCompile(re).MatchString(b.String()) {
+		t.Errorf("output:\n%s", b.String())
+	}
+}
+
+// A tick that finds the lock held leaves tick.log alone: a long run would fill it with skips.
+func TestTickLockedIsQuiet(t *testing.T) {
+	c := config.Default()
+	c.General.BaseDir = t.TempDir()
+	lock, err := schedule.Acquire(c.General.BaseDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	f, err := os.Create(filepath.Join(t.TempDir(), "tick.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	stdout := os.Stdout
+	os.Stdout = f
+	err = cmdTick(c, nil)
+	os.Stdout = stdout
+	if fi, serr := f.Stat(); err != nil || serr != nil || fi.Size() != 0 {
+		t.Errorf("tick = %v, log %v %v", err, fi, serr)
+	}
+}

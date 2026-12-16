@@ -168,7 +168,7 @@ func createRepos(ctx context.Context, c *config.Config, w io.Writer) error {
 }
 
 // tickCommand is what the scheduler runs: tick with a fixed PATH (btrfs, and docker for hooks), output kept in logs/tick.log.
-// shortcut: logs/tick.log is not rotated (a tick with nothing due prints nothing); add rotation if it ever grows large.
+// shortcut: logs/tick.log is not rotated (a tick with nothing due, or the lock held, prints nothing); add rotation if it ever grows large.
 func tickCommand(base string) string {
 	return fmt.Sprintf("PATH=%s %s -c %s tick >> %s 2>&1", hooks.MinimalPath,
 		filepath.Join(base, "bin", "internxt-offsite"), filepath.Join(base, "etc", "config.toml"), filepath.Join(base, "logs", "tick.log"))

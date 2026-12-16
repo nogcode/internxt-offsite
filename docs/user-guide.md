@@ -314,8 +314,8 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /srv/internxt-
 ```
 
 - Check `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin command -v btrfs`, and `docker` if your hooks use it.
-- `logs/tick.log` keeps the `FAIL`, `CRIT` and `ALERT` lines; it does not rotate. A `tick` with nothing to do neither writes nor pings and exits with 0.
-- With another action in progress: `SKIP  tick: another run holds the lock`, exit 0.
+- `logs/tick.log` keeps the `FAIL`, `CRIT` and `ALERT` lines, each with its local date and time; it does not rotate. A `tick` with nothing to do neither writes nor pings and exits with 0.
+- With another action in progress it exits with 0 and logs nothing; at a terminal it prints `SKIP  tick: another run holds the lock`.
 - The tick also keeps the Internxt session alive (12.2).
 
 | Action | When (`[schedule]` defaults) | What it does |
