@@ -406,3 +406,83 @@ func TestPrepareResolvesSymlinkedPath(t *testing.T) {
 	}
 	must(t, r.Finish(context.Background(), p, nil))
 }
+
+func TestDiskPrepare(t *testing.T) {
+	r, s, snap := snapFixture(t)
+	r.Copy = "disk"
+	p, err := r.Prepare(context.Background(), s)
+	must(t, err)
+	diskSnap := filepath.Join(filepath.Dir(filepath.Dir(snap)), "docs.disk", "0") // its own slot: the remote's may be in use
+	if want := filepath.Join(diskSnap, "src"); !slices.Equal(p.Paths, []string{want}) || p.ExcludeFile != "" {
+		t.Fatalf("Prepared = %+v, want paths [%s] and no restic exclude file", p, want)
+	}
+	must(t, r.Finish(context.Background(), p, nil))
+	if _, err := os.Stat(filepath.Join(r.BaseDir, "state", "set-docs.disk.json")); err != nil {
+		t.Errorf("disk stats: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(r.BaseDir, "state", "set-docs.json")); err == nil {
+		t.Error("the disk copy wrote the remote's stats")
+	}
+	if _, err := os.Lstat(diskSnap); !os.IsNotExist(err) {
+		t.Errorf("snapshot left after Finish: %v", err)
+	}
+}
+
+// The remote and the disk copy of a set with hooks never run its hooks at the same time.
+func TestHooksSerialized(t *testing.T) {
+	remote, s := fixture(t, "0")
+	disk := &Runner{BaseDir: remote.BaseDir, Copy: "disk"}
+	ctx := context.Background()
+	first, err := remote.Prepare(ctx, s)
+	must(t, err)
+	done := make(chan *Prepared)
+	go func() {
+		p, err := disk.Prepare(ctx, s)
+		if err != nil {
+			t.Error(err)
+		}
+		done <- p
+	}()
+	select {
+	case <-done:
+		t.Fatal("the second Prepare ran while the first one's hooks held the set")
+	case <-time.After(300 * time.Millisecond):
+	}
+	must(t, remote.Finish(ctx, first, nil))
+	select {
+	case p := <-done:
+		if p != nil {
+			must(t, disk.Finish(ctx, p, nil))
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the second Prepare did not start after the first finished")
+	}
+}
+
+func TestRsyncExcludes(t *testing.T) {
+	base := t.TempDir()
+	s := config.Set{Paths: []string{"/V1/photos", "/V1/docs"}, ExcludeFile: "x.exclude"}
+	never := "--exclude=@eaDir --exclude=#recycle --exclude=@snapshot --exclude=.offsite-snap"
+	tests := []struct{ lines, want, err string }{
+		{"", never, ""},
+		{"# note\n\n  *.tmp  \nThumbs.db\n/V1/photos/cache/\n/V1/docs/x\n", never + " --exclude=*.tmp --exclude=Thumbs.db --exclude=/cache", ""},
+		{"/V1/photos/a b", never + " --exclude=/a b", ""},
+		{"ok\n*.t?p", "", `line 2: "*.t?p"`},
+		{"[abc]", "", "line 1"},
+		{"!keep", "", "line 1"},
+		{"$HOME", "", "line 1"},
+		{`a\b`, "", "line 1"},
+		{"**", "", "line 1"},
+		{"a/b", "", "line 1"},
+		{"- tmp", "", "line 1"},
+		{"/V1/photos/*.jpg", "", "line 1"},
+		{"/V1/photos", "", "line 1"},
+	}
+	for _, tt := range tests {
+		must(t, os.WriteFile(filepath.Join(base, "x.exclude"), []byte(tt.lines), 0o600))
+		got, err := RsyncExcludes(base, s, 0)
+		if tt.err == "" && (err != nil || strings.Join(got, " ") != tt.want) || tt.err != "" && (err == nil || !strings.Contains(err.Error(), tt.err)) {
+			t.Errorf("%q: %q %v, want %q %q", tt.lines, got, err, tt.want, tt.err)
+		}
+	}
+}

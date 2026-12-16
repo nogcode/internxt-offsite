@@ -16,6 +16,7 @@ import (
 
 	"github.com/nogcode/internxt-offsite/internal/config"
 	"github.com/nogcode/internxt-offsite/internal/hooks"
+	"github.com/nogcode/internxt-offsite/internal/schedule"
 	"github.com/nogcode/internxt-offsite/internal/snapshot"
 	"github.com/nogcode/internxt-offsite/internal/state"
 )
@@ -51,7 +52,13 @@ type Stats struct {
 type Runner struct {
 	BaseDir string
 	Snap    snapshot.Btrfs
+	// Copy is "" for the remote. "disk" gives each set its own snapshot slot and
+	// stats, <set>.disk, and writes no restic exclude file.
+	Copy string
 }
+
+// hookWait is how long a set waits for the other copy to finish its hooks.
+const hookWait = time.Hour
 
 // Prepared is a set ready for restic. Pass it to Finish exactly once.
 type Prepared struct {
@@ -62,17 +69,28 @@ type Prepared struct {
 	set      config.Set
 	cleanup  func() error
 	postDone bool
-	err      error // post hook failure after the snapshot, or a missed sanity band; the backup still runs
+	lock     *schedule.Lock // held from before pre to after post, for a set with hooks
+	err      error          // post hook failure after the snapshot, or a missed sanity band; the backup still runs
 }
 
 // Prepare runs the pre hook, snapshots the set's paths and checks the sanity
 // band; a missed band is kept for Finish. On error it has already run the post
 // hook and deleted the snapshot, and the error concerns this set only.
+// A set with hooks first waits for the other copy to be done with them.
 func (r *Runner) Prepare(ctx context.Context, s config.Set) (*Prepared, error) {
 	p := &Prepared{set: s, cleanup: func() error { return nil }}
 	resolved, ms, err := r.plan(ctx, s)
 	if err != nil {
 		return nil, err
+	}
+	if s.PreHook != "" || s.PostHook != "" {
+		p.lock, err = schedule.Hold(ctx, r.BaseDir, "set-"+s.Name, hookWait)
+		if errors.Is(err, schedule.ErrBusy) {
+			err = fmt.Errorf("the other copy is running this set's hooks; waited %s, skipped this time", hookWait)
+		}
+		if err != nil {
+			return nil, err // pre did not run, so neither does post
+		}
 	}
 	p.Paths = resolved // restic stores a symlink argument as the link, not its target
 	if ms != nil {
@@ -112,7 +130,7 @@ func (r *Runner) plan(ctx context.Context, s config.Set) ([]string, []snapshot.M
 	if s.Snapshot != "btrfs" {
 		return paths, nil, nil
 	}
-	ms, err := r.Snap.Plan(ctx, s.Name, s.Paths)
+	ms, err := r.Snap.Plan(ctx, r.name(s.Name), s.Paths)
 	return paths, ms, err
 }
 
@@ -144,7 +162,9 @@ func (r *Runner) prepare(ctx context.Context, p *Prepared, ms []snapshot.Mapping
 	}
 	// a missed band does not skip the backup: older snapshots stay, and the set failing afterwards is the alert
 	p.err = errors.Join(p.err, checkSanity(p.set.Sanity, p.Stats, last))
-	p.ExcludeFile, err = r.writeExcludes(p.set, p.Paths)
+	if r.Copy == "" {
+		p.ExcludeFile, err = r.writeExcludes(p.set, p.Paths)
+	}
 	return err
 }
 
@@ -166,7 +186,15 @@ func (r *Runner) Finish(ctx context.Context, p *Prepared, backupErr error) error
 }
 
 func (r *Runner) statsPath(set string) string {
-	return filepath.Join(state.Dir(r.BaseDir), "set-"+set+".json")
+	return filepath.Join(state.Dir(r.BaseDir), "set-"+r.name(set)+".json")
+}
+
+// name is the set's snapshot slot and stats name for this copy.
+func (r *Runner) name(set string) string {
+	if r.Copy == "" {
+		return set
+	}
+	return set + "." + r.Copy
 }
 
 func (r *Runner) post(ctx context.Context, p *Prepared, result error) error {
@@ -175,7 +203,12 @@ func (r *Runner) post(ctx context.Context, p *Prepared, result error) error {
 	if result != nil {
 		res = "fail"
 	}
-	return r.hook(ctx, p, "post", p.set.PostHook, "HOOK_RESULT="+res)
+	err := r.hook(ctx, p, "post", p.set.PostHook, "HOOK_RESULT="+res)
+	if p.lock != nil {
+		_ = p.lock.Close()
+		p.lock = nil
+	}
+	return err
 }
 
 func (r *Runner) hook(ctx context.Context, p *Prepared, name, rel string, env ...string) error {
@@ -311,6 +344,45 @@ func mapPattern(line string, from, to []string) string {
 		pat = "!" + pat
 	}
 	return pat
+}
+
+// RsyncExcludes returns the rsync --exclude arguments for a copy of s.Paths[i]
+// as <path>/: the never names, then the exclude_file lines. It accepts only the
+// lines rsync reads as restic does, so the two copies hold the same files: a
+// name with * and no /, or an absolute path without wildcards, which applies
+// to the path it lies under. Any other line is an error naming it.
+func RsyncExcludes(baseDir string, s config.Set, i int) ([]string, error) {
+	var args []string
+	for _, n := range never {
+		args = append(args, "--exclude="+n)
+	}
+	if s.ExcludeFile == "" {
+		return args, nil
+	}
+	data, err := os.ReadFile(filepath.Join(baseDir, s.ExcludeFile)) //nolint:gosec // exclude_file is checked to stay under base_dir
+	if err != nil {
+		return nil, fmt.Errorf("exclude_file: %w", err)
+	}
+	var errs []error
+	for n, line := range strings.Split(string(data), "\n") {
+		pat := strings.TrimSpace(line)
+		path := filepath.Clean(pat)
+		switch {
+		case pat == "" || strings.HasPrefix(pat, "#"):
+		case !strings.ContainsAny(pat, "/?[]\\!$") && !strings.Contains(pat, "**") && !strings.HasPrefix(pat, "+ ") && !strings.HasPrefix(pat, "- "):
+			args = append(args, "--exclude="+pat) // a name, anywhere below the path
+		case strings.HasPrefix(pat, "/") && !strings.ContainsAny(pat, "*?[]\\!$") && path != s.Paths[i]:
+			if config.Within(path, s.Paths[i]) { // anchored at the top of the copy
+				args = append(args, "--exclude="+strings.TrimPrefix(path, s.Paths[i]))
+			}
+		default:
+			errs = append(errs, fmt.Errorf("%s line %d: %q: the disk copy takes only a name with * and no /, or an absolute path without wildcards below a set path", s.ExcludeFile, n+1, pat))
+		}
+	}
+	if err := errors.Join(errs...); err != nil {
+		return nil, err
+	}
+	return args, nil
 }
 
 // Drift returns the top-level entries of the drift roots that no set path,
