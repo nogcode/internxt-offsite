@@ -35,7 +35,7 @@ cat > "$d/table"
 	}
 	for _, want := range []string{
 		"✓ Installed in " + base, "✓ Signed in to Internxt", "✓ Backup password already set",
-		"Backed up now:", "✓ Settings saved", `✓ Backup space "crit" created in Internxt`, `✓ Backup space "main" created in Internxt`,
+		"Backed up now:", "✓ Settings saved", `✓ Repo "crit" created`, `✓ Repo "main" created`,
 		"✓ Everything checked", "✓ Scheduled: the first backup starts within 15 minutes", "All set.",
 	} {
 		if !strings.Contains(string(out), want) {

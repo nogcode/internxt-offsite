@@ -64,7 +64,7 @@ func Export(ctx context.Context, c *config.Config, out string) (path, sum string
 	b := c.General.BaseDir
 	pw, err := os.ReadFile(filepath.Join(b, "secrets", "restic.pw")) //nolint:gosec // fixed name under base_dir
 	if err != nil {
-		return "", "", fmt.Errorf("escrow: %w", err)
+		return "", "", fmt.Errorf("recovery kit: %w", err)
 	}
 	members := []file{{"secrets/restic.pw", pw}}
 	settings, err := settingsFiles(c)
@@ -74,7 +74,7 @@ func Export(ctx context.Context, c *config.Config, out string) (path, sum string
 	members = append(members, settings...)
 	// rclone reads the repo keys through it; stat only, its content never enters the kit
 	if _, err := os.Stat(filepath.Join(b, "secrets", "rclone.conf")); err != nil {
-		return "", "", fmt.Errorf("escrow: %w", err)
+		return "", "", fmt.Errorf("recovery kit: %w", err)
 	}
 
 	versions, err := versionsText(ctx, c)
@@ -107,7 +107,7 @@ func Export(ctx context.Context, c *config.Config, out string) (path, sum string
 	// only now: the drill copy must never match a kit that was not written
 	for _, name := range names {
 		if err := saveDrillCopy(b, name, fetched[name]); err != nil {
-			return out, sum, fmt.Errorf("escrow: kit %s written, but not its drill copy (rerun escrow export): %w", out, err)
+			return out, sum, fmt.Errorf("recovery kit: %s written, but not the copy that restore-test compares with (run recovery-kit create again): %w", out, err)
 		}
 	}
 	return out, sum, nil
@@ -133,7 +133,7 @@ func settingsFiles(c *config.Config) ([]file, error) {
 	for i, n := range names {
 		data, err := os.ReadFile(filepath.Join(c.General.BaseDir, n)) //nolint:gosec // root-owned config names them, relative to base_dir
 		if err != nil {
-			return nil, fmt.Errorf("escrow: %w", err)
+			return nil, fmt.Errorf("recovery kit: %w", err)
 		}
 		files[i] = file{n, data}
 	}
@@ -144,7 +144,7 @@ func settingsFiles(c *config.Config) ([]file, error) {
 // and checks each plugin binary is on PATH before anything is fetched.
 func recipients(ss []string) ([]age.Recipient, error) {
 	if len(ss) == 0 {
-		return nil, errors.New("escrow: recovery_kit.public_keys is empty")
+		return nil, errors.New("recovery kit: recovery_kit.public_keys is empty")
 	}
 	var rs []age.Recipient
 	for i, s := range ss {
@@ -172,11 +172,11 @@ func versionsText(ctx context.Context, c *config.Config) ([]byte, error) {
 		bin := filepath.Join(c.General.BaseDir, "bin", name)
 		data, err := os.ReadFile(bin) //nolint:gosec // fixed names under base_dir
 		if err != nil {
-			return nil, fmt.Errorf("escrow: %w", err)
+			return nil, fmt.Errorf("recovery kit: %w", err)
 		}
 		line, err := engine.Version(ctx, bin)
 		if err != nil {
-			return nil, fmt.Errorf("escrow: %w", err)
+			return nil, fmt.Errorf("recovery kit: %w", err)
 		}
 		fmt.Fprintf(&buf, "%s = %s (sha256 %x)\n", name, line, sha256.Sum256(data))
 	}
@@ -193,28 +193,28 @@ var keyID = regexp.MustCompile(`^[0-9a-f]{64}$`)
 func fetchRepo(ctx context.Context, c *config.Config, name string) ([]file, error) {
 	r, err := verify.New(c, name)
 	if err != nil {
-		return nil, fmt.Errorf("escrow: %w", err)
+		return nil, fmt.Errorf("recovery kit: %w", err)
 	}
 	root := r.Remote
 	var ids bytes.Buffer
 	if err := r.Rclone(ctx, nil, &ids, "lsf", "--files-only", root+"/keys"); err != nil {
-		return nil, fmt.Errorf("escrow: repo %s: list keys: %w", name, err)
+		return nil, fmt.Errorf("recovery kit: repo %s: list keys: %w", name, err)
 	}
 	paths := []string{"config"}
 	for _, id := range strings.Fields(ids.String()) {
 		if !keyID.MatchString(id) { // names become state paths
-			return nil, fmt.Errorf("escrow: repo %s: unexpected key file %q", name, id)
+			return nil, fmt.Errorf("recovery kit: repo %s: unexpected key file %q", name, id)
 		}
 		paths = append(paths, "keys/"+id)
 	}
 	if len(paths) == 1 {
-		return nil, fmt.Errorf("escrow: repo %s: no keys under %s/keys", name, root)
+		return nil, fmt.Errorf("recovery kit: repo %s: no keys under %s/keys", name, root)
 	}
 	var files []file
 	for _, p := range paths {
 		var data bytes.Buffer
 		if err := r.Rclone(ctx, nil, &data, "cat", root+"/"+p); err != nil {
-			return nil, fmt.Errorf("escrow: repo %s: cat %s: %w", name, p, err)
+			return nil, fmt.Errorf("recovery kit: repo %s: cat %s: %w", name, p, err)
 		}
 		files = append(files, file{"repos/" + name + "/" + p, data.Bytes()})
 	}
@@ -250,15 +250,15 @@ func archive(members []file) ([]byte, error) {
 	}
 	for _, f := range members {
 		if err := add(f); err != nil {
-			return nil, fmt.Errorf("escrow: tar %s: %w", f.name, err)
+			return nil, fmt.Errorf("recovery kit: tar %s: %w", f.name, err)
 		}
 		fmt.Fprintf(&manifest, "%x  %s\n", sha256.Sum256(f.data), f.name)
 	}
 	if err := add(file{Manifest, manifest.Bytes()}); err != nil {
-		return nil, fmt.Errorf("escrow: tar manifest: %w", err)
+		return nil, fmt.Errorf("recovery kit: tar manifest: %w", err)
 	}
 	if err := tw.Close(); err != nil {
-		return nil, fmt.Errorf("escrow: tar: %w", err)
+		return nil, fmt.Errorf("recovery kit: tar: %w", err)
 	}
 	return buf.Bytes(), nil
 }
@@ -267,11 +267,11 @@ func archive(members []file) ([]byte, error) {
 func writeEncrypted(path string, kit []byte, recips []age.Recipient) (string, error) {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", fmt.Errorf("escrow: %w", err)
+		return "", fmt.Errorf("recovery kit: %w", err)
 	}
 	f, err := os.CreateTemp(dir, ".kit-*.tmp") // created 0600; only ciphertext ever reaches it
 	if err != nil {
-		return "", fmt.Errorf("escrow: %w", err)
+		return "", fmt.Errorf("recovery kit: %w", err)
 	}
 	defer os.Remove(f.Name()) // fails harmlessly after the rename
 	h := sha256.New()
@@ -292,10 +292,10 @@ func writeEncrypted(path string, kit []byte, recips []age.Recipient) (string, er
 		err = cerr
 	}
 	if err != nil {
-		return "", fmt.Errorf("escrow: encrypt: %w", err)
+		return "", fmt.Errorf("recovery kit: encrypt: %w", err)
 	}
 	if err := os.Rename(f.Name(), path); err != nil {
-		return "", fmt.Errorf("escrow: %w", err)
+		return "", fmt.Errorf("recovery kit: %w", err)
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
@@ -305,7 +305,7 @@ func writeEncrypted(path string, kit []byte, recips []age.Recipient) (string, er
 func Test(r io.Reader, ids ...age.Identity) ([]Member, error) {
 	dr, err := age.Decrypt(r, ids...)
 	if err != nil {
-		return nil, fmt.Errorf("escrow: decrypt: %w", err)
+		return nil, fmt.Errorf("recovery kit: decrypt: %w", err)
 	}
 	tr := tar.NewReader(dr)
 	var members []Member
@@ -316,30 +316,30 @@ func Test(r io.Reader, ids ...age.Identity) ([]Member, error) {
 			break
 		}
 		if err != nil {
-			return nil, fmt.Errorf("escrow: read kit: %w", err)
+			return nil, fmt.Errorf("recovery kit: read kit: %w", err)
 		}
 		if hdr.Name == Manifest {
 			if manifest, err = io.ReadAll(io.LimitReader(tr, 1<<20)); err != nil {
-				return nil, fmt.Errorf("escrow: read manifest: %w", err)
+				return nil, fmt.Errorf("recovery kit: read manifest: %w", err)
 			}
 			continue
 		}
 		h := sha256.New()
 		n, err := io.Copy(h, tr) //nolint:gosec // uncompressed tar, authenticated by age, hashed not stored
 		if err != nil {
-			return nil, fmt.Errorf("escrow: read %s: %w", hdr.Name, err)
+			return nil, fmt.Errorf("recovery kit: read %s: %w", hdr.Name, err)
 		}
 		members = append(members, Member{Name: hdr.Name, Size: n, SHA256: hex.EncodeToString(h.Sum(nil))})
 	}
 	if manifest == nil {
-		return nil, errors.New("escrow: kit has no " + Manifest)
+		return nil, errors.New("recovery kit: kit has no " + Manifest)
 	}
 	want := map[string]string{}
 	sc := bufio.NewScanner(bytes.NewReader(manifest))
 	for sc.Scan() {
 		sum, name, ok := strings.Cut(sc.Text(), "  ")
 		if !ok {
-			return nil, fmt.Errorf("escrow: bad manifest line %q", sc.Text())
+			return nil, fmt.Errorf("recovery kit: bad manifest line %q", sc.Text())
 		}
 		want[name] = sum
 	}
@@ -358,7 +358,7 @@ func Test(r io.Reader, ids ...age.Identity) ([]Member, error) {
 		errs = append(errs, fmt.Errorf("%s: in manifest, missing from kit", name))
 	}
 	if len(errs) > 0 {
-		return nil, fmt.Errorf("escrow: manifest check failed: %w", errors.Join(errs...))
+		return nil, fmt.Errorf("recovery kit: manifest check failed: %w", errors.Join(errs...))
 	}
 	return members, nil
 }
@@ -409,7 +409,7 @@ func YubikeyIdentities(ctx context.Context) ([]age.Identity, error) {
 func LatestKit(baseDir string) (string, error) {
 	kits, err := filepath.Glob(filepath.Join(baseDir, "escrow", "kit-*.tar.age"))
 	if err != nil || len(kits) == 0 {
-		return "", fmt.Errorf("escrow: no kit under %s (run escrow export)", filepath.Join(baseDir, "escrow"))
+		return "", fmt.Errorf("recovery kit: none under %s (run recovery-kit create)", filepath.Join(baseDir, "escrow"))
 	}
 	return slices.Max(kits), nil // ISO dates sort lexically
 }

@@ -162,7 +162,7 @@ func createRepos(ctx context.Context, c *config.Config, w io.Writer) error {
 		if err := e.Init(ctx); err != nil {
 			return fmt.Errorf("repo %s: %w", name, err)
 		}
-		fmt.Fprintf(w, "  ✓ Backup space %q created in Internxt\n", name)
+		fmt.Fprintf(w, "  ✓ Repo %q created\n", name)
 	}
 	return nil
 }

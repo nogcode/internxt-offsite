@@ -239,7 +239,7 @@ func TestPrepareFailureRunsPost(t *testing.T) {
 			}
 			must(t, os.RemoveAll(filepath.Join(s.Paths[0], "a")))
 			must(t, os.Mkdir(filepath.Join(s.Paths[0], "a"), 0o000)) // unreadable
-		}, "sanity walk"},
+		}, "count files"},
 		{"exclude file missing", "0", func(_ *testing.T, _ *Runner, s *config.Set) { s.ExcludeFile = "etc/nope" }, "exclude_file"},
 	}
 	for _, tt := range tests {

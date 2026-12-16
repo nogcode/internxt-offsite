@@ -30,7 +30,7 @@ const HighUnusedPct = 15
 
 // errUnverified refuses a repo's forget and prune until its last structural
 // check and its last read-data subset passed: rclone deletes for good.
-var errUnverified = errors.New("nothing is deleted until a structural check and a read-data subset have passed")
+var errUnverified = errors.New("nothing is deleted until a structure check and a reread have passed")
 
 // Guard is checked before every forget or prune.
 type Guard struct {
@@ -45,13 +45,13 @@ type Guard struct {
 
 func (g Guard) check(repo string) error {
 	if !g.SeedComplete {
-		return errors.New("retention: refused during the seed: no forget or prune until every set is seed-complete")
+		return errors.New("retention: nothing is deleted until the initial backup is finished")
 	}
 	if g.Blocked == nil || g.Verified == nil {
-		return errors.New("retention: refused: no tripwire or verification check given")
+		return errors.New("retention: refused: no deletion or verification check given")
 	}
 	if g.Blocked() {
-		return &exitcode.Error{Code: exitcode.Tripwire, Err: errors.New("retention: deletes blocked by the tripwire; investigate, then acknowledge it")}
+		return &exitcode.Error{Code: exitcode.Tripwire, Err: errors.New("retention: deletes are BLOCKED by the deletion check: run status to see why and how to unblock them")}
 	}
 	if err := g.Verified(repo); err != nil {
 		return fmt.Errorf("retention: repo %s refused: %w: %w", repo, errUnverified, err)
@@ -140,11 +140,11 @@ func Forget(ctx context.Context, e *engine.Engine, baseDir string, s config.Set,
 	}
 	if refused(res.Total, kept, last) {
 		if confirm == nil {
-			return res, fmt.Errorf("retention: set %s: forget would remove %d of %d snapshots, keeping %d (the last forget kept %d), more than %d%% lost; rerun with --force at a terminal if that is intended",
+			return res, fmt.Errorf("retention: set %s: forget would delete %d of %d snapshots and keep %d (the last forget kept %d), over the %d%% limit; if that is right, run forget --ask at a terminal",
 				s.Name, len(res.Removed), res.Total, kept, last, MaxRemovePct)
 		}
 		if !confirm(s, len(res.Removed), kept) {
-			return res, fmt.Errorf("retention: set %s: forget of %d of %d snapshots not confirmed; set skipped", s.Name, len(res.Removed), res.Total)
+			return res, fmt.Errorf("retention: set %s: deleting %d of %d snapshots was not confirmed; set skipped", s.Name, len(res.Removed), res.Total)
 		}
 	}
 	// recorded first: a crash mid-forget then excuses deletes that did not happen, never the reverse

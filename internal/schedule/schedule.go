@@ -77,17 +77,17 @@ func Save(baseDir string, st State) error { return state.Write(Path(baseDir), st
 // last 7 days, and never while seeding (nothing is deleted during the seed).
 func Due(now time.Time, c *config.Config, st State, seeding bool) ([]Action, error) {
 	var due []Action
-	for _, a := range []struct{ name, expr string }{
-		{Run, c.Schedule.Run},
-		{Verify, c.Schedule.Verify},
-		{Maintenance, c.Schedule.Maintenance},
+	for _, a := range []struct{ name, key, expr string }{
+		{Run, "backup", c.Schedule.Run},
+		{Verify, "verify", c.Schedule.Verify},
+		{Maintenance, "maintenance", c.Schedule.Maintenance},
 	} {
 		if a.name == Maintenance && seeding {
 			continue
 		}
 		sched, err := cron.ParseStandard(a.expr)
 		if err != nil {
-			return nil, fmt.Errorf("schedule.%s: %w", a.name, err)
+			return nil, fmt.Errorf("schedule.%s: %w", a.key, err)
 		}
 		s := st[a.name]
 		switch {

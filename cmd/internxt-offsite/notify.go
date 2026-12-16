@@ -23,14 +23,14 @@ func (e *env) session(ctx context.Context, action, check string, fn func(context
 	e.saveProgress()
 	e.report = &state.Report{Action: action, Start: time.Now().UTC()}
 	if check != "" && e.n != nil {
-		e.warn("notify", e.n.Start(ctx, check, rid))
+		e.warn("alerts", e.n.Start(ctx, check, rid))
 	}
 	code := fn(ctx, e)
 	e.report.End, e.report.ExitCode = time.Now().UTC(), code
 	_, err := state.WriteReport(e.c.General.BaseDir, e.report)
 	e.warn("report", err)
 	if check != "" && e.n != nil {
-		e.warn("notify", e.n.Finish(context.WithoutCancel(ctx), check, rid, code))
+		e.warn("alerts", e.n.Finish(context.WithoutCancel(ctx), check, rid, code))
 	}
 	return code
 }
@@ -38,7 +38,7 @@ func (e *env) session(ctx context.Context, action, check string, fn func(context
 // ping sends a lone outcome to check (seed progress, tripwire audit).
 func (e *env) ping(ctx context.Context, check string, code int) {
 	if e.n != nil {
-		e.warn("notify", e.n.Finish(context.WithoutCancel(ctx), check, runID(), code))
+		e.warn("alerts", e.n.Finish(context.WithoutCancel(ctx), check, runID(), code))
 	}
 }
 

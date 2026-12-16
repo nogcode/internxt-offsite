@@ -96,7 +96,7 @@ func cmdInstall(args []string) error {
 // It is idempotent: existing config.toml and secrets are never touched.
 func install(ctx context.Context, base, arch string, w io.Writer) error {
 	if os.Geteuid() != 0 {
-		fmt.Fprintln(w, "WARN  install: not running as root; production needs root-owned files")
+		fmt.Fprintln(w, "WARN  install: not running as root; on the NAS, run it as root")
 	}
 	files := map[string][]byte{}
 	// a foreign arch can neither take this binary nor run "version" on the installed tools
@@ -289,7 +289,7 @@ func readCapped(r io.Reader) ([]byte, error) {
 	return b, err
 }
 
-// starterConfig has everything but sets, drift roots and escrow recipients,
+// starterConfig has everything but sets, monitored folders and recovery kit public keys,
 // which the wizard asks for; it does not validate until then.
 func starterConfig(base string) *config.Config {
 	c := config.Default()
@@ -313,7 +313,7 @@ By hand instead (as root):
                        (only with alerts.type = "healthchecks")
 3. Log in to Internxt: %[1]s -c %[2]s config, option l
 4. Check: %[1]s -c %[2]s doctor
-   then run "init crit" and "init main" if doctor reports a repo as not initialised.
+   then run "init crit" and "init main" if doctor reports a repo as not created yet.
 5. Schedule as root (cron, systemd timer or the NAS task scheduler), every 15 minutes:
    %[4]s
    (run-due runs with this PATH, not your shell's: check "PATH=%[5]s command -v btrfs", and docker if your hooks use it)

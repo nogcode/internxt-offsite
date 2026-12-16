@@ -20,10 +20,10 @@ func TestInstallDoctor(t *testing.T) {
 	x.bin = filepath.Join(base, "bin", "internxt-offsite")
 	for _, r := range []string{"crit", "main"} {
 		code, out = x.run("init", r)
-		runExpect(t, "init "+r, code, out, 0, "initialised")
+		runExpect(t, "init "+r, code, out, 0, "created at")
 	}
 	code, out = x.run("doctor")
-	runExpect(t, "doctor", code, out, 0, "OK    secrets:", "OK    rclone conf: mode 0600, [inxt] type = alias", "OK    login: inxt: lists", "OK    repo crit: 0 snapshots", "OK    repo main: 0 snapshots")
+	runExpect(t, "doctor", code, out, 0, "OK    secrets:", "OK    rclone conf: mode 0600, [inxt] type = alias", "OK    login: Internxt answers", "OK    repo crit: 0 snapshots", "OK    repo main: 0 snapshots")
 	code, out = x.run("install", "--base-dir", base)
 	runExpect(t, "install again", code, out, 0, "OK    bin/internxt-offsite: unchanged")
 }

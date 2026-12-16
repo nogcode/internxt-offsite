@@ -35,7 +35,7 @@ const (
 	downAfter  = 5 * time.Minute
 )
 
-var errRemoteDown = errors.New("remote unreachable")
+var errRemoteDown = errors.New("the remote did not answer")
 
 const runUsage = "usage: start [set...]"
 
@@ -103,18 +103,18 @@ func runAction(ctx context.Context, e *env, selected []config.Set) int {
 	// before the remote: a remote failure must not hide the drift alert
 	drift, err := sets.Drift(e.c)
 	for _, d := range drift {
-		x.fail(exitcode.Partial, "drift", fmt.Errorf("%s is not backed up: add it to a set, or to unmonitored_paths if that is on purpose", d))
+		x.fail(exitcode.Partial, "not backed up", fmt.Errorf("%s: add it to a set, or to unmonitored_paths if that is on purpose", d))
 	}
 	if err != nil {
-		x.fail(exitcode.Partial, "drift", err)
+		x.fail(exitcode.Partial, "monitored folders", err)
 	}
 	if err := e.remote.Ping(ctx); err != nil {
-		x.fail(exitcode.Code(err), "remote", err)
+		x.fail(exitcode.Code(err), "connection", err)
 		return x.worst // no set can run without the remote
 	}
 	// everything that talks to the remote runs under the watchdog, not only the backups
 	if err := e.watch(ctx, func(ctx context.Context) error { return x.backups(ctx, selected) }); errors.Is(err, errRemoteDown) {
-		x.fail(exitcode.Code(err), "watchdog", errors.New(firstLine(err))) // the set FAIL line above has the stderr tail
+		x.fail(exitcode.Code(err), "connection", errors.New(firstLine(err))) // the set FAIL line above has the stderr tail
 	}
 	return x.worst
 }
@@ -131,7 +131,7 @@ func (x *runState) backups(ctx context.Context, selected []config.Set) error {
 		if err == nil {
 			continue
 		}
-		x.fail(setCode(ctx, err), "repo "+repo+": unlock stale locks", err)
+		x.fail(setCode(ctx, err), "repo "+repo+": could not remove old locks", err)
 		if aborts(ctx, err) {
 			x.skip(selected)
 			return err
@@ -142,7 +142,7 @@ func (x *runState) backups(ctx context.Context, selected []config.Set) error {
 
 	var err error
 	if x.window, err = schedule.WindowEnd(time.Now(), e.c); err != nil {
-		x.fail(exitcode.Fail, "seed window", err)
+		x.fail(exitcode.Fail, "upload window", err)
 		x.closed = true
 	}
 	// all sets, not only the selected: the one seed check must stay quiet while any set seeds
@@ -233,7 +233,7 @@ const (
 func (x *runState) quota(ctx context.Context, selected []config.Set) []config.Set {
 	u, err := x.remote.Usage(ctx)
 	if err != nil {
-		x.fail(exitcode.Fail, "quota probe", err)
+		x.fail(exitcode.Fail, "quota", fmt.Errorf("could not read it: %w", err))
 		return selected
 	}
 	x.report.Quota = &state.Quota{Used: u.Used, Limit: u.Limit}
@@ -242,7 +242,7 @@ func (x *runState) quota(ctx context.Context, selected []config.Set) []config.Se
 		return selected
 	}
 	x.closed = true
-	x.fail(exitcode.Quota, "quota", fmt.Errorf("%d%% of the Internxt account is used (limit %d%%): no new seed tranches; free up space or upgrade the plan", pct, quotaNoTranches))
+	x.fail(exitcode.Quota, "quota", fmt.Errorf("%d%% of the remote is used (limit %d%%): no new batches of the initial backup; free up space or upgrade the plan", pct, quotaNoTranches))
 	if pct <= quotaFirstRepo || len(selected) == 0 {
 		return selected
 	}
@@ -252,7 +252,7 @@ func (x *runState) quota(ctx context.Context, selected []config.Set) []config.Se
 			keep = append(keep, s)
 			continue
 		}
-		fmt.Fprintf(x.w, "SKIP  set %s: not backed up, over %d%% of the Internxt account is used: only the sets of repo %s go on\n", s.Name, quotaFirstRepo, selected[0].Repo)
+		fmt.Fprintf(x.w, "SKIP  set %s: not backed up, over %d%% of the remote is used: only the sets of repo %s go on\n", s.Name, quotaFirstRepo, selected[0].Repo)
 		x.report.Sets = append(x.report.Sets, state.SetReport{Name: s.Name, Status: "skip"})
 	}
 	return keep
@@ -284,7 +284,7 @@ func (x *runState) job(ctx context.Context, j runJob) error {
 		})
 	}
 	if x.closed || time.Until(x.window) <= 0 {
-		fmt.Fprintf(x.w, "SKIP  set %s: no seed tranches in this run: its upload window is over or the Internxt account is almost full\n", j.set.Name)
+		fmt.Fprintf(x.w, "SKIP  set %s: no batches of the initial backup now: the upload window is over or the remote is almost full\n", j.set.Name)
 		x.closed = true
 		return nil
 	}
@@ -328,13 +328,13 @@ func (x *runState) tranches(ctx context.Context, eng *engine.Engine, s config.Se
 		// used grows while the run uploads: the start-of-run gate alone can overshoot
 		u, err := x.remote.Usage(ctx)
 		if err != nil {
-			x.fail(exitcode.Fail, "quota probe", err)
+			x.fail(exitcode.Fail, "quota", fmt.Errorf("could not read it: %w", err))
 		} else if percent(u.Used+up, u.Limit) > quotaNoTranches {
 			// on disk counts excluded and already uploaded data too: a dry run says what really goes up
-			x.step(fmt.Sprintf("set %s, sizing tranche %d/%d", s.Name, k, n))
+			x.step(fmt.Sprintf("set %s, sizing batch %d/%d", s.Name, k, n))
 			up, err = x.store.Size(wctx, eng, s.Name, o)
 			if err != nil && windowEnded(err) {
-				fmt.Fprintf(x.w, "SEED  set %s: the upload window ended while measuring tranche %d/%d; the next run starts again\n", s.Name, k, n)
+				fmt.Fprintf(x.w, "BATCH set %s: the upload window ended while measuring batch %d/%d; the next backup starts again\n", s.Name, k, n)
 				x.closed = true
 				return nil
 			}
@@ -343,19 +343,19 @@ func (x *runState) tranches(ctx context.Context, eng *engine.Engine, s config.Se
 			}
 		}
 		if pct := percent(u.Used+up, u.Limit); pct > quotaNoTranches {
-			fmt.Fprintf(x.w, "SKIP  set %s: tranche %d/%d (about %s) waits: it would fill the Internxt account to %d%% (limit %d%%, now %s of %s used); free up space or upgrade the plan\n",
+			fmt.Fprintf(x.w, "SKIP  set %s: batch %d/%d (about %s) waits: it would fill the remote to %d%% (limit %d%%, now %s of %s used); free up space or upgrade the plan\n",
 				s.Name, k, n, size(up), pct, quotaNoTranches, size(u.Used), size(u.Limit))
 			x.closed = true
 			return nil
 		}
 		est, left := time.Duration(float64(up)/rate*float64(time.Second)), time.Until(x.window)
 		if !seed.Admit(est, left) {
-			fmt.Fprintf(x.w, "SEED  set %s: tranche %d/%d waits for the next run: only %s of the upload window left\n",
+			fmt.Fprintf(x.w, "BATCH set %s: batch %d/%d waits for the next backup: only %s of the upload window left\n",
 				s.Name, k, n, short(max(left, 0)))
 			x.closed = true
 			return nil
 		}
-		fmt.Fprintf(x.w, "SEED  set %s: tranche %d/%d started, about %s in %s\n", s.Name, k, n, size(up), short(est))
+		fmt.Fprintf(x.w, "BATCH set %s: batch %d/%d started, about %s in %s\n", s.Name, k, n, size(up), short(est))
 		var last engine.Status
 		start := time.Now()
 		sum, err := x.backup(wctx, eng, s, o, func(st engine.Status) { last = st }, &state.Seed{K: k, N: n})
@@ -363,7 +363,7 @@ func (x *runState) tranches(ctx context.Context, eng *engine.Engine, s config.Se
 			if cerr := x.store.Commit(s.Name, k); cerr != nil {
 				return errors.Join(err, cerr)
 			}
-			x.warn("seed rate", x.store.Observe(sum, time.Since(start)))
+			x.warn("upload speed", x.store.Observe(sum, time.Since(start)))
 			x.ping(ctx, notify.CheckSeed, exitcode.OK)
 		}
 		switch {
@@ -374,9 +374,9 @@ func (x *runState) tranches(ctx context.Context, eng *engine.Engine, s config.Se
 			continue
 		case errors.Is(err, engine.ErrInterrupted) || exitcode.Code(err) == exitcode.Transport:
 			lost, cerr := x.store.Cut(s.Name, last, rate)
-			x.warn("seed cut", cerr)
+			x.warn("paused batch", cerr)
 			if windowEnded(err) {
-				fmt.Fprintf(x.w, "SEED  set %s: tranche %d/%d paused, the upload window ended; the next run goes on (about %s go up again)\n", s.Name, k, n, size(lost))
+				fmt.Fprintf(x.w, "BATCH set %s: batch %d/%d paused, the upload window ended; the next backup goes on (about %s go up again)\n", s.Name, k, n, size(lost))
 				r := state.SetReport{Name: s.Name, Status: "cut", Seed: &state.Seed{K: k, N: n}, Seconds: time.Since(start).Seconds()}
 				if after, err := x.remote.Usage(ctx); err == nil && u.Limit > 0 { // restic gives no summary; 0: unknown
 					r.DataAdded = max(after.Used-u.Used, 0)
@@ -418,7 +418,7 @@ func backupOpts(s config.Set, p *sets.Prepared) engine.BackupOpts {
 func (x *runState) backup(ctx context.Context, eng *engine.Engine, s config.Set, o engine.BackupOpts, onStatus func(engine.Status), sd *state.Seed) (*engine.Summary, error) {
 	tranche := ""
 	if sd != nil {
-		tranche = fmt.Sprintf(", tranche %d/%d", sd.K, sd.N)
+		tranche = fmt.Sprintf(", batch %d/%d", sd.K, sd.N)
 	}
 	advance := x.step("set " + s.Name + tranche)
 	start := time.Now()
@@ -432,7 +432,7 @@ func (x *runState) backup(ctx context.Context, eng *engine.Engine, s config.Set,
 		err = errors.New("restic backup printed no summary")
 	}
 	if sum != nil && sum.SnapshotID != "" {
-		x.warn("tripwire record", tripwire.Record(x.c.General.BaseDir, s.Repo, s.Name, sum.SnapshotID))
+		x.warn("deletion check record", tripwire.Record(x.c.General.BaseDir, s.Repo, s.Name, sum.SnapshotID))
 	}
 	if err != nil {
 		return sum, err
@@ -452,10 +452,10 @@ func (x *runState) tripwire(ctx context.Context) {
 	code := exitcode.OK
 	switch {
 	case err != nil:
-		x.note("WARN", "tripwire", err.Error())
+		x.note("WARN", "deletion check", err.Error())
 		code = exitcode.Fail
 	case res.Blocked:
-		x.note("WARN", "tripwire", fmt.Sprintf("forget and prune are blocked: %s; find out why, then run: touch %s/state/tripwire.ack",
+		x.note("WARN", "deletion check", fmt.Sprintf("deletes BLOCKED (forget and prune), needs your review: %s; find out why, then run: touch %s/state/tripwire.ack",
 			strings.Join(res.Reasons, "; "), x.c.General.BaseDir))
 		code = exitcode.Tripwire
 	case res.Incomplete != nil: // the WARN lines name the failed listing
@@ -514,7 +514,7 @@ func (x *runState) verify(ctx context.Context, selected []config.Set, spot, chec
 			}
 			continue
 		}
-		x.note("OK", "repo "+repo+" check", "structure consistent")
+		x.note("OK", "repo "+repo+" check", "no structural errors")
 	}
 	return nil
 }
@@ -560,7 +560,7 @@ func short(d time.Duration) string {
 
 func (x *runState) skip(rest []config.Set) {
 	for _, s := range rest {
-		fmt.Fprintf(x.w, "SKIP  set %s: not backed up, the run stopped at the failure above\n", s.Name)
+		fmt.Fprintf(x.w, "SKIP  set %s: not backed up, the backup stopped at the failure above\n", s.Name)
 		x.report.Sets = append(x.report.Sets, state.SetReport{Name: s.Name, Status: "skip"})
 	}
 }

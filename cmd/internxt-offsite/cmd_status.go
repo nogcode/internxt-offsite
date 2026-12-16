@@ -58,11 +58,11 @@ func status(ctx context.Context, c *config.Config, w io.Writer) error {
 	fmt.Fprintln(w, "schedule:")
 	for _, a := range []string{schedule.Run, schedule.Verify, schedule.Maintenance} {
 		s := st[a]
-		line := fmt.Sprintf("  %-12s last %s", a, when(s.LastStart))
+		line := fmt.Sprintf("  %-12s last %s", label(a), when(s.LastStart))
 		switch {
 		case s.LastStart.IsZero():
 		case s.LastFinish.Before(s.LastStart): // the seed's nested verify is recorded as started at the window end
-			line = fmt.Sprintf("  %-12s last %s, exit %d (%s), covers slots until %s", a, when(s.LastFinish), s.LastResult, exitcode.Text(s.LastResult), when(s.LastStart))
+			line = fmt.Sprintf("  %-12s last %s, exit %d (%s), also counts for the runs due until %s", label(a), when(s.LastFinish), s.LastResult, exitcode.Text(s.LastResult), when(s.LastStart))
 		default:
 			line += fmt.Sprintf(", %s, exit %d (%s)", s.LastFinish.Sub(s.LastStart).Round(time.Second), s.LastResult, exitcode.Text(s.LastResult))
 		}
@@ -76,10 +76,10 @@ func status(ctx context.Context, c *config.Config, w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintln(w, "last reports:")
+	fmt.Fprintln(w, "last runs:")
 	for _, a := range slices.Sorted(maps.Keys(reports.byAction)) {
 		r := reports.byAction[a]
-		fmt.Fprintf(w, "  %-12s %s, exit %d (%s)\n", a, when(r.End), r.ExitCode, exitcode.Text(r.ExitCode))
+		fmt.Fprintf(w, "  %-12s %s, exit %d (%s)\n", label(a), when(r.End), r.ExitCode, exitcode.Text(r.ExitCode))
 		if r.ExitCode != 0 && r.Error != "" { // a scheduled tick's FAIL lines live only here
 			for l := range strings.SplitSeq(r.Error, "\n") {
 				fmt.Fprintf(w, "    %s\n", l)
@@ -87,7 +87,7 @@ func status(ctx context.Context, c *config.Config, w io.Writer) error {
 		}
 	}
 
-	fmt.Fprintln(w, "seed:")
+	fmt.Fprintln(w, "initial backup:")
 	store := seed.Store{BaseDir: base}
 	var orphans int64
 	for _, s := range c.Sets {
@@ -96,16 +96,13 @@ func status(ctx context.Context, c *config.Config, w io.Writer) error {
 			return err
 		}
 		orphans += ss.OrphanBytes
-		switch {
-		case ss.N == 0:
+		if ss.N == 0 {
 			fmt.Fprintf(w, "  set %-10s not started\n", s.Name)
-		case ss.K >= ss.N:
-			fmt.Fprintf(w, "  set %-10s seed-complete (%d/%d)\n", s.Name, ss.K, ss.N)
-		default:
-			fmt.Fprintf(w, "  set %-10s %d of %d tranches uploaded\n", s.Name, ss.K, ss.N)
+		} else {
+			fmt.Fprintf(w, "  set %-10s %d of %d batches uploaded\n", s.Name, ss.K, ss.N)
 		}
 	}
-	fmt.Fprintf(w, "  left over from cut uploads: about %.1f GiB (the first prune frees it)\n", transport.GiB(orphans))
+	fmt.Fprintf(w, "  leftovers from interrupted uploads: about %.1f GiB (total so far; prune frees it)\n", transport.GiB(orphans))
 
 	// shortcut: quota from a live rclone about or the newest report; add a cached probe if status must work offline with fresh numbers.
 	u, err := newRemote(c).Usage(ctx)
@@ -113,9 +110,9 @@ func status(ctx context.Context, c *config.Config, w io.Writer) error {
 		fmt.Fprintf(w, "quota: %.1f of %.1f GiB used (%d%%)\n", transport.GiB(u.Used), transport.GiB(u.Limit), percent(u.Used, u.Limit))
 	} else {
 		if q := reports.quota; q != nil {
-			fmt.Fprintf(w, "quota: %.1f of %.1f GiB used (%d%%) at %s; live probe failed: %s\n", transport.GiB(q.Quota.Used), transport.GiB(q.Quota.Limit), percent(q.Quota.Used, q.Quota.Limit), when(q.End), firstLine(err))
+			fmt.Fprintf(w, "quota: %.1f of %.1f GiB used (%d%%) at %s; the remote did not answer now: %s\n", transport.GiB(q.Quota.Used), transport.GiB(q.Quota.Limit), percent(q.Quota.Used, q.Quota.Limit), when(q.End), firstLine(err))
 		} else {
-			fmt.Fprintf(w, "quota: unknown; no report has it and the live probe failed: %s\n", firstLine(err))
+			fmt.Fprintf(w, "quota: unknown; no report has it and the remote did not answer: %s\n", firstLine(err))
 		}
 	}
 
@@ -129,25 +126,29 @@ func status(ctx context.Context, c *config.Config, w io.Writer) error {
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(w, "  repo %-9s coverage age %d of %d weeks\n", name, weeks, r.T())
+		if weeks < 0 {
+			fmt.Fprintf(w, "  repo %-9s no reread yet\n", name)
+			continue
+		}
+		fmt.Fprintf(w, "  repo %-9s oldest reread: %d weeks (limit %d)\n", name, weeks, r.T())
 	}
 	if v := reports.verify; v != nil {
-		fmt.Fprintf(w, "  unverified packs: %d at %s (%d mismatches)\n", v.Verify.Unverified, when(v.End), v.Verify.Mismatches)
+		fmt.Fprintf(w, "  unverified packs: %d at %s (%d damaged)\n", v.Verify.Unverified, when(v.End), v.Verify.Mismatches)
 	} else {
 		fmt.Fprintln(w, "  unverified packs: unknown, no read-back yet")
 	}
 
 	if blocked, reasons, pending := tripwire.Peek(base); blocked {
 		if pending {
-			fmt.Fprintln(w, "tripwire: deletes BLOCKED; ack pending: the next run or tick applies it")
+			fmt.Fprintln(w, "deletion check: deletes BLOCKED; your review is noted: the next backup unblocks them if it finds nothing new")
 		} else {
-			fmt.Fprintf(w, "tripwire: deletes BLOCKED; touch %s once investigated\n", filepath.Join(state.Dir(base), "tripwire.ack"))
+			fmt.Fprintf(w, "deletion check: deletes BLOCKED, needs your review: find out why, then run: touch %s\n", filepath.Join(state.Dir(base), "tripwire.ack"))
 		}
 		for _, r := range reasons {
 			fmt.Fprintf(w, "  %s\n", r)
 		}
 	} else {
-		fmt.Fprintln(w, "tripwire: deletes allowed")
+		fmt.Fprintln(w, "deletion check: deletes allowed")
 	}
 	return nil
 }

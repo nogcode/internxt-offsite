@@ -61,7 +61,7 @@ func TestConfirmAt(t *testing.T) {
 		if got[0] != tt.want[0] || got[1] != tt.want[1] {
 			t.Errorf("%q: confirmed %v, want %v", tt.in, got, tt.want)
 		}
-		if !strings.Contains(f.out.String(), `set crit (repo r1): forget would remove 2 snapshots and keep 4`) || !strings.Contains(f.out.String(), `Type "forget bulk 7"`) {
+		if !strings.Contains(f.out.String(), `set crit (repo r1): 2 snapshots would be deleted for good and 4 kept`) || !strings.Contains(f.out.String(), `Type "forget bulk 7"`) {
 			t.Errorf("prompts = %q", f.out.String())
 		}
 	}

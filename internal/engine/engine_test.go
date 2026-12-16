@@ -307,10 +307,10 @@ Fatal: unable to open config file: unexpected HTTP response (500): 500 Internal 
 		t.Errorf("1 auth first match: %v", err)
 	}
 	if err := e.exitError("op", 1, false, quotaFull); errors.Is(err, ErrFatal) || !strings.HasPrefix(err.Error(),
-		`restic op: Internxt account is full (status 420 "Max space used"): free space or upgrade the plan`+"\n") {
+		`restic op: the remote is full (status 420 "Max space used"): free space or upgrade the plan`+"\n") {
 		t.Errorf("1 quota full: %v", err)
 	}
-	if err := e.exitError("op", 12, false, ""); !strings.Contains(err.Error(), "wrong restic password") {
+	if err := e.exitError("op", 12, false, ""); !strings.Contains(err.Error(), "wrong backup password") {
 		t.Errorf("12: %v", err)
 	}
 }

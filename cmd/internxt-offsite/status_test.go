@@ -55,18 +55,18 @@ func TestStatus(t *testing.T) {
 	}
 	out := b.String()
 	for _, want := range []string{
-		"run          last never",
-		"verify       last " + t0.Local().Format("2006-01-02 15:04") + ", exit 0 (OK), covers slots until " + t0.Add(14*time.Hour).Local().Format("2006-01-02 15:04") + "\n",
-		"run          2026-10-01", ", exit 3", // newest run report
-		"exit 3 (part of it failed)\n    set data: hook failed\n    drift: /x is not covered\n", // and why
-		"set crit       seed-complete (3/3)",
-		"set main       1 of 4 tranches uploaded",
+		"backup       last never",
+		"verify       last " + t0.Local().Format("2006-01-02 15:04") + ", exit 0 (OK), also counts for the runs due until " + t0.Add(14*time.Hour).Local().Format("2006-01-02 15:04") + "\n",
+		"backup       2026-10-01", ", exit 3", // newest run report
+		"exit 3 (finished, but with problems)\n    set data: hook failed\n    drift: /x is not covered\n", // and why
+		"set crit       3 of 3 batches uploaded",
+		"set main       1 of 4 batches uploaded",
 		"set new        not started",
-		"left over from cut uploads: about 1.0 GiB",
-		"quota: 2.0 of 10.0 GiB used (20%)", "live probe failed: rclone about: ", // fallback to the newest report with quota, and why
-		"repo crit      coverage age 0 of 52 weeks",
-		"unverified packs: 4", "(1 mismatches)",
-		"tripwire: deletes BLOCKED", "snapshot 1234 not made by this tool",
+		"leftovers from interrupted uploads: about 1.0 GiB (total so far; prune frees it)",
+		"quota: 2.0 of 10.0 GiB used (20%)", "the remote did not answer now: rclone about: ", // fallback to the newest report with quota, and why
+		"repo crit      no reread yet",
+		"unverified packs: 4", "(1 damaged)",
+		"deletion check: deletes BLOCKED", "snapshot 1234 not made by this tool",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("status lacks %q:\n%s", want, out)
@@ -142,7 +142,7 @@ func TestVerifyEmptyRepo(t *testing.T) {
 	}
 	var b strings.Builder
 	code := verifyAction(context.Background(), &env{c: c, w: &b, report: &state.Report{}})
-	if code != exitcode.OK || !strings.Contains(b.String(), "SKIP  repo main read-data: the repo has no data yet") {
+	if code != exitcode.OK || !strings.Contains(b.String(), "SKIP  repo main reread: the repo has no data yet") {
 		t.Errorf("exit %d:\n%s", code, b.String())
 	}
 	if _, err := os.Stat(filepath.Join(state.Dir(base), "verify-subsets.tsv")); err == nil {
@@ -215,7 +215,7 @@ func TestStatusLeavesAckPending(t *testing.T) {
 	if err := status(context.Background(), c, &b); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"tripwire: deletes BLOCKED; ack pending: the next run or tick applies it", "snapshot 1234 not made by this tool"} {
+	for _, want := range []string{"deletion check: deletes BLOCKED; your review is noted", "snapshot 1234 not made by this tool"} {
 		if !strings.Contains(b.String(), want) {
 			t.Errorf("status lacks %q:\n%s", want, b.String())
 		}

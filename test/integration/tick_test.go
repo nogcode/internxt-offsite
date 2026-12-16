@@ -47,7 +47,7 @@ func TestTickNotify(t *testing.T) {
 	seedSchedule(t, base)
 
 	code, out := x.run("run-due") // the empty set fails its sanity band: exit 3
-	runExpect(t, "tick", code, out, 3, "OK    set crit: snapshot", "FAIL  set empty: sanity")
+	runExpect(t, "tick", code, out, 3, "OK    set crit: snapshot", "FAIL  set empty: the source is empty")
 	mu.Lock()
 	defer mu.Unlock()
 	t.Logf("pings:\n%s", strings.Join(pings, "\n"))

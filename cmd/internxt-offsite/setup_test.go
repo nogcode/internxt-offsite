@@ -143,20 +143,20 @@ func TestDailyGrace(t *testing.T) {
 	step(0) // seeding
 	finished, fail = true, errors.New("healthchecks daily grace: HTTP 503")
 	step(1)
-	if !strings.Contains(out.String(), "WARN  healthchecks daily grace: HTTP 503; tried again before the next run") {
+	if !strings.Contains(out.String(), "WARN  healthchecks daily grace: HTTP 503; tried again before the next backup") {
 		t.Fatalf("out:\n%s", out.String())
 	}
 	fail = nil
 	step(2)
 	step(2) // done once
-	if calls[1] != "k daily 6h0m0s" || !strings.Contains(out.String(), "OK    healthchecks: daily grace set to 6h0m0s, the seed is uploaded and read back") {
+	if calls[1] != "k daily 6h0m0s" || !strings.Contains(out.String(), "OK    alerts: the daily alert now waits 6h: the initial backup is uploaded and read back") {
 		t.Fatalf("calls %q:\n%s", calls, out.String())
 	}
 	finished = false
 	step(2) // packs a run left to read back: no change
 	planned = false
 	step(3) // a folder added: its seed runs for days
-	if _, err := os.Stat(mark); err == nil || calls[2] != "k daily 30h0m0s" || !strings.Contains(out.String(), "daily grace set to 30h0m0s, a new seed is uploading") {
+	if _, err := os.Stat(mark); err == nil || calls[2] != "k daily 30h0m0s" || !strings.Contains(out.String(), "the daily alert now waits 30h: the initial backup of a set is uploading") {
 		t.Fatalf("calls %q, mark %v:\n%s", calls, err, out.String())
 	}
 	step(3)

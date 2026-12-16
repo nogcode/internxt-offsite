@@ -135,7 +135,7 @@ func TestVerifyCLI(t *testing.T) {
 	runWrite(t, flip, string(flipped), 0o600)
 
 	code, out := x.run("verify")
-	runExpect(t, "verify with corrupted packs", code, out, 1, "CRIT  repo crit: 2 file(s) in Internxt are damaged",
+	runExpect(t, "verify with corrupted packs", code, out, 1, "CRIT  repo crit: 2 file(s) in the remote are damaged",
 		filepath.Base(trunc), filepath.Base(flip))
 	verified := filepath.Join(base, "state", "verified-packs-crit.txt")
 	b, err := os.ReadFile(verified)
@@ -158,7 +158,7 @@ func TestVerifyCLI(t *testing.T) {
 	}
 	code, out = x.run("verify")
 	runExpect(t, "verify after repair", code, out, 0, "OK    repo crit read-back: 2 packs", "OK    repo crit check",
-		"OK    repo crit read-data "+failed[1])
+		"OK    repo crit reread "+failed[1])
 	b, err = os.ReadFile(verified)
 	if err != nil {
 		t.Fatal(err)
@@ -173,8 +173,8 @@ func TestVerifyCLI(t *testing.T) {
 	}
 
 	code, out = x.run("status")
-	runExpect(t, "status", code, out, 0, "set crit       seed-complete (1/1)", "quota: 1.0 of 10240.0 GiB used",
-		"repo crit      coverage age 0 of 2 weeks", "unverified packs: 0", "tripwire: deletes allowed")
+	runExpect(t, "status", code, out, 0, "set crit       1 of 1 batches uploaded", "quota: 1.0 of 10240.0 GiB used",
+		"repo crit      oldest reread: 0 weeks (limit 2)", "unverified packs: 0", "deletion check: deletes allowed")
 }
 
 // vfyReadBack records every pack on the remote as read back, which the
@@ -214,7 +214,7 @@ func TestVerifySpotWhileSeeding(t *testing.T) {
 	}
 
 	code, out := x.run("verify")
-	runExpect(t, "verify while new seeds", code, out, 0, "OK    repo crit read-back: 8 packs", "only a sample, the rest is read once the seed is uploaded")
+	runExpect(t, "verify while new seeds", code, out, 0, "OK    repo crit read-back: 8 packs", "only a sample, the rest is read once the initial backup is uploaded")
 	if strings.Contains(out, " 0 packs unverified") {
 		t.Fatalf("verify while new seeds read everything back:\n%s", out)
 	}

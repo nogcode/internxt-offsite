@@ -23,13 +23,13 @@ func Text(code int) string {
 	case Usage:
 		return "wrong command or config"
 	case Partial:
-		return "part of it failed"
+		return "finished, but with problems"
 	case Transport:
-		return "no connection to Internxt"
+		return "no connection to the remote"
 	case Locked:
 		return "another task was using the backup"
 	case Quota:
-		return "the Internxt account is almost full"
+		return "the remote is almost full"
 	case Tripwire:
 		return "deletes are blocked"
 	case Auth:

@@ -175,10 +175,10 @@ func TestSeed(t *testing.T) {
 		_ = exec.Command("pkill", "-KILL", "-f", "rclone.program="+rclone).Run()
 	}
 
-	// 1. restic killed mid-tranche 2: the set fails (3), tranche 1 stays committed; no retry, the next slot resumes
+	// 1. restic killed mid-batch 2: the set fails (3), batch 1 stays committed; no retry, the next slot resumes
 	seedSchedule(t, base)
-	code, out = seedTick(t, x, "tranche 2/4 started", killRestic)
-	runExpect(t, "tick with restic killed", code, out, 3, "OK    set big: snapshot", "tranche 1/4", "FAIL  set big")
+	code, out = seedTick(t, x, "batch 2/4 started", killRestic)
+	runExpect(t, "tick with restic killed", code, out, 3, "OK    set big: snapshot", "batch 1/4", "FAIL  set big")
 	if st := seedState(t, base); st.K != 1 || st.N != 4 {
 		t.Fatalf("after restic kill: %+v, want k 1 of 4", st)
 	}
@@ -187,17 +187,17 @@ func TestSeed(t *testing.T) {
 	}
 	seedDropCut(t, remote)
 
-	// 2. next slot (a year on: schedule.backup fires on Jan 1); the remote stops answering mid-tranche 3:
+	// 2. next slot (a year on: schedule.backup fires on Jan 1); the remote stops answering mid-batch 3:
 	// the watchdog stops restic within its threshold (10). restic still uploads here, so a 3 s
 	// threshold keeps the trip inside the 6 s tranche.
 	seedRun(t, base, func(a *schedule.ActionState) { a.LastStart = a.LastStart.AddDate(-1, 0, 0) })
 	env := x.env
 	x.env = append(slices.Clip(env), "INTERNXT_OFFSITE_WATCHDOG=1s,3s") // the last value wins
 	start := time.Now()
-	code, out = seedTick(t, x, "tranche 3/4 started", func() { engFault(t, base, "lsjson", faultTransport) })
+	code, out = seedTick(t, x, "batch 3/4 started", func() { engFault(t, base, "lsjson", faultTransport) })
 	x.env = env
 	engFault(t, base, "lsjson", "")
-	runExpect(t, "tick with the remote down", code, out, 10, "TICK  run: start, scheduled, 4 connections", "OK    set big: snapshot", "tranche 2/4", "watchdog: remote unreachable")
+	runExpect(t, "tick with the remote down", code, out, 10, "START backup: scheduled, 4 connections", "OK    set big: snapshot", "batch 2/4", "connection: the remote did not answer")
 	if d := time.Since(start); d > 4*time.Minute {
 		t.Fatalf("watchdog took %s", d)
 	}
@@ -209,25 +209,25 @@ func TestSeed(t *testing.T) {
 	}
 	seedDropCut(t, remote)
 
-	// 3. the retry 30 min later (moved into the past); the remote fails probes for 3 s mid-tranche 3,
+	// 3. the retry 30 min later (moved into the past); the remote fails probes for 3 s mid-batch 3,
 	// shorter than the watchdog threshold: the watchdog lets restic go on and the tick finishes the seed
 	seedRun(t, base, func(a *schedule.ActionState) { a.NextRetry = time.Now().Add(-time.Minute) })
-	code, out = seedTick(t, x, "tranche 3/4 started", func() {
+	code, out = seedTick(t, x, "batch 3/4 started", func() {
 		time.Sleep(2 * time.Second)
-		if code, out := x.run("status"); code != 0 || !strings.Contains(out, "running: backup since ") || !strings.Contains(out, "\n  set big, tranche 3/4") {
-			t.Errorf("status during tranche 3: exit %d\n%s", code, out)
+		if code, out := x.run("status"); code != 0 || !strings.Contains(out, "running: backup since ") || !strings.Contains(out, "\n  set big, batch 3/4") {
+			t.Errorf("status during batch 3: exit %d\n%s", code, out)
 		}
 		engFault(t, base, "lsjson", faultTransport)
 		time.Sleep(3 * time.Second)
 		engFault(t, base, "lsjson", "")
 	})
-	runExpect(t, "retry tick with a network hang", code, out, 0, "TICK  run: start, another try after the last failure, 3 connections", "tranche 3/4", "tranche 4/4")
+	runExpect(t, "retry tick with a network hang", code, out, 0, "START backup: another try after the last failure, 3 connections", "batch 3/4", "batch 4/4")
 	if st := seedState(t, base); st.K != 4 || st.N != 4 {
 		t.Fatalf("after the retry: %+v, want 4 of 4", st)
 	}
 	// uploading comes first: one read-back before the tranches, and everything is read back once none is left
 	first, last := strings.Index(out, "OK    repo main read-back"), strings.LastIndex(out, "OK    repo main read-back")
-	if first < 0 || first > strings.Index(out, "tranche 3/4 started") || last < strings.LastIndex(out, "tranche 4/4") ||
+	if first < 0 || first > strings.Index(out, "batch 3/4 started") || last < strings.LastIndex(out, "batch 4/4") ||
 		!strings.Contains(out[last:], " 0 packs unverified") {
 		t.Fatalf("read-back order in the tick that ends the seed:\n%s", out)
 	}
@@ -260,8 +260,8 @@ func TestSeed(t *testing.T) {
 	}
 }
 
-// TestSeedQuota: the plan's used space grows while tranche 1 uploads; the quota
-// read before tranche 2 refuses it and the seed waits for the next run.
+// TestSeedQuota: the plan's used space grows while batch 1 uploads; the quota
+// read before batch 2 refuses it and the seed waits for the next run.
 func TestSeedQuota(t *testing.T) {
 	t.Parallel()
 	x, base, src, _ := runSetup(t)
@@ -274,10 +274,10 @@ func TestSeedQuota(t *testing.T) {
 	about := func(used int) string { return fmt.Sprintf("out\n{\"total\":%d,\"used\":%d}\n", 100<<20, used<<20) }
 	engFault(t, base, "about", about(70)) // 70 MiB of 100 + a 6 MiB tranche: admitted
 	seedSchedule(t, base)
-	code, out = seedTick(t, x, "tranche 1/4 started", func() { engFault(t, base, "about", about(80)) }) // 80 + 6: above 85 %
-	runExpect(t, "tick", code, out, 0, "tranche 1/4", "SKIP  set big: tranche 2/4 (about 6.0 MiB) waits: it would fill the Internxt account to 86% (limit 85%, now 80.0 MiB of 100.0 MiB used)")
-	if strings.Contains(out, "tranche 2/4 started") {
-		t.Fatalf("tranche 2 admitted above the quota\n%s", out)
+	code, out = seedTick(t, x, "batch 1/4 started", func() { engFault(t, base, "about", about(80)) }) // 80 + 6: above 85 %
+	runExpect(t, "tick", code, out, 0, "batch 1/4", "SKIP  set big: batch 2/4 (about 6.0 MiB) waits: it would fill the remote to 86% (limit 85%, now 80.0 MiB of 100.0 MiB used)")
+	if strings.Contains(out, "batch 2/4 started") {
+		t.Fatalf("batch 2 admitted above the quota\n%s", out)
 	}
 	if st := seedState(t, base); st.K != 1 {
 		t.Fatalf("seed state %+v, want k 1", st)
@@ -298,7 +298,7 @@ func TestSeedCutCount(t *testing.T) {
 	about := func(used int) string { return fmt.Sprintf("out\n{\"total\":%d,\"used\":%d}\n", 100<<20, used<<20) }
 	engFault(t, base, "about", about(80)) // 80 MiB of 100 + the 6 MiB tranche: planned, not started
 	code, out = x.run("start")
-	runExpect(t, "run that plans", code, out, 0, "tranche 1/1 (about 6.0 MiB) waits")
+	runExpect(t, "run that plans", code, out, 0, "batch 1/1 (about 6.0 MiB) waits")
 	engFault(t, base, "about", about(0))
 	engWriteTree(t, dir, map[string]int{"big": 24 << 20}) // the plan keeps its 6 s estimate; the upload takes 30 s
 
@@ -310,7 +310,7 @@ func TestSeedCutCount(t *testing.T) {
 		fmt.Sprintf(`backup = "%d %d %d %d *"`, next.Minute(), next.Hour(), next.Day(), int(next.Month())), 1), 0o600)
 	time.Sleep(time.Until(end) - lead)
 	code, out = x.run("start")
-	runExpect(t, "run cut by the window", code, out, 0, "tranche 1/1 paused, the upload window ended", "out of time, the next run goes on with the rest")
+	runExpect(t, "run cut by the window", code, out, 0, "batch 1/1 paused, the upload window ended", "out of time, the next backup goes on with the rest")
 
 	code, out = x.run("status")
 	if code != 0 || !regexp.MustCompile(`unverified packs: [1-9][0-9]* at`).MatchString(out) {
@@ -334,8 +334,8 @@ func TestSeedNewPath(t *testing.T) {
 	about := func(used int) string { return fmt.Sprintf("out\n{\"total\":%d,\"used\":%d}\n", 100<<20, used<<20) }
 	engFault(t, base, "about", about(70))
 	seedSchedule(t, base)
-	code, out = seedTick(t, x, "tranche 1/4 started", func() { engFault(t, base, "about", about(80)) }) // tranche 2 waits
-	runExpect(t, "tick", code, out, 0, "tranche 1/4")
+	code, out = seedTick(t, x, "batch 1/4 started", func() { engFault(t, base, "about", about(80)) }) // batch 2 waits
+	runExpect(t, "tick", code, out, 0, "batch 1/4")
 	if st := seedState(t, base); st.K != 1 || st.N != 4 {
 		t.Fatalf("seed state %+v, want k 1 of 4", st)
 	}
@@ -345,7 +345,7 @@ func TestSeedNewPath(t *testing.T) {
 	cfg := strings.Replace(seedConfig(base, src), fmt.Sprintf("paths = [%q]", data), fmt.Sprintf("paths = [%q, %q]", data, more), 1)
 	runWrite(t, x.cfg, cfg, 0o600)
 	code, out = x.run("start")
-	runExpect(t, "run with a new path", code, out, 3, "FAIL  set big: seed plan big: built for paths", "to replan")
+	runExpect(t, "run with a new path", code, out, 3, "FAIL  set big: the paths of set big changed after its initial backup was planned", "to plan it again")
 	if strings.Contains(out, "OK    set big: snapshot") {
 		t.Fatalf("the incremental backed up a path outside the plan\n%s", out)
 	}

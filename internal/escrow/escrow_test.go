@@ -331,7 +331,7 @@ func TestExportFailsEarly(t *testing.T) {
 		{"bad recipient", func(c *config.Config) { c.Escrow.Recipients = []string{"bogus"} }, "recovery_kit.public_keys[0]"},
 		{"missing secret", func(c *config.Config) { os.Remove(filepath.Join(c.General.BaseDir, "secrets/restic.pw")) }, "restic.pw"},
 		{"missing rclone.conf", func(c *config.Config) { os.Remove(filepath.Join(c.General.BaseDir, "secrets/rclone.conf")) }, "secrets/rclone.conf: no such file"},
-		{"remote unreachable", func(c *config.Config) {
+		{"the remote did not answer", func(c *config.Config) {
 			writeFile(t, filepath.Join(c.General.BaseDir, "bin/rclone"), "#!/bin/sh\n[ \"$1\" = version ] && exit 0\necho refused >&2; exit 1\n", 0o700)
 		}, "list keys"},
 		{"login rejected", func(c *config.Config) {
@@ -420,7 +420,7 @@ func TestExportDrillCopyFailsAfterKit(t *testing.T) {
 	c := fixture(t, newID(t).Recipient().String())
 	writeFile(t, filepath.Join(c.General.BaseDir, "state/escrow"), "", 0o600) // fails for root too
 	path, _, err := Export(context.Background(), c, "")
-	if err == nil || !strings.Contains(err.Error(), "written, but not its drill copy") {
+	if err == nil || !strings.Contains(err.Error(), "written, but not the copy") {
 		t.Fatalf("err %v", err)
 	}
 	if _, err := os.Stat(path); err != nil {

@@ -61,7 +61,7 @@ func newEnv(c *config.Config, w io.Writer) (*env, error) {
 	}
 	// a broken URL file must not cost the backup; the missing pings alert by themselves
 	if e.n, err = notify.New(c.Notify, c.General.BaseDir); err != nil {
-		fmt.Fprintf(w, "WARN  notify: %v; no pings this run\n", err)
+		fmt.Fprintf(w, "WARN  alerts: %v; no alerts are sent this time\n", err)
 		e.n = nil
 	}
 	return e, nil

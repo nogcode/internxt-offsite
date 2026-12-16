@@ -62,7 +62,7 @@ var red = Guard{SeedComplete: true, Blocked: ok, Verified: func(repo string) err
 	if repo != "crit" {
 		panic("verified asked for repo " + repo)
 	}
-	return errors.New("the last read-data subset 1/4 failed")
+	return errors.New("the last reread 1/4 failed")
 }}
 
 const dryDefault = "forget --dry-run --json --group-by host,paths --tag crit --keep-daily 14 --keep-weekly 4 --keep-monthly 12 --keep-yearly 2 --keep-tag pre-upgrade"
@@ -89,14 +89,14 @@ func TestForget(t *testing.T) {
 		calls   []string
 		removed []string
 	}{
-		{name: "seed not complete", set: set, guard: Guard{Blocked: ok, Verified: green}, code: exitcode.Fail, errHas: "seed"},
-		{name: "no tripwire", set: set, guard: Guard{SeedComplete: true, Verified: green}, code: exitcode.Fail, errHas: "tripwire"},
+		{name: "seed not complete", set: set, guard: Guard{Blocked: ok, Verified: green}, code: exitcode.Fail, errHas: "initial backup"},
+		{name: "no tripwire", set: set, guard: Guard{SeedComplete: true, Verified: green}, code: exitcode.Fail, errHas: "no deletion or verification check"},
 		{name: "no verification", set: set, guard: Guard{SeedComplete: true, Blocked: ok}, code: exitcode.Fail, errHas: "verification"},
 		{
 			name: "tripwire blocked", set: set, guard: Guard{SeedComplete: true, Blocked: func() bool { return true }, Verified: green},
-			code: exitcode.Tripwire, errHas: "blocked",
+			code: exitcode.Tripwire, errHas: "BLOCKED",
 		},
-		{name: "last subset failed", set: set, guard: red, code: exitcode.Fail, errHas: "repo crit refused: nothing is deleted until a structural check and a read-data subset have passed: the last read-data subset 1/4 failed"},
+		{name: "last subset failed", set: set, guard: red, code: exitcode.Fail, errHas: "repo crit refused: nothing is deleted until a structure check and a reread have passed: the last reread 1/4 failed"},
 		{name: "nothing matches", set: set, guard: good, calls: []string{"unlock", dryDefault}},
 		{
 			name: "nothing to remove", set: set, guard: good, files: map[string]string{"forget.out": `[{"keep":[{"id":"k1"}],"remove":null}]`},
@@ -109,7 +109,7 @@ func TestForget(t *testing.T) {
 		},
 		{
 			name: "over 25% across groups refused", set: set, guard: good, files: map[string]string{"forget.out": groups},
-			code: exitcode.Fail, errHas: "would remove 2 of 6", calls: []string{"unlock", dryDefault}, removed: []string{"r1", "r2"},
+			code: exitcode.Fail, errHas: "would delete 2 of 6", calls: []string{"unlock", dryDefault}, removed: []string{"r1", "r2"},
 		},
 		{
 			name: "over 25% confirmed", set: set, guard: good, confirm: yes, files: map[string]string{"forget.out": groups},

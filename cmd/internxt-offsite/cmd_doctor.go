@@ -76,7 +76,7 @@ func doctor(ctx context.Context, c *config.Config, w io.Writer) error {
 	}
 	notifyChecks(k, c)
 	if len(c.Escrow.Recipients) == 0 {
-		k.note("WARN", "escrow", "no recipients, so no recovery kit: without restic.pw stored elsewhere, losing this NAS loses the backup (guide section 11)")
+		k.note("WARN", "recovery kit", "no public keys, so no recovery kit: without restic.pw stored elsewhere, losing this NAS loses the backup (guide section 11)")
 	}
 
 	loginOK := false
@@ -99,7 +99,7 @@ func doctor(ctx context.Context, c *config.Config, w io.Writer) error {
 			snaps, err = e.Snapshots(ctx)
 		}
 		if errors.Is(err, engine.ErrNoRepo) {
-			err = &exitcode.Error{Code: exitcode.Fail, Err: fmt.Errorf("not initialised: run internxt-offsite init %s", name)}
+			err = &exitcode.Error{Code: exitcode.Fail, Err: fmt.Errorf("not created in the remote yet: run internxt-offsite init %s", name)}
 		}
 		k.report("repo "+name, fmt.Sprintf("%d snapshots", len(snaps)), err)
 	}
@@ -142,7 +142,7 @@ func remoteChecks(ctx context.Context, k *checks, r *transport.Remote) bool {
 		k.note("SKIP", "quota", "rclone conf failed")
 		return false
 	}
-	if !k.report("login", "inxt: lists", r.Ping(ctx)) {
+	if !k.report("login", "Internxt answers", r.Ping(ctx)) {
 		return false
 	}
 	u, err := r.Usage(ctx)
@@ -157,11 +157,11 @@ func notifyChecks(k *checks, c *config.Config) {
 		return
 	}
 	n, err := notify.New(c.Notify, c.General.BaseDir)
-	if !k.report("notify", "healthchecks ping_urls_file valid", err) {
+	if !k.report("alerts", "Healthchecks ping_urls_file valid", err) {
 		return
 	}
 	for _, check := range n.(*notify.Healthchecks).Missing() {
-		k.note("WARN", "notify", "no "+check+" ping URL in ping_urls_file: that check is never pinged")
+		k.note("WARN", "alerts", "no ping URL for "+check+": Healthchecks cannot alert about it")
 	}
 }
 
@@ -238,7 +238,7 @@ func checkSecrets(dir string, required []string, euid int) (warn string, err err
 	for _, name := range slices.Sorted(maps.Keys(owners)) {
 		if uid := owners[name]; uid != 0 {
 			if euid != 0 {
-				warn = fmt.Sprintf("not running as root: ownership not enforced (%s is uid %d); production needs root", filepath.Base(name), uid)
+				warn = fmt.Sprintf("not running as root: ownership not enforced (%s is uid %d); on the NAS, run it as root", filepath.Base(name), uid)
 				break
 			}
 			errs = append(errs, fmt.Sprintf("%s is owned by uid %d, want root", filepath.Base(name), uid))

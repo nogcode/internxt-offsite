@@ -59,7 +59,7 @@ func New(c *config.Config, repo string) (*Engine, error) {
 		return nil, fmt.Errorf("engine: unknown repo %q", repo)
 	}
 	if strings.ContainsAny(c.Bandwidth.Timetable, `"\`) {
-		return nil, fmt.Errorf("engine: bandwidth timetable %q must not contain quotes or backslashes", c.Bandwidth.Timetable)
+		return nil, fmt.Errorf("engine: bandwidth.speed_limits %q must not contain quotes or backslashes", c.Bandwidth.Timetable)
 	}
 	b := c.General.BaseDir
 	return &Engine{
@@ -156,13 +156,13 @@ func (e *Engine) exitError(op string, code int, interrupted bool, stderr string)
 	case code == 130 || interrupted:
 		return fmt.Errorf("restic %s: %w\n%s", op, ErrInterrupted, stderr)
 	case code == 10:
-		return &exitcode.Error{Code: exitcode.Fail, Err: fmt.Errorf("restic %s: %w (not initialised, or wrong repos.remote)\n%s", op, ErrNoRepo, stderr)}
+		return &exitcode.Error{Code: exitcode.Fail, Err: fmt.Errorf("restic %s: %w (not created yet, or wrong repos.remote)\n%s", op, ErrNoRepo, stderr)}
 	case code == 11:
 		return coded(exitcode.Locked, "repository is locked")
 	case code == 12:
-		return coded(exitcode.Fail, "wrong restic password: check secrets/restic.pw")
+		return coded(exitcode.Fail, "wrong backup password: check secrets/restic.pw")
 	case code == 1 && fullRE.MatchString(msgs.String()): // not Transport or ErrFatal: tick must not retry it
-		return coded(exitcode.Fail, `Internxt account is full (status 420 "Max space used"): free space or upgrade the plan`)
+		return coded(exitcode.Fail, `the remote is full (status 420 "Max space used"): free space or upgrade the plan`)
 	case code == 1 && authRE.MatchString(msgs.String()):
 		return coded(exitcode.Auth, transport.AuthHint(authRE.FindString(msgs.String()), e.Rclone, e.Env))
 	case code == 1 && transport.TransportRE.MatchString(msgs.String()):

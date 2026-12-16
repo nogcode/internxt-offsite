@@ -53,7 +53,7 @@ func confirmAt(ctx context.Context, tty io.ReadWriteCloser) func(config.Set, int
 	r := bufio.NewReader(tty)
 	return func(s config.Set, removed, kept int) bool {
 		want := fmt.Sprintf("forget %s %d", s.Name, removed)
-		fmt.Fprintf(tty, "set %s (repo %s): forget would remove %d snapshots and keep %d, more than %d%% lost.\nType %q to continue: ",
+		fmt.Fprintf(tty, "set %s (repo %s): %d snapshots would be deleted for good and %d kept: over the %d%% limit.\nType %q to delete them, or just Enter to skip this set: ",
 			s.Name, s.Repo, removed, kept, retention.MaxRemovePct, want)
 		line, err := r.ReadString('\n')
 		return err == nil && strings.TrimSpace(line) == want
@@ -99,24 +99,24 @@ func retentionAction(ctx context.Context, e *env, forget bool, repack string, co
 	case err != nil:
 	case res.Blocked:
 		err = &exitcode.Error{Code: exitcode.Tripwire, Err: fmt.Errorf(
-			"deletes blocked: %s; investigate, then touch %s/state/tripwire.ack", strings.Join(res.Reasons, "; "), base)}
+			"deletes BLOCKED, needs your review: %s; find out why, then run: touch %s/state/tripwire.ack", strings.Join(res.Reasons, "; "), base)}
 	case res.Incomplete != nil: // its class decides the exit code: tick retries a transport failure
-		err = &exitcode.Error{Code: exitcode.Code(res.Incomplete), Err: errors.New("audit incomplete: a snapshot or pack listing failed; nothing is deleted until every recorded snapshot and pack can be checked")}
+		err = &exitcode.Error{Code: exitcode.Code(res.Incomplete), Err: errors.New("not finished: the snapshots or packs could not be listed; nothing is deleted until every recorded snapshot and pack can be checked")}
 	}
-	if !k.report("tripwire", "recorded snapshots and packs still there, no foreign snapshots", err) {
+	if !k.report("deletion check", "recorded snapshots and packs still there, no unknown snapshots", err) {
 		e.report.Error = err.Error()
 		return k.worst
 	}
 	done, err := seedFinished(ctx, e.c)
 	switch {
 	case err != nil:
-		k.report("seed", "", err)
+		k.report("initial backup", "", err)
 		return k.worst
 	case !done && !strict:
-		k.note("SKIP", "forget, prune", "seed not complete: nothing is deleted during the seed")
+		k.note("SKIP", "forget, prune", "the initial backup is not finished: nothing is deleted until it is")
 		return k.worst
 	case !done:
-		k.report("seed", "", errors.New("not complete: nothing is deleted until every set is seed-complete and every pack read back"))
+		k.report("initial backup", "", errors.New("not finished: nothing is deleted until every batch is uploaded and read back"))
 		return k.worst
 	}
 	g := retention.Guard{
@@ -154,7 +154,11 @@ func retentionAction(ctx context.Context, e *env, forget bool, repack string, co
 		if err == nil {
 			err = retention.Prune(ctx, eng, base, repo, repack, g)
 		}
-		if !k.report("prune repo "+repo, "pruned with --max-repack-size "+repack, err) {
+		detail := "unused packs deleted"
+		if repack != "0" {
+			detail += ", up to " + repack + " repacked"
+		}
+		if !k.report("prune repo "+repo, detail, err) {
 			if aborts(ctx, err) {
 				return k.worst
 			}
@@ -188,8 +192,8 @@ func readBackRepack(ctx context.Context, e *env, k *checks, repo string) error {
 		rb, err = r.ReadBack(ctx, false, time.Time{}, time.Now())
 	}
 	if verify.Critical(err) {
-		k.note("CRIT", "repo "+repo, fmt.Sprintf("%d remote file(s) written by the repacking prune do not match their sha256 name: %s; "+
-			"the packs they replaced are already deleted for good: run \"restic repair packs\" on them, then a new run",
+		k.note("CRIT", "repo "+repo, fmt.Sprintf("%d remote file(s) written by the repacking prune are damaged (content does not match the checksum): %s; "+
+			"the packs they replaced are already deleted for good: run \"restic repair packs\" on them, then start a backup",
 			len(rb.Mismatches), strings.Join(rb.Mismatches, ", ")))
 	}
 	detail := ""
@@ -227,10 +231,10 @@ func auditTripwire(ctx context.Context, e *env) (tripwire.Result, error) {
 	})
 	e.report.Tripwire = res.Reasons
 	for _, a := range res.Alerts {
-		fmt.Fprintf(e.w, "WARN  tripwire: %s\n", a)
+		fmt.Fprintf(e.w, "WARN  deletion check: %s\n", a)
 	}
 	for _, h := range res.Hits {
-		fmt.Fprintf(e.w, "ALERT tripwire: %s\n", h)
+		fmt.Fprintf(e.w, "ALERT deletion check: %s\n", h)
 	}
 	return res, err
 }

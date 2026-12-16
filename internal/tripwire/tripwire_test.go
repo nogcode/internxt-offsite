@@ -128,7 +128,7 @@ func TestForeignSnapshots(t *testing.T) {
 			if res.Blocked != tt.block {
 				t.Fatalf("blocked = %v, want %v; reasons %q", res.Blocked, tt.block, res.Reasons)
 			}
-			if tt.block && (len(res.Hits) != 1 || !strings.Contains(res.Hits[0], "snapshot 11111111 not made by this tool")) {
+			if tt.block && (len(res.Hits) != 1 || !strings.Contains(res.Hits[0], "snapshot 11111111 does not match this config")) {
 				t.Errorf("hits = %q", res.Hits)
 			}
 			if b, r, _ := Peek(f.c.General.BaseDir); b != tt.block || len(r) != len(res.Reasons) {
@@ -174,7 +174,7 @@ func TestSnapshotsDisappear(t *testing.T) {
 			if res.Blocked != tt.block {
 				t.Fatalf("blocked = %v, want %v; reasons %q", res.Blocked, tt.block, res.Reasons)
 			}
-			if tt.block && !strings.Contains(res.Reasons[0], `snapshots of set "photos" disappeared`) {
+			if tt.block && !strings.Contains(res.Reasons[0], `snapshots of set "photos" are missing`) {
 				t.Errorf("reasons = %q", res.Reasons)
 			}
 		})
@@ -279,7 +279,7 @@ func TestFutureRecords(t *testing.T) {
 				if res.Blocked != future || len(res.Hits) != len(res.Alerts) || future != (len(res.Alerts) == 1) {
 					t.Fatalf("blocked %v, hits %q, alerts %q; want blocked %v with one hit and one alert", res.Blocked, res.Hits, res.Alerts, future)
 				}
-				if future && !strings.Contains(res.Alerts[0], "in the future, ignored") {
+				if future && !strings.Contains(res.Alerts[0], "has a future date") {
 					t.Errorf("alert = %q", res.Alerts[0])
 				}
 			})

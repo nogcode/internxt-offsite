@@ -101,7 +101,7 @@ func TestBuild(t *testing.T) {
 			[]string{"100:huge", "1:tiny"},
 		},
 		{
-			"root loose files start tranche 1",
+			"root loose files start batch 1",
 			[]file{{"loose", 25, 1}, {"a/f", 5, 1}},
 			20,
 			[]string{"25", "5:a"},
@@ -160,7 +160,7 @@ func TestBuildMultipleRootsAndFileRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// r2/b is a root, so it is split: its file is loose in tranche 1, like the file root
+	// r2/b is a root, so it is split: its file is loose in batch 1, like the file root
 	if len(p.Tranches) != 2 || p.Tranches[0].Bytes != 13 || p.Tranches[1].Dirs[0] != filepath.Join(r1, "a") || p.TotalBytes != 23 {
 		t.Errorf("plan = %+v", p.Tranches)
 	}

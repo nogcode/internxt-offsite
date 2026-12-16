@@ -43,5 +43,5 @@ func New(n config.Notify, baseDir string) (Notifier, error) {
 		}
 		return h, nil
 	}
-	return nil, fmt.Errorf("notify: unknown type %q", n.Type)
+	return nil, fmt.Errorf("alerts: unknown type %q", n.Type)
 }

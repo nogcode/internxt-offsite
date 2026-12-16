@@ -61,7 +61,7 @@ func verifyAction(ctx context.Context, e *env) int {
 	for i, name := range repos {
 		if !verifyRepo(ctx, e, k, note, name, now, !seeded, vr, &read) {
 			for _, rest := range repos[i+1:] {
-				k.note("SKIP", "repo "+rest, "verify aborted")
+				k.note("SKIP", "repo "+rest, "not verified, stopped at the failure above")
 			}
 			break
 		}
@@ -81,7 +81,7 @@ func verifyRepo(ctx context.Context, e *env, k *checks, note func(string, string
 		return note("repo "+name, "", err)
 	}
 	// check takes an exclusive lock: a stale one (reboot during check, forget or prune) would fail every verify
-	if !note("repo "+name+" unlock", "no stale locks", r.Engine.Unlock(ctx)) {
+	if !note("repo "+name+" unlock", "no old locks", r.Engine.Unlock(ctx)) {
 		return false
 	}
 	rb, _, err := readBack(ctx, e, r, now, spot)
@@ -100,21 +100,21 @@ func verifyRepo(ctx context.Context, e *env, k *checks, note func(string, string
 		return false
 	}
 	e.step("repo " + name + " check")
-	if !note("repo "+name+" check", "structure consistent", r.Check(ctx)) {
+	if !note("repo "+name+" check", "no structural errors", r.Check(ctx)) {
 		return false
 	}
 	if rb != nil && rb.Total == 0 { // a pass over nothing would keep this subset from being read for a whole cycle
-		k.note("SKIP", "repo "+name+" read-data", "the repo has no data yet")
+		k.note("SKIP", "repo "+name+" reread", "the repo has no data yet")
 		return true
 	}
-	e.step("repo " + name + " read-data")
+	e.step("repo " + name + " reread")
 	label, err := r.Rotate(ctx, now)
 	var n, t int
 	if _, serr := fmt.Sscanf(label, "%d/%d", &n, &t); serr == nil && t > vr.Subsets {
 		vr.Subset, vr.Subsets = n, t
 	}
 	weeks, cerr := r.CoverageWeeks(now)
-	return note("repo "+name+" read-data "+label, fmt.Sprintf("passed, coverage age %d of %d weeks", weeks, t), errors.Join(err, cerr))
+	return note("repo "+name+" reread "+label, fmt.Sprintf("passed, oldest reread: %d weeks (limit %d)", weeks, t), errors.Join(err, cerr))
 }
 
 // readBack reads back what reached repo r, until the seed window ends: with
@@ -133,16 +133,16 @@ func readBack(ctx context.Context, e *env, r *verify.Repo, now time.Time, spot b
 
 const (
 	readBackMsg = "%d packs (%s) and %d index/snapshot files downloaded and intact, %d packs unverified"
-	damagedMsg  = "%d file(s) in Internxt are damaged (they do not match their sha256 name); do not run forget or prune (guide section 9)"
+	damagedMsg  = "%d file(s) in the remote are damaged (content does not match the checksum); do not run forget or prune (guide section 9)"
 )
 
 // readBackNote says why a read-back left packs unread on purpose.
 func readBackNote(rb *verify.ReadBackResult, spot bool) string {
 	switch {
 	case rb.Cut:
-		return "; out of time, the next run goes on with the rest"
+		return "; out of time, the next backup goes on with the rest"
 	case spot && rb.Unverified > 0:
-		return "; only a sample, the rest is read once the seed is uploaded"
+		return "; only a sample, the rest is read once the initial backup is uploaded"
 	}
 	return ""
 }

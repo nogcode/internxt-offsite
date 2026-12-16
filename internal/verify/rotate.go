@@ -16,7 +16,7 @@ import (
 )
 
 // errCoverage means a data subset has gone more than T weeks without a pass.
-var errCoverage = errors.New("rotation: a subset has gone more than T weeks without a pass")
+var errCoverage = errors.New("some data was not reread within the cycle")
 
 // subset returns this week's subset n of T: a week counter since the epoch that never wraps.
 func subset(now time.Time, t int) int {
@@ -99,7 +99,7 @@ func next(es []entry, repo string, t int, now time.Time) int {
 
 // coverageWeeks is the most whole weeks any subset 1..t of repo has gone
 // without a pass. A subset never passed counts from the first attempt with
-// this T (changing T restarts the cycle); without attempts it is 0.
+// this T (changing T restarts the cycle); without attempts it is -1.
 func coverageWeeks(es []entry, repo string, t int, now time.Time) int {
 	var start time.Time
 	last := make([]time.Time, t+1)
@@ -115,7 +115,7 @@ func coverageWeeks(es []entry, repo string, t int, now time.Time) int {
 		}
 	}
 	if start.IsZero() {
-		return 0
+		return -1
 	}
 	oldest := now
 	for _, at := range last[1:] {
@@ -130,7 +130,7 @@ func coverageWeeks(es []entry, repo string, t int, now time.Time) int {
 }
 
 // CoverageWeeks is the coverage age metric: the most weeks any data subset
-// of the repo has gone without a passing check.
+// of the repo has gone without a passing check, or -1 before the first one.
 func (r *Repo) CoverageWeeks(now time.Time) (int, error) {
 	es, err := readEntries(r.subsetsPath())
 	return coverageWeeks(es, r.Name, r.T(), now), err
@@ -155,7 +155,7 @@ func (r *Repo) Rotate(ctx context.Context, now time.Time) (string, error) {
 	}
 	_, checkErr := r.Engine.Check(ctx, args...)
 	if checkErr != nil {
-		checkErr = fmt.Errorf("check %s subset %s: %w", r.Name, label, checkErr)
+		checkErr = fmt.Errorf("reread %s %s: %w", r.Name, label, checkErr)
 	}
 	result := "ok"
 	if checkErr != nil {
@@ -174,7 +174,7 @@ func (r *Repo) Rotate(ctx context.Context, now time.Time) (string, error) {
 	if w := coverageWeeks(es, r.Name, t, now); w > t {
 		checkErr = errors.Join(checkErr, &exitcode.Error{
 			Code: exitcode.Fail,
-			Err:  fmt.Errorf("repo %s: %w (%d weeks, T = %d)", r.Name, errCoverage, w, t),
+			Err:  fmt.Errorf("repo %s: %w (%d weeks, limit %d)", r.Name, errCoverage, w, t),
 		})
 	}
 	return label, checkErr

@@ -37,6 +37,6 @@ func cmdInit(c *config.Config, args []string) error {
 	if err := e.Init(ctx); err != nil { // restic refuses an existing repo
 		return err
 	}
-	fmt.Fprintf(os.Stdout, "OK    repo %s: initialised at %s\n", args[0], e.Repo)
+	fmt.Fprintf(os.Stdout, "OK    repo %s: created at %s\n", args[0], e.Repo)
 	return nil
 }

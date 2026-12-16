@@ -122,7 +122,7 @@ func tick(ctx context.Context, c *config.Config, w io.Writer, now time.Time) err
 		if a.Retry {
 			why = "another try after the last failure"
 		}
-		fmt.Fprintf(w, "TICK  %s: start, %s, %d connections\n", a.Name, why, a.Connections)
+		fmt.Fprintf(w, "START %s: %s, %d connections\n", label(a.Name), why, a.Connections)
 		start := clock()
 		code := e.session(ctx, a.Name, act.check, act.fn)
 		if start.Before(notBefore) {
@@ -165,7 +165,7 @@ var (
 // dailyGrace keeps the daily check's grace in step with the seed when setup
 // left the API key: 6 h once the seed is uploaded and read back, 30 h again
 // when a set has a seed to upload (folders added; a new set has no plan yet).
-// A failure warns and is tried again before the next run.
+// A failure warns and is tried again before the next backup.
 func dailyGrace(ctx context.Context, c *config.Config, w io.Writer) {
 	base := c.General.BaseDir
 	if c.Notify.Type != "healthchecks" {
@@ -189,12 +189,12 @@ func dailyGrace(ctx context.Context, c *config.Config, w io.Writer) {
 	if !due {
 		return
 	}
-	grace, why := notify.DailyGrace, "the seed is uploaded and read back"
+	grace, why := notify.DailyGrace, "the initial backup is uploaded and read back"
 	if lowered {
-		grace, why = notify.SeedGrace, "a new seed is uploading"
+		grace, why = notify.SeedGrace, "the initial backup of a set is uploading"
 	}
 	if err := setGrace(ctx, string(key), notify.CheckDaily, grace); err != nil {
-		fmt.Fprintf(w, "WARN  %v; tried again before the next run\n", err)
+		fmt.Fprintf(w, "WARN  %v; tried again before the next backup\n", err)
 		return
 	}
 	if lowered {
@@ -205,7 +205,7 @@ func dailyGrace(ctx context.Context, c *config.Config, w io.Writer) {
 	if err != nil {
 		fmt.Fprintf(w, "WARN  %s: %v\n", notify.GraceMark, err)
 	}
-	fmt.Fprintf(w, "OK    healthchecks: daily grace set to %v, %s\n", grace, why)
+	fmt.Fprintf(w, "OK    alerts: the daily alert now waits %.0fh: %s\n", grace.Hours(), why)
 }
 
 // sundayVerify runs, inside the seed run before its tranches, the verify that
@@ -230,15 +230,15 @@ func sundayVerify(ctx context.Context, c *config.Config, st schedule.State, now 
 func withRemote(fn func(context.Context, *env) int) func(context.Context, *env) int {
 	return func(ctx context.Context, e *env) int {
 		if err := e.remote.Ping(ctx); err != nil {
-			fmt.Fprintf(e.w, "FAIL  remote: %v\n", err)
-			e.report.Error = "remote: " + firstLine(err)
+			fmt.Fprintf(e.w, "FAIL  connection: %v\n", err)
+			e.report.Error = "connection: " + firstLine(err)
 			return exitcode.Code(err)
 		}
 		code := exitcode.OK
 		err := e.watch(ctx, func(ctx context.Context) error { code = fn(ctx, e); return codeErr("", code) })
 		if errors.Is(err, errRemoteDown) {
-			fmt.Fprintf(e.w, "FAIL  watchdog: %s\n", firstLine(err))
-			e.report.Error = strings.TrimSpace("watchdog: " + firstLine(err) + "\n" + e.report.Error) // status shows only the report
+			fmt.Fprintf(e.w, "FAIL  connection: %s\n", firstLine(err))
+			e.report.Error = strings.TrimSpace("connection: " + firstLine(err) + "\n" + e.report.Error) // status shows only the report
 			return exitcode.Code(err)
 		}
 		return code

@@ -91,7 +91,7 @@ func ackable(key string) bool { return strings.HasPrefix(key, "snapshot:") }
 func Peek(baseDir string) (blocked bool, reasons []string, ackPending bool) {
 	var b block
 	if err := state.Read(blockPath(baseDir), &b); err != nil {
-		return true, []string{"tripwire state: " + err.Error()}, false
+		return true, []string{"deletion check state: " + err.Error()}, false
 	}
 	ackPending, err := ackNewer(baseDir, &b)
 	reasons = sorted(b.Reasons)
@@ -111,7 +111,7 @@ func ackNewer(base string, b *block) (bool, error) {
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("tripwire ack: %w", err)
+		return false, fmt.Errorf("deletion check ack: %w", err)
 	}
 	return fi.ModTime().After(b.Time), nil
 }
@@ -159,7 +159,7 @@ type audit struct {
 // It alone applies tripwire.ack, and the caller holds the run lock.
 func Audit(ctx context.Context, d Deps) (Result, error) {
 	if d.Config == nil || d.Host == "" || d.Snapshots == nil || d.Packs == nil || d.Usage == nil {
-		return Result{}, errors.New("tripwire: config, host and every probe are required")
+		return Result{}, errors.New("deletion check: config, host and every probe are required")
 	}
 	base := d.Config.General.BaseDir
 	var b block
@@ -226,7 +226,7 @@ func Audit(ctx context.Context, d Deps) (Result, error) {
 	}
 	if acked {
 		if err := os.Remove(ackPath(base)); err != nil {
-			return Result{}, fmt.Errorf("tripwire ack: %w", err)
+			return Result{}, fmt.Errorf("deletion check ack: %w", err)
 		}
 	}
 	res.Alerts, res.Incomplete, res.Blocked, res.Reasons = a.alerts, a.incomplete, b.BlockDeletes, sorted(b.Reasons)
@@ -247,16 +247,16 @@ func (a *audit) alert(format string, args ...any) {
 func (a *audit) repo(ctx context.Context, repo string) error {
 	rec, err := retention.ReadRecord(a.Config.General.BaseDir, repo)
 	if err != nil {
-		return fmt.Errorf("tripwire: repo %s: %w", repo, err)
+		return fmt.Errorf("deletion check: repo %s: %w", repo, err)
 	}
 	// a future-dated record (clock jump, edited state) would excuse every later loss
 	if rec.LastPrune.After(a.now.Add(futureSlack)) {
-		a.alert("repo %s: prune record dated %s, in the future, ignored", repo, rec.LastPrune.UTC().Format(time.RFC3339))
+		a.alert("repo %s: the prune record has a future date (%s) and was ignored: check the NAS clock", repo, rec.LastPrune.UTC().Format(time.RFC3339))
 		rec.LastPrune = time.Time{}
 	}
 	for set, f := range rec.Forgot {
 		if f.Time.After(a.now.Add(futureSlack)) {
-			a.alert("repo %s: forget record of set %q dated %s, in the future, ignored", repo, set, f.Time.UTC().Format(time.RFC3339))
+			a.alert("repo %s: the forget record of set %q has a future date (%s) and was ignored: check the NAS clock", repo, set, f.Time.UTC().Format(time.RFC3339))
 			delete(rec.Forgot, set)
 		}
 	}
@@ -271,7 +271,7 @@ func (a *audit) repo(ctx context.Context, repo string) error {
 
 	// a failed listing keeps the old baseline, so the next audit still compares against it
 	if snaps, err := a.Snapshots(ctx, repo); err != nil {
-		a.alert("repo %s: snapshot probe failed: %v", repo, err)
+		a.alert("repo %s: could not list the snapshots: %v", repo, err)
 		a.incomplete = cmp.Or(a.incomplete, err)
 	} else {
 		next.Snapshots, seen.Snapshots = a.snapshots(repo, snaps, old.Snapshots, rec)
@@ -283,12 +283,12 @@ func (a *audit) repo(ctx context.Context, repo string) error {
 	}
 	switch {
 	case err != nil:
-		a.alert("repo %s: pack count probe failed: %v", repo, err)
+		a.alert("repo %s: could not count the packs: %v", repo, err)
 		a.incomplete = cmp.Or(a.incomplete, err)
 	case old.PacksTime.IsZero() || n >= old.Packs || rec.LastPrune.After(old.PacksTime):
 		next.Packs, next.PacksTime = n, a.now
 	case (old.Packs-n)*100 > old.Packs*dropPct:
-		a.hit("packs:"+repo, fmt.Sprintf("repo %s: pack count dropped from %d to %d outside a prune", repo, old.Packs, n), int64(old.Packs-n))
+		a.hit("packs:"+repo, fmt.Sprintf("repo %s: packs fell from %d to %d and this tool did not delete them", repo, old.Packs, n), int64(old.Packs-n))
 	} // a smaller drop keeps the old baseline, so repeated small drops add up
 	a.next.Repos[repo], a.seen.Repos[repo] = next, seen
 	return nil
@@ -313,7 +313,7 @@ func (a *audit) snapshots(repo string, snaps []engine.Snapshot, old map[string][
 		}
 		cur[k] = append(cur[k], s.ID)
 		if why := a.foreign(s, sets); len(why) > 0 {
-			a.hit("snapshot:"+repo+"/"+s.ID, fmt.Sprintf("repo %s: snapshot %s not made by this tool: %s", repo, engine.ShortID(s.ID), strings.Join(why, "; ")), 1)
+			a.hit("snapshot:"+repo+"/"+s.ID, fmt.Sprintf("repo %s: snapshot %s does not match this config: %s (was a set renamed, removed or changed? If not, find out who made it)", repo, engine.ShortID(s.ID), strings.Join(why, "; ")), 1)
 		}
 	}
 	next = maps.Clone(cur)
@@ -325,7 +325,7 @@ func (a *audit) snapshots(repo string, snaps []engine.Snapshot, old map[string][
 			}
 		}
 		if gone > 0 {
-			a.hit("snapshots:"+repo+"/"+set, fmt.Sprintf("repo %s: %d of %d recorded snapshots of set %q disappeared outside the tool's forget", repo, gone, len(ids), set), int64(gone))
+			a.hit("snapshots:"+repo+"/"+set, fmt.Sprintf("repo %s: %d of %d recorded snapshots of set %q are missing and this tool did not delete them", repo, gone, len(ids), set), int64(gone))
 			next[set] = ids // keep the baseline until acknowledged
 		}
 	}
@@ -403,11 +403,11 @@ func (a *audit) usage(ctx context.Context) {
 	}
 	switch {
 	case err != nil:
-		a.alert("usage probe failed: %v", err)
+		a.alert("could not read the used space: %v", err)
 	case old.UsedTime.IsZero() || u.Used >= old.Used || a.now.Before(a.lastDelete.Add(usedLag)):
 		a.next.Used, a.next.UsedTime = u.Used, a.now
 	case old.Used-u.Used > max(old.Used*dropPct/100, usedDropMin):
-		a.hit("used", fmt.Sprintf("used space dropped from %.1f to %.1f GiB outside a prune", transport.GiB(old.Used), transport.GiB(u.Used)), old.Used-u.Used)
+		a.hit("used", fmt.Sprintf("used space fell from %.1f to %.1f GiB and no prune of this tool explains it", transport.GiB(old.Used), transport.GiB(u.Used)), old.Used-u.Used)
 	}
 }
 

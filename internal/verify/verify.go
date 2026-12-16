@@ -34,7 +34,7 @@ import (
 
 // errMismatch means a remote file's sha256 is not its name: corruption or
 // truncation on the remote. It is critical; the file is never deleted here.
-var errMismatch = errors.New("read-back: sha256 differs from the file name")
+var errMismatch = errors.New("read-back: content does not match the checksum")
 
 // errLag means packs stayed unverified longer than verify.max_unverified_weeks.
 var errLag = errors.New("read-back: packs unverified longer than verify.max_unverified_weeks")
@@ -468,9 +468,9 @@ func (r *Repo) Green() error {
 	}
 	switch {
 	case c.Time.IsZero():
-		return errors.New("no structural check recorded")
+		return errors.New("no structure check yet: run verify")
 	case !c.OK:
-		return fmt.Errorf("the last structural check failed (%s)", c.Time.Format(time.RFC3339))
+		return fmt.Errorf("the last structure check failed (%s)", c.Time.Format(time.RFC3339))
 	}
 	es, err := readEntries(r.subsetsPath())
 	if err != nil {
@@ -481,9 +481,9 @@ func (r *Repo) Green() error {
 			continue
 		}
 		if !e.ok {
-			return fmt.Errorf("the last read-data subset %d/%d failed (%s)", e.n, e.t, e.at.Format(time.RFC3339))
+			return fmt.Errorf("the last reread %d/%d failed (%s)", e.n, e.t, e.at.Format(time.RFC3339))
 		}
 		return nil
 	}
-	return errors.New("no read-data subset recorded")
+	return errors.New("no reread yet: run verify")
 }

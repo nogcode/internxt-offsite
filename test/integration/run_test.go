@@ -157,11 +157,11 @@ func TestRun(t *testing.T) {
 
 	code, out := x.run("doctor")
 	runExpect(t, "doctor before init", code, out, 1, "OK    restic: 0.19.1", "OK    rclone: 1.76.0",
-		"OK    rclone conf: mode 0600, [inxt] type = alias", "OK    login: inxt: lists", "OK    quota: 1.0 GiB used of 10240.0 GiB (0%)",
-		"FAIL  repo crit: not initialised: run internxt-offsite init crit")
+		"OK    rclone conf: mode 0600, [inxt] type = alias", "OK    login: Internxt answers", "OK    quota: 1.0 GiB used of 10240.0 GiB (0%)",
+		"FAIL  repo crit: not created in the remote yet: run internxt-offsite init crit")
 	for _, r := range []string{"crit", "main"} {
 		code, out = x.run("init", r)
-		runExpect(t, "init "+r, code, out, 0, "initialised")
+		runExpect(t, "init "+r, code, out, 0, "created at")
 	}
 	code, out = x.run("init", "crit")
 	runExpect(t, "init twice", code, out, 1)
@@ -213,7 +213,7 @@ func TestRun(t *testing.T) {
 	runWrite(t, filepath.Join(state, "pre-fail"), "", 0o600)
 	code, out = x.run("start")
 	runExpect(t, "run with failing sets", code, out, 3, "OK    set crit: snapshot", "FAIL  set main: pre hook",
-		"FAIL  set empty: sanity: source is empty")
+		"FAIL  set empty: the source is empty")
 	if log := runHooksLog(t, base); log != "pre\npost fail\n" {
 		t.Fatalf("hooks.log after pre failure = %q", log)
 	}
@@ -226,7 +226,7 @@ func TestRun(t *testing.T) {
 	}
 	runWrite(t, x.cfg, strings.Replace(string(orig), `name = "crit"`, "name = \"crit\"\nexpected_size = { min_files = 100000 }", 1), 0o600)
 	code, out = x.run("start", "crit")
-	runExpect(t, "run under the sanity band", code, out, 3, "OK    set crit: snapshot", "FAIL  set crit: sanity: ")
+	runExpect(t, "run under the sanity band", code, out, 3, "OK    set crit: snapshot", "FAIL  set crit: smaller than expected: ")
 	runWrite(t, x.cfg, string(orig), 0o600)
 
 	// SIGTERM mid-backup: restic stops and Finish still runs the post hook
@@ -266,7 +266,7 @@ func TestRun(t *testing.T) {
 	code, out = x.run("init", "crit") // init and the manual actions stop at the same preflight
 	runExpect(t, "init with a rejected login", code, out, 14, "rclone config reconnect inxt:")
 	code, out = x.run("verify")
-	runExpect(t, "verify with a rejected login", code, out, 14, "FAIL  remote: rclone lsjson: Internxt login failed")
+	runExpect(t, "verify with a rejected login", code, out, 14, "FAIL  connection: rclone lsjson: Internxt login failed")
 	engFault(t, base, "lsjson", "")
 	engFault(t, base, "hashsum", faultAuth)
 	engFault(t, base, "cat", faultAuth)
@@ -278,7 +278,7 @@ func TestRun(t *testing.T) {
 	// the remote goes down during the run: the set fails as transport (10) and the rest is skipped
 	runWrite(t, filepath.Join(state, "pre-fault"), faultTransport, 0o600)
 	code, out = x.run("start")
-	runExpect(t, "run with the remote down", code, out, 10, "OK    set crit: snapshot", "FAIL  set main: restic backup: transport failure", "SKIP  set empty: not backed up, the run stopped")
+	runExpect(t, "run with the remote down", code, out, 10, "OK    set crit: snapshot", "FAIL  set main: restic backup: transport failure", "SKIP  set empty: not backed up, the backup stopped")
 	_ = os.Remove(filepath.Join(state, "pre-fault"))
 	engFault(t, base, "serve", "")
 
@@ -298,7 +298,7 @@ func TestRun(t *testing.T) {
 	err = cmd.Wait()
 	engFault(t, base, "lsjson", "")
 	t.Logf("remote down mid-upload: exit after %s\n%s", time.Since(start), downOut.String())
-	if !errors.As(err, &ee) || ee.ExitCode() != 10 || !strings.Contains(downOut.String(), "watchdog: remote unreachable for 3s (rclone lsjson:") {
+	if !errors.As(err, &ee) || ee.ExitCode() != 10 || !strings.Contains(downOut.String(), "connection: the remote did not answer for 3s (rclone lsjson:") {
 		t.Fatalf("remote down mid-upload: %v, want exit 10 from the watchdog", err)
 	}
 }
@@ -323,7 +323,7 @@ func TestRunHangup(t *testing.T) {
 	x, base, src, remote := runSetup(t)
 	for _, r := range []string{"crit", "main"} {
 		code, out := x.run("init", r)
-		runExpect(t, "init "+r, code, out, 0, "initialised")
+		runExpect(t, "init "+r, code, out, 0, "created at")
 	}
 	engWriteTree(t, filepath.Join(src, "main"), map[string]int{"big.bin": 1 << 20})
 	slowCfg := filepath.Join(base, "etc", "slow.toml")
@@ -391,7 +391,7 @@ func TestRunDeadPipe(t *testing.T) {
 	x, base, _, _ := runSetup(t)
 	for _, r := range []string{"crit", "main"} {
 		code, out := x.run("init", r)
-		runExpect(t, "init "+r, code, out, 0, "initialised")
+		runExpect(t, "init "+r, code, out, 0, "created at")
 	}
 	r, w, err := os.Pipe()
 	if err != nil {

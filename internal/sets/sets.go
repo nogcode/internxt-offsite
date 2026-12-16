@@ -140,7 +140,7 @@ func (r *Runner) prepare(ctx context.Context, p *Prepared, ms []snapshot.Mapping
 		return err
 	}
 	if p.Stats.Files == 0 { // how an unmounted share looks: nothing to back up
-		return errors.New("sanity: source is empty")
+		return errors.New("the source is empty, not backed up: is the share mounted?")
 	}
 	// a missed band does not skip the backup: older snapshots stay, and the set failing afterwards is the alert
 	p.err = errors.Join(p.err, checkSanity(p.set.Sanity, p.Stats, last))
@@ -236,7 +236,7 @@ func walk(ctx context.Context, paths []string) (Stats, error) {
 			return nil
 		})
 		if err != nil {
-			return st, fmt.Errorf("sanity walk: %w", err)
+			return st, fmt.Errorf("count files: %w", err)
 		}
 	}
 	return st, nil
@@ -246,17 +246,17 @@ func walk(ctx context.Context, paths []string) (Stats, error) {
 func checkSanity(s config.Sanity, cur, last Stats) error {
 	var errs []error
 	if cur.Files < int64(s.MinFiles) {
-		errs = append(errs, fmt.Errorf("sanity: %d files, min_files is %d", cur.Files, s.MinFiles))
+		errs = append(errs, fmt.Errorf("smaller than expected: %d files, min_files is %d (this does not stop the backup)", cur.Files, s.MinFiles))
 	}
 	if cur.Bytes < s.MinBytes {
-		errs = append(errs, fmt.Errorf("sanity: %d bytes, min_bytes is %d", cur.Bytes, s.MinBytes))
+		errs = append(errs, fmt.Errorf("smaller than expected: %d bytes, min_bytes is %d (this does not stop the backup)", cur.Bytes, s.MinBytes))
 	}
 	for _, m := range []struct {
 		name      string
 		cur, last int64
 	}{{"files", cur.Files, last.Files}, {"bytes", cur.Bytes, last.Bytes}} {
 		if s.MaxShrinkPct > 0 && m.last > 0 && (m.last-m.cur)*100 > int64(s.MaxShrinkPct)*m.last {
-			errs = append(errs, fmt.Errorf("sanity: %s shrank from %d to %d since the last success, max_shrink_pct is %d",
+			errs = append(errs, fmt.Errorf("smaller than expected: %s shrank from %d to %d since the last success, max_shrink_pct is %d (this does not stop the backup)",
 				m.name, m.last, m.cur, s.MaxShrinkPct))
 		}
 	}
@@ -326,7 +326,7 @@ func Drift(c *config.Config) ([]string, error) {
 	for _, root := range c.General.DriftRoots {
 		entries, err := os.ReadDir(root)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("drift: %w", err))
+			errs = append(errs, err)
 			continue
 		}
 		for _, e := range entries {

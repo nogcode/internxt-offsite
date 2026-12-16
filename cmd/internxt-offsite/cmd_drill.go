@@ -26,7 +26,7 @@ func drillAction(ctx context.Context, e *env) int {
 	for _, name := range slices.Sorted(maps.Keys(e.c.Repos)) {
 		r, err := verify.New(e.c, name)
 		if err != nil {
-			k.report("drill repo "+name, "", err)
+			k.report("restore-test repo "+name, "", err)
 			continue
 		}
 		res, err := r.Drill(ctx, e.c.Sets)
@@ -34,23 +34,23 @@ func drillAction(ctx context.Context, e *env) int {
 			switch {
 			case len(d.Mismatches) > 0: // reported through err below
 			case d.Compared == 0:
-				k.report("drill set "+d.Set, "", fmt.Errorf("nothing compared: %d skipped; check restore_test_max_bytes and the source", d.Skipped))
+				k.report("restore-test set "+d.Set, "", fmt.Errorf("nothing compared: %d skipped; check restore_test_max_bytes and the source", d.Skipped))
 			default:
-				k.report("drill set "+d.Set, fmt.Sprintf("snapshot %s: %d files equal the source, %d skipped (changed or not in the snapshot)", engine.ShortID(d.Snapshot), d.Compared, d.Skipped), nil)
+				k.report("restore-test set "+d.Set, fmt.Sprintf("snapshot %s: %d files equal the source, %d skipped (changed or not in the snapshot)", engine.ShortID(d.Snapshot), d.Compared, d.Skipped), nil)
 			}
 		}
 		if err != nil {
-			k.report("drill repo "+name, "", err)
+			k.report("restore-test repo "+name, "", err)
 			if aborts(ctx, err) {
 				return k.worst
 			}
 		}
 		had, err := r.CompareEscrow(ctx)
 		if err == nil && !had {
-			k.note("WARN", "escrow "+name, "no escrow copy to compare: run escrow export")
+			k.note("WARN", "recovery kit "+name, "no recovery kit yet: run recovery-kit create")
 			continue
 		}
-		if !k.report("escrow "+name, "config and keys equal the escrow copy", err) && aborts(ctx, err) {
+		if !k.report("recovery kit "+name, "repo config and keys equal the last kit", err) && aborts(ctx, err) {
 			return k.worst
 		}
 	}

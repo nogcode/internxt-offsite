@@ -22,10 +22,10 @@ import (
 )
 
 // errDrill means a restored file differs from its unchanged source file.
-var errDrill = errors.New("drill: restored content differs from the source")
+var errDrill = errors.New("restored content differs from the source")
 
 // errEscrow means the remote config or keys differ from the escrow copy.
-var errEscrow = errors.New("drill: repo config or keys differ from the escrow copy")
+var errEscrow = errors.New("repo config or keys differ from the last recovery kit")
 
 // DrillResult is the drill of one set.
 type DrillResult struct {
@@ -52,10 +52,10 @@ func (r *Repo) Drill(ctx context.Context, sets []config.Set) ([]DrillResult, err
 	// a fixed name no set can take (set names have no dot), so a drill killed hard leaves at most one sample behind
 	scratch := filepath.Join(r.BaseDir, "restore", ".drill")
 	if err := os.RemoveAll(scratch); err != nil {
-		return nil, fmt.Errorf("drill: %w", err)
+		return nil, fmt.Errorf("restore-test: %w", err)
 	}
 	if err := os.MkdirAll(scratch, 0o700); err != nil {
-		return nil, fmt.Errorf("drill: %w", err)
+		return nil, fmt.Errorf("restore-test: %w", err)
 	}
 	defer os.RemoveAll(scratch)
 	var res []DrillResult
@@ -66,7 +66,7 @@ func (r *Repo) Drill(ctx context.Context, sets []config.Set) ([]DrillResult, err
 		}
 		d, err := r.drillSet(ctx, s, filepath.Join(scratch, s.Name))
 		if err != nil {
-			errs = append(errs, fmt.Errorf("drill set %s: %w", s.Name, err))
+			errs = append(errs, fmt.Errorf("restore-test set %s: %w", s.Name, err))
 			if ctx.Err() != nil || exitcode.Code(err) == exitcode.Transport {
 				break
 			}
@@ -195,7 +195,7 @@ func sampleFiles(ctx context.Context, roots [][2]string, n int, maxBytes int64) 
 			return nil
 		})
 		if err != nil {
-			return nil, fmt.Errorf("drill sample: %w", err)
+			return nil, fmt.Errorf("restore-test sample: %w", err)
 		}
 	}
 	rand.Shuffle(len(res), func(i, j int) { res[i], res[j] = res[j], res[i] }) //nolint:gosec // sampling, not security
@@ -218,14 +218,14 @@ func compareFile(src, restored string) (same, compared bool, err error) {
 		return false, false, nil
 	}
 	if err != nil {
-		return false, false, fmt.Errorf("drill: %w", err)
+		return false, false, fmt.Errorf("restore-test: %w", err)
 	}
 	sf, err := os.Lstat(src)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, false, nil
 	}
 	if err != nil {
-		return false, false, fmt.Errorf("drill: %w", err)
+		return false, false, fmt.Errorf("restore-test: %w", err)
 	}
 	if !sf.Mode().IsRegular() || sf.Size() != rf.Size() || !sf.ModTime().Equal(rf.ModTime()) {
 		return false, false, nil
@@ -245,12 +245,12 @@ func fileSum(path string) ([32]byte, error) {
 	var sum [32]byte
 	f, err := os.Open(path) //nolint:gosec // drill paths are built from the set and scratch dir
 	if err != nil {
-		return sum, fmt.Errorf("drill: %w", err)
+		return sum, fmt.Errorf("restore-test: %w", err)
 	}
 	defer f.Close()
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
-		return sum, fmt.Errorf("drill: %w", err)
+		return sum, fmt.Errorf("restore-test: %w", err)
 	}
 	copy(sum[:], h.Sum(nil))
 	return sum, nil
@@ -267,23 +267,23 @@ func (r *Repo) CompareEscrow(ctx context.Context) (bool, error) {
 	local := map[string][]byte{}
 	cfg, err := os.ReadFile(filepath.Join(dir, "config")) //nolint:gosec // path is built from base_dir
 	if err != nil {
-		return false, fmt.Errorf("escrow %s: %w", r.Name, err)
+		return false, fmt.Errorf("recovery kit %s: %w", r.Name, err)
 	}
 	local["config"] = cfg
 	keys, err := os.ReadDir(filepath.Join(dir, "keys"))
 	if err != nil {
-		return false, fmt.Errorf("escrow %s: %w", r.Name, err)
+		return false, fmt.Errorf("recovery kit %s: %w", r.Name, err)
 	}
 	for _, k := range keys {
 		b, err := os.ReadFile(filepath.Join(dir, "keys", k.Name())) //nolint:gosec // entry of the escrow dir
 		if err != nil {
-			return false, fmt.Errorf("escrow %s: %w", r.Name, err)
+			return false, fmt.Errorf("recovery kit %s: %w", r.Name, err)
 		}
 		local["keys/"+k.Name()] = b
 	}
 	ids, err := r.Engine.List(ctx, "keys")
 	if err != nil {
-		return false, fmt.Errorf("escrow %s: %w", r.Name, err)
+		return false, fmt.Errorf("recovery kit %s: %w", r.Name, err)
 	}
 	remote := []string{"config"}
 	for _, id := range ids {
@@ -293,13 +293,13 @@ func (r *Repo) CompareEscrow(ctx context.Context) (bool, error) {
 	for _, p := range remote {
 		want, ok := local[p]
 		if !ok {
-			diffs = append(diffs, p+" (not in escrow)")
+			diffs = append(diffs, p+" (not in the kit)")
 			continue
 		}
 		delete(local, p)
 		var got bytes.Buffer
 		if err := r.Rclone(ctx, nil, &got, "cat", r.Remote+"/"+p); err != nil {
-			return false, fmt.Errorf("escrow %s: %w", r.Name, err)
+			return false, fmt.Errorf("recovery kit %s: %w", r.Name, err)
 		}
 		if !bytes.Equal(got.Bytes(), want) {
 			diffs = append(diffs, p+" (differs)")

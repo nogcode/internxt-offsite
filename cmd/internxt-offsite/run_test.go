@@ -67,8 +67,8 @@ func TestWatch(t *testing.T) {
 	}{
 		{"healthy remote, success", "", 0, restic(200*time.Millisecond, nil), exitcode.OK, ""},
 		{"healthy remote, restic error kept", "", 0, restic(200*time.Millisecond, boom), exitcode.Fail, ""},
-		{"dead remote cancels restic", transportErr, 1, restic(time.Minute, nil), exitcode.Transport, "remote unreachable for 50ms (rclone lsjson: exit status 1), stopped restic"},
-		{"unclassified failure counts", "directory not found", 3, restic(time.Minute, nil), exitcode.Transport, "remote unreachable"},
+		{"dead remote cancels restic", transportErr, 1, restic(time.Minute, nil), exitcode.Transport, "the remote did not answer for 50ms (rclone lsjson: exit status 1), stopped restic"},
+		{"unclassified failure counts", "directory not found", 3, restic(time.Minute, nil), exitcode.Transport, "the remote did not answer"},
 		{"expired login cancels restic", authErr, 1, restic(time.Minute, nil), exitcode.Auth, "rclone config reconnect inxt:"},
 		{"dead remote, restic done first", transportErr, 1, restic(10*time.Millisecond, nil), exitcode.OK, ""},
 	}
@@ -171,7 +171,7 @@ func TestWatchdogAuthExit(t *testing.T) {
 			}
 			var b strings.Builder
 			e := &env{c: c, remote: transport.NewRemote(c), w: &b, report: &state.Report{}, probeEvery: 10 * time.Millisecond, downAfter: 50 * time.Millisecond}
-			if code := act(context.Background(), e); code != exitcode.Auth || !strings.Contains(b.String(), "watchdog: remote unreachable for 50ms (rclone lsjson: Internxt login failed: run \""+filepath.Join(base, "bin", "rclone")+" config reconnect inxt:\" with RCLONE_CONFIG="+filepath.Join(base, "secrets", "rclone.conf")+": ") {
+			if code := act(context.Background(), e); code != exitcode.Auth || !strings.Contains(b.String(), "connection: the remote did not answer for 50ms (rclone lsjson: Internxt login failed: run \""+filepath.Join(base, "bin", "rclone")+" config reconnect inxt:\" with RCLONE_CONFIG="+filepath.Join(base, "secrets", "rclone.conf")+": ") {
 				t.Errorf("code %d, want 14 from the watchdog; output:\n%s", code, b.String())
 			}
 		})
@@ -199,7 +199,7 @@ func TestRunPreflight(t *testing.T) {
 	e := &env{c: c, remote: fakeRemote(t, "", authErr, 1), w: &b, report: &state.Report{}}
 	code := runAction(context.Background(), e, c.Sets)
 	if code != exitcode.Auth || strings.Contains(b.String(), "set data") ||
-		!strings.HasPrefix(b.String(), "FAIL  remote: rclone lsjson: Internxt login failed: run \""+e.remote.Rclone+" config reconnect inxt:\" with RCLONE_CONFIG="+e.remote.Conf+": ") || len(e.report.Sets) != 0 {
+		!strings.HasPrefix(b.String(), "FAIL  connection: rclone lsjson: Internxt login failed: run \""+e.remote.Rclone+" config reconnect inxt:\" with RCLONE_CONFIG="+e.remote.Conf+": ") || len(e.report.Sets) != 0 {
 		t.Errorf("code %d, sets %+v, output:\n%s", code, e.report.Sets, b.String())
 	}
 }
@@ -430,9 +430,9 @@ func TestQuotaGate(t *testing.T) {
 	}
 }
 
-// TestTranchesCut: tranche 2 of 2 is cut mid-upload. At the window end the run
+// TestTranchesCut: batch 2 of 2 is cut mid-upload. At the window end the run
 // goes on without more tranches; on a signal it stops with ErrInterrupted. Either
-// way tranche 1 stays committed and the cut upload counts as orphans.
+// way batch 1 stays committed and the cut upload counts as orphans.
 func TestTranchesCut(t *testing.T) {
 	tests := []struct {
 		name           string
@@ -454,7 +454,7 @@ func TestTranchesCut(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			// tranche 1 (seed-partial) lands; tranche 2 reports progress and uploads until stopped
+			// batch 1 (seed-partial) lands; batch 2 reports progress and uploads until stopped
 			restic := `case "$*" in
 *--dry-run*) echo 'sized without need' >&2; exit 1 ;;
 *seed-partial*) echo '{"message_type":"summary","snapshot_id":"5ca1ab1e"}' ;;
@@ -489,7 +489,7 @@ esac
 			err = x.tranches(ctx, eng, s, &sets.Prepared{Paths: s.Paths})
 			st, serr := x.store.State(s.Name)
 			if !errors.Is(err, tt.wantErr) || serr != nil || st.K != 1 || st.N != 2 || st.OrphanBytes != 4096 || x.closed != tt.closed ||
-				strings.Contains(b.String(), "SEED  set big: tranche 2/2 paused, the upload window ended; the next run goes on (about 4096 bytes go up again)") != tt.closed {
+				strings.Contains(b.String(), "BATCH set big: batch 2/2 paused, the upload window ended; the next backup goes on (about 4096 bytes go up again)") != tt.closed {
 				t.Errorf("err %v, state %+v (%v), closed %v; output:\n%s", err, st, serr, x.closed, b.String())
 			}
 			// the report holds the cut tranche too; on a signal jobs adds the failure
@@ -509,7 +509,7 @@ func TestTranchesQuotaSize(t *testing.T) {
 		line  string
 	}{
 		"fits once measured": {10, 1, "OK    set big: snapshot 5ca1ab1e"},
-		"does not fit":       {20, 0, "SKIP  set big: tranche 1/1 (about 20 bytes) waits: it would fill the Internxt account to 90% (limit 85%, now 70 bytes of 100 bytes used)"},
+		"does not fit":       {20, 0, "SKIP  set big: batch 1/1 (about 20 bytes) waits: it would fill the remote to 90% (limit 85%, now 70 bytes of 100 bytes used)"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			base, src := t.TempDir(), t.TempDir()

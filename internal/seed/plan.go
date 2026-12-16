@@ -56,14 +56,14 @@ type node struct {
 // shortcut: oversized flat dirs are not split by file; split them if one ever stalls a seed for days.
 func Build(ctx context.Context, paths []string, target int64) (*Plan, error) {
 	if target <= 0 || len(paths) == 0 {
-		return nil, errors.New("seed plan: target and paths are required")
+		return nil, errors.New("initial backup plan: target and paths are required")
 	}
 	p := &Plan{Paths: slices.Clone(paths), Target: target, Created: time.Now().UTC()}
 	roots := make([]*node, len(paths))
 	for i, root := range paths {
 		n, err := scan(ctx, root)
 		if err != nil {
-			return nil, fmt.Errorf("seed plan: %w", err)
+			return nil, fmt.Errorf("initial backup plan: %w", err)
 		}
 		roots[i] = n
 		p.TotalBytes += n.bytes
@@ -191,7 +191,7 @@ func (p *Plan) Excludes(k int) ([]string, error) {
 			if fi, serr := os.Lstat(root); serr == nil && !fi.IsDir() {
 				continue // a file path has no entries
 			}
-			return nil, fmt.Errorf("seed excludes: %w", err)
+			return nil, fmt.Errorf("initial backup excludes: %w", err)
 		}
 		for _, e := range entries {
 			if d := filepath.Join(root, e.Name()); e.IsDir() && e.Name() != snapshot.Dir && !known[d] {

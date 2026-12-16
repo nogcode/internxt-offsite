@@ -37,7 +37,7 @@ func NewHealthchecks(path string) (*Healthchecks, error) {
 	}
 	urls, err := parseURLs(data)
 	if err != nil {
-		return nil, fmt.Errorf("notify ping_urls_file: %w", err)
+		return nil, fmt.Errorf("ping_urls_file: %w", err)
 	}
 	return &Healthchecks{urls: urls, client: &http.Client{}, timeout: pingTimeout, retries: pingRetries, backoff: pingBackoff}, nil
 }
@@ -130,19 +130,19 @@ func (h *Healthchecks) pingURL(check string) (string, error) {
 func readURLFile(path string) ([]byte, error) {
 	f, err := os.Open(path) //nolint:gosec // path is built from base_dir and ping_urls_file, which config keeps under secrets/
 	if err != nil {
-		return nil, fmt.Errorf("notify ping_urls_file: %w", err)
+		return nil, fmt.Errorf("ping_urls_file: %w", err)
 	}
 	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil {
-		return nil, fmt.Errorf("notify ping_urls_file: %w", err)
+		return nil, fmt.Errorf("ping_urls_file: %w", err)
 	}
 	if !fi.Mode().IsRegular() || fi.Mode().Perm()&^0o600 != 0 {
-		return nil, fmt.Errorf("notify ping_urls_file %s: must be a regular file with mode 0600, is %v", path, fi.Mode())
+		return nil, fmt.Errorf("ping_urls_file %s: must be a regular file with mode 0600, is %v", path, fi.Mode())
 	}
 	data, err := io.ReadAll(f)
 	if err != nil {
-		return nil, fmt.Errorf("notify ping_urls_file: %w", err)
+		return nil, fmt.Errorf("ping_urls_file: %w", err)
 	}
 	return data, nil
 }

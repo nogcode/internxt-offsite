@@ -31,9 +31,9 @@ func TestProgress(t *testing.T) {
 	e := &env{c: c, w: io.Discard}
 	ctx := context.Background()
 	e.session(ctx, "run", "", func(ctx context.Context, e *env) int {
-		advance := e.step("set big, tranche 1/2")
+		advance := e.step("set big, batch 1/2")
 		advance(1, 2) // under a minute: not written
-		if got := shown(); !strings.HasPrefix(got, "backup since ") || !strings.Contains(got, "|set big, tranche 1/2 (at ") {
+		if got := shown(); !strings.HasPrefix(got, "backup since ") || !strings.Contains(got, "|set big, batch 1/2 (at ") {
 			t.Errorf("step: %q", got)
 		}
 		e.prog.Updated = e.prog.Updated.Add(-100 * time.Second)
@@ -52,7 +52,7 @@ func TestProgress(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, err = acquire(c.General.BaseDir)
-		if exitcode.Code(err) != exitcode.Locked || !strings.Contains(err.Error(), "did nothing: backup since ") || !strings.Contains(err.Error(), "now: set big, tranche 1/2: 25% of 4.0 GiB") {
+		if exitcode.Code(err) != exitcode.Locked || !strings.Contains(err.Error(), "did nothing: backup since ") || !strings.Contains(err.Error(), "now: set big, batch 1/2: 25% of 4.0 GiB") {
 			t.Errorf("acquire: %v", err)
 		}
 		_ = lock.Close()

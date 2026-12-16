@@ -142,13 +142,13 @@ func TestCoverageWeeks(t *testing.T) {
 		now  time.Time
 		want int
 	}{
-		{"no attempts", 3, nil, day0, 0},
+		{"no attempts", 3, nil, day0, -1},
 		{"never passed counts from first attempt", 3, []entry{ent("m", 1, 3, day0, false)}, day0.Add(5 * week), 5},
 		{"all passed", 2, []entry{ent("m", 1, 2, day0, true), ent("m", 2, 2, day0.Add(week), true)}, day0.Add(3 * week), 3},
 		{"one missing", 2, []entry{ent("m", 1, 2, day0, true), ent("m", 1, 2, day0.Add(2*week), true)}, day0.Add(3 * week), 3},
 		{"latest pass counts", 1, []entry{ent("m", 1, 1, day0, true), ent("m", 1, 1, day0.Add(4*week), true)}, day0.Add(5 * week), 1},
 		{"failure does not count", 1, []entry{ent("m", 1, 1, day0, true), ent("m", 1, 1, day0.Add(4*week), false)}, day0.Add(5 * week), 5},
-		{"other repo and T ignored", 1, []entry{ent("x", 1, 1, day0, true), ent("m", 1, 2, day0, true)}, day0.Add(5 * week), 0},
+		{"other repo and T ignored", 1, []entry{ent("x", 1, 1, day0, true), ent("m", 1, 2, day0, true)}, day0.Add(5 * week), -1},
 		{"partial week floors", 1, []entry{ent("m", 1, 1, day0, true)}, day0.Add(week + 6*24*time.Hour), 1},
 	}
 	for _, tt := range tests {
@@ -403,12 +403,12 @@ func TestGreen(t *testing.T) {
 		do   func()
 		want string // substring of Green's error; "" for green
 	}{
-		{"nothing recorded", func() {}, "no structural check recorded"},
-		{"check passed", func() { _ = r.Check(ctx) }, "no read-data subset recorded"},
+		{"nothing recorded", func() {}, "no structure check yet: run verify"},
+		{"check passed", func() { _ = r.Check(ctx) }, "no reread yet: run verify"},
 		{"subset passed", func() { _, _ = r.Rotate(ctx, day0) }, ""},
-		{"check failed", func() { exit("1"); _ = r.Check(ctx) }, "the last structural check failed"},
+		{"check failed", func() { exit("1"); _ = r.Check(ctx) }, "the last structure check failed"},
 		{"check passed again", func() { exit("0"); _ = r.Check(ctx) }, ""},
-		{"subset failed", func() { exit("1"); _, _ = r.Rotate(ctx, day0.Add(week)) }, "the last read-data subset " + strconv.Itoa(subset(day0, 4)%4+1) + "/4 failed"},
+		{"subset failed", func() { exit("1"); _, _ = r.Rotate(ctx, day0.Add(week)) }, "the last reread " + strconv.Itoa(subset(day0, 4)%4+1) + "/4 failed"},
 		{"subset passed again", func() { exit("0"); _, _ = r.Rotate(ctx, day0.Add(2*week)) }, ""},
 		{"other repo failed", other, ""},
 	}
