@@ -662,7 +662,7 @@ retention = { daily = 30, weekly = 12, monthly = 6 }
 | Key | Note |
 |---|---|
 | `label` | required: the label every rotated disk carries |
-| `mount_point` | absolute, not `/`, not overlapping `base_dir` or a path of a disk set |
+| `mount_point` | absolute, not `/`, not overlapping `base_dir` or a set path |
 | `sets` | the `[[set]]`s copied to the disk. A `[[set]]` without `repo` goes only to the disk and must be listed here; the remote copy skips it |
 | `cloud_accounts` | `name:` or `name:folder`, remotes of `secrets/rclone-cloud.conf` |
 | `cloud_exclude` | rclone `--exclude` patterns, for every account |

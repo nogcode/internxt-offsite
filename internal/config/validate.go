@@ -275,12 +275,10 @@ func (v *checker) disk(c *Config) {
 	if m := d.MountPoint; !isAbs(m) || m == "/" {
 		v.add("disk.mount_point", "must be a full path like /mnt/offline, without \"..\" or a final \"/\", got %q", m)
 	} else {
-		// the tool writes under it: never into what it copies or into itself
+		// the tool writes under it, never into a source or itself; and the remote must not back up the mounted disk
 		taken := []string{c.General.BaseDir}
 		for _, s := range c.Sets {
-			if slices.Contains(d.Sets, s.Name) {
-				taken = append(taken, s.Paths...)
-			}
+			taken = append(taken, s.Paths...)
 		}
 		for _, p := range taken {
 			if Within(m, p) || Within(p, m) {

@@ -39,7 +39,7 @@ func TestValidate(t *testing.T) {
 		{"disk mount root", withDisk(func(c *Config) { c.Disk.MountPoint = "/" }), "disk.mount_point: must be a full path"},
 		{"disk mount in base", withDisk(func(c *Config) { c.Disk.MountPoint = "/srv/internxt-offsite/mnt" }), "disk.mount_point: \"/srv/internxt-offsite/mnt\" overlaps"},
 		{"disk mount in set", withDisk(func(c *Config) { c.Disk.MountPoint = "/srv/photos/mnt" }), "disk.mount_point"},
-		{"disk mount in other set", withDisk(func(c *Config) { c.Disk.MountPoint = "/srv/crit/mnt" }), ""},
+		{"disk mount in remote set", withDisk(func(c *Config) { c.Disk.MountPoint = "/srv/crit/mnt" }), "disk.mount_point"},
 		{"disk sets nested", withDisk(func(c *Config) {
 			c.Sets[1].Paths = []string{"/srv/photos/raw"}
 			c.Disk.Sets = append(c.Disk.Sets, "crit-extra")
