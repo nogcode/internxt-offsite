@@ -34,6 +34,14 @@ func TestRun(t *testing.T) {
 	if err := os.WriteFile(bad, []byte("[general]\nbogus = 1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// an error in one part of the config stops only the commands of that part
+	badDisk, badRemote := filepath.Join(dir, "bad-disk.toml"), filepath.Join(dir, "bad-remote.toml")
+	if err := os.WriteFile(badDisk, []byte(minimal+"[disk]\nbogus = 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(badRemote, []byte(strings.Replace(minimal, "offsite/restic-main", "/x", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	missing := filepath.Join(dir, "missing.toml")
 	tests := []struct {
 		args []string
@@ -52,6 +60,8 @@ func TestRun(t *testing.T) {
 		{[]string{"-c", missing, "config"}, exitcode.Fail},
 		{[]string{"-c", good, "recovery-kit", "create", "extra"}, exitcode.Usage},
 		{[]string{"--config", good, "recovery-kit", "test", "--identity", missing}, exitcode.Fail},
+		{[]string{"--config", badDisk, "recovery-kit", "test", "--identity", missing}, exitcode.Fail},
+		{[]string{"--config", badRemote, "recovery-kit", "test", "--identity", missing}, exitcode.Usage},
 		{[]string{"-c", good, "recovery-kit", "create", "--output", missing}, exitcode.Usage}, // no public keys
 		{[]string{"-c", good, "escrow", "export", "extra"}, exitcode.Usage},
 		{[]string{"-c", good, "escrow", "test"}, exitcode.Fail},

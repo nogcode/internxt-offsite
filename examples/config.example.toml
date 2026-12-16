@@ -55,3 +55,14 @@ ping_urls_file = "secrets/hc.url"
 [recovery_kit]
 # age1... or age1yubikey1... public keys; uncomment and fill in.
 # public_keys = ["age1yubikey1<key-1>", "age1yubikey1<key-2>"]
+
+# Optional: a second copy to rotated Btrfs disks that share a label. Delete the section for none.
+[disk]
+label = "offline"
+mount_point = "/mnt/offline"
+sets = ["photos"]  # sets copied to the disk; a [[set]] without repo goes only to the disk
+# cloud_accounts = ["<account>:", "<account2>:<folder>"]  # remotes of secrets/rclone-cloud.conf
+# cloud_exclude = ["/<private-folder>/**"]                # rclone --exclude, every account
+# schedule = "0 1 * * *"                  # empty: only "disk" by hand
+# ping_urls_file = "secrets/hc-disk.url"  # checks "disk" and "rotation"
+retention = { daily = 30, weekly = 12, monthly = 6 }

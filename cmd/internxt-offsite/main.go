@@ -45,6 +45,9 @@ commands:
   restore                browse the sets, their versions (snapshots) and folders, and restore a
                          file or folder into base_dir/restore after a confirmation (interactive)
   status                 what is running, last runs and their errors, initial backup, quota, checks
+  disk [--dry-run]       copy the sets and cloud accounts of [disk] to the rotated disk plugged in
+  eject                  unmount the disk once its copy ends, and power it off to pull it out
+  rclone <args>          run rclone with the cloud accounts' config (secrets/rclone-cloud.conf)
   recovery-kit create [-o, --output file] | test [-i, --identity file] [kit]
                          create the encrypted recovery kit (what you need to restore without this
                          NAS), or test that your key opens it
@@ -70,6 +73,10 @@ var commands = map[string]func(c *config.Config, args []string) error{
 	"status":       cmdStatus,
 	"recovery-kit": cmdEscrow,
 }
+
+// configPart is the part of the config a command needs besides the shared keys:
+// the remote part when not listed; run-due, status and doctor report each part themselves.
+var configPart = map[string]string{"disk": "disk", "eject": "disk", "rclone": "none", "run-due": "both", "status": "both", "doctor": "both"}
 
 // oldCommands are the names of 0.4.0 and older: crontabs and habits keep working.
 var oldCommands = map[string]string{"tick": "run-due", "run": "start", "drill": "restore-test", "escrow": "recovery-kit"}
@@ -136,11 +143,21 @@ func dispatch(path string, args []string) error {
 	if name == "config" {
 		return cmdConfig(path, args)
 	}
-	cmd, ok := commands[cmp.Or(oldCommands[name], name)]
+	name = cmp.Or(oldCommands[name], name)
+	cmd, ok := commands[name]
 	if !ok {
 		return usageError("unknown command %q", name)
 	}
 	c, err := config.Load(path)
+	if c != nil { // stop only on the errors of the parts the command needs
+		err = c.SharedErr
+		switch configPart[name] {
+		case "":
+			err = errors.Join(err, c.RemoteErr)
+		case "disk":
+			err = errors.Join(err, c.DiskErr)
+		}
+	}
 	if err != nil {
 		return &exitcode.Error{Code: exitcode.Usage, Err: err}
 	}
