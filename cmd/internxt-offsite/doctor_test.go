@@ -262,6 +262,15 @@ func TestDoctorReportsNotify(t *testing.T) {
 	if !strings.Contains(b.String(), "\nFAIL  notify: notify url_file: open ") {
 		t.Errorf("no notify line:\n%s", b.String())
 	}
+	if !strings.Contains(b.String(), "\nWARN  escrow: no recipients") {
+		t.Errorf("no escrow warning:\n%s", b.String())
+	}
+	c.Escrow.Recipients = []string{"age1yubikey1x"}
+	b.Reset()
+	_ = doctor(context.Background(), c, &b)
+	if strings.Contains(b.String(), "escrow") {
+		t.Errorf("escrow warning with recipients:\n%s", b.String())
+	}
 }
 
 // doctor runs nothing from a base_dir that fails checkTree.

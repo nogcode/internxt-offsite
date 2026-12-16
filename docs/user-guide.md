@@ -228,6 +228,7 @@ A shrink is reported once: the next run compares with this backup.
 | `secrets` | `secrets/` 0700, files owned by root no more open than 0600; requires `restic.pw` and the URL file |
 | `base_dir` | binaries, `etc/config.toml` and their directories writable only by root. If it fails, `restic`, `rclone` and `login` show `SKIP ... base_dir failed` (nothing in `bin/` is run), and every other command refuses with exit 1 before running anything |
 | `notify` | `OK    notify: healthchecks url_file valid`, and `WARN  notify: no <check> ping URL in url_file: that check is never pinged` for each check without a URL. A missing file, another mode, a non-https URL or no `daily` gives `FAIL` |
+| `escrow` | `WARN  escrow: no recipients, ...` while `escrow.recipients` is empty: no recovery kit can be exported (section 11) |
 | `rclone conf` | `OK    rclone conf: mode 0600, [inxt] type = internxt`. If it fails, `login` and `quota` show `SKIP ... rclone conf failed` |
 | `login` | `OK    login: inxt: lists`. If it fails: exit 14 (login rejected) or 10 (network), and `SKIP  repo <r>: login failed` |
 | `quota` | `OK    quota: X GiB used of Y GiB (N%)` (`rclone about`) |

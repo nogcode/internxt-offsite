@@ -75,6 +75,9 @@ func doctor(ctx context.Context, c *config.Config, w io.Writer) error {
 		k.note("WARN", "secrets", warn)
 	}
 	notifyChecks(k, c)
+	if len(c.Escrow.Recipients) == 0 {
+		k.note("WARN", "escrow", "no recipients, so no recovery kit: without restic.pw stored elsewhere, losing this NAS loses the backup (guide section 11)")
+	}
 
 	loginOK := false
 	if treeOK {
