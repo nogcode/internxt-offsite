@@ -49,7 +49,7 @@ func cmdRun(c *config.Config, args []string) error {
 	if err != nil {
 		return usageError("%s: %v", runUsage, err)
 	}
-	lock, err := schedule.Acquire(c.General.BaseDir)
+	lock, err := acquire(c.General.BaseDir)
 	if err != nil {
 		return err
 	}
@@ -69,7 +69,7 @@ func codeErr(action string, code int) error {
 	if code == exitcode.OK {
 		return nil
 	}
-	return &exitcode.Error{Code: code, Err: fmt.Errorf("%s: exit %d, see the FAIL lines", action, code)}
+	return &exitcode.Error{Code: code, Err: fmt.Errorf("%s: exit %d (%s); the FAIL lines say why", action, code, exitcode.Text(code))}
 }
 
 // runJob is one step of a run: an incremental at the committed tranche, or a set's seed extension.
@@ -103,7 +103,7 @@ func runAction(ctx context.Context, e *env, selected []config.Set) int {
 	// before the remote: a remote failure must not hide the drift alert
 	drift, err := sets.Drift(e.c)
 	for _, d := range drift {
-		x.fail(exitcode.Partial, "drift", fmt.Errorf("%s is not covered by any set or drift_ignore", d))
+		x.fail(exitcode.Partial, "drift", fmt.Errorf("%s is not backed up: add it to a set, or to drift_ignore if that is on purpose", d))
 	}
 	if err != nil {
 		x.fail(exitcode.Partial, "drift", err)
@@ -242,7 +242,7 @@ func (x *runState) quota(ctx context.Context, selected []config.Set) []config.Se
 		return selected
 	}
 	x.closed = true
-	x.fail(exitcode.Quota, "quota", fmt.Errorf("%d%% of the plan used: no new seed tranches", pct))
+	x.fail(exitcode.Quota, "quota", fmt.Errorf("%d%% of the Internxt account is used (limit %d%%): no new seed tranches; free up space or upgrade the plan", pct, quotaNoTranches))
 	if pct <= quotaFirstRepo || len(selected) == 0 {
 		return selected
 	}
@@ -252,7 +252,7 @@ func (x *runState) quota(ctx context.Context, selected []config.Set) []config.Se
 			keep = append(keep, s)
 			continue
 		}
-		fmt.Fprintf(x.w, "SKIP  set %s: quota above %d%%, only repo %s runs\n", s.Name, quotaFirstRepo, selected[0].Repo)
+		fmt.Fprintf(x.w, "SKIP  set %s: not backed up, over %d%% of the Internxt account is used: only the sets of repo %s go on\n", s.Name, quotaFirstRepo, selected[0].Repo)
 		x.report.Sets = append(x.report.Sets, state.SetReport{Name: s.Name, Status: "skip"})
 	}
 	return keep
@@ -284,7 +284,7 @@ func (x *runState) job(ctx context.Context, j runJob) error {
 		})
 	}
 	if x.closed || time.Until(x.window) <= 0 {
-		fmt.Fprintf(x.w, "SKIP  set %s: no seed tranches this run (window closed or quota gate)\n", j.set.Name)
+		fmt.Fprintf(x.w, "SKIP  set %s: no seed tranches in this run: its upload window is over or the Internxt account is almost full\n", j.set.Name)
 		x.closed = true
 		return nil
 	}
@@ -334,7 +334,7 @@ func (x *runState) tranches(ctx context.Context, eng *engine.Engine, s config.Se
 			x.step(fmt.Sprintf("set %s, sizing tranche %d/%d", s.Name, k, n))
 			up, err = x.store.Size(wctx, eng, s.Name, o)
 			if err != nil && windowEnded(err) {
-				fmt.Fprintf(x.w, "SEED  set %s: window ended while sizing tranche %d/%d; next run\n", s.Name, k, n)
+				fmt.Fprintf(x.w, "SEED  set %s: the upload window ended while measuring tranche %d/%d; the next run starts again\n", s.Name, k, n)
 				x.closed = true
 				return nil
 			}
@@ -343,19 +343,19 @@ func (x *runState) tranches(ctx context.Context, eng *engine.Engine, s config.Se
 			}
 		}
 		if pct := percent(u.Used+up, u.Limit); pct > quotaNoTranches {
-			fmt.Fprintf(x.w, "SKIP  set %s: quota %.1f of %.1f GiB used, tranche %d/%d of about %.1f GiB would reach %d%% (above %d%%); next run\n",
-				s.Name, transport.GiB(u.Used), transport.GiB(u.Limit), k, n, transport.GiB(up), pct, quotaNoTranches)
+			fmt.Fprintf(x.w, "SKIP  set %s: tranche %d/%d (about %s) waits: it would fill the Internxt account to %d%% (limit %d%%, now %s of %s used); free up space or upgrade the plan\n",
+				s.Name, k, n, size(up), pct, quotaNoTranches, size(u.Used), size(u.Limit))
 			x.closed = true
 			return nil
 		}
 		est, left := time.Duration(float64(up)/rate*float64(time.Second)), time.Until(x.window)
 		if !seed.Admit(est, left) {
-			fmt.Fprintf(x.w, "SEED  set %s: %s left in the window, too little to start tranche %d/%d; next run\n",
-				s.Name, max(left, 0).Round(time.Second), k, n)
+			fmt.Fprintf(x.w, "SEED  set %s: tranche %d/%d waits for the next run: only %s of the upload window left\n",
+				s.Name, k, n, short(max(left, 0)))
 			x.closed = true
 			return nil
 		}
-		fmt.Fprintf(x.w, "SEED  set %s: tranche %d/%d started, about %s\n", s.Name, k, n, est.Round(time.Second))
+		fmt.Fprintf(x.w, "SEED  set %s: tranche %d/%d started, about %s in %s\n", s.Name, k, n, size(up), short(est))
 		var last engine.Status
 		start := time.Now()
 		sum, err := x.backup(wctx, eng, s, o, func(st engine.Status) { last = st }, &state.Seed{K: k, N: n})
@@ -376,7 +376,7 @@ func (x *runState) tranches(ctx context.Context, eng *engine.Engine, s config.Se
 			lost, cerr := x.store.Cut(s.Name, last, rate)
 			x.warn("seed cut", cerr)
 			if windowEnded(err) {
-				fmt.Fprintf(x.w, "SEED  set %s: window ended in tranche %d/%d; about %d bytes to upload again\n", s.Name, k, n, lost)
+				fmt.Fprintf(x.w, "SEED  set %s: tranche %d/%d paused, the upload window ended; the next run goes on (about %s go up again)\n", s.Name, k, n, size(lost))
 				r := state.SetReport{Name: s.Name, Status: "cut", Seed: &state.Seed{K: k, N: n}, Seconds: time.Since(start).Seconds()}
 				if after, err := x.remote.Usage(ctx); err == nil && u.Limit > 0 { // restic gives no summary; 0: unknown
 					r.DataAdded = max(after.Used-u.Used, 0)
@@ -437,8 +437,8 @@ func (x *runState) backup(ctx context.Context, eng *engine.Engine, s config.Set,
 	if err != nil {
 		return sum, err
 	}
-	fmt.Fprintf(x.w, "OK    set %s: snapshot %s, %d new, %d changed files, %d bytes added%s\n",
-		s.Name, sum.SnapshotID, sum.FilesNew, sum.FilesChanged, sum.DataAddedPacked, tranche)
+	fmt.Fprintf(x.w, "OK    set %s: snapshot %s, %d new and %d changed files, %s uploaded%s\n",
+		s.Name, engine.ShortID(sum.SnapshotID), sum.FilesNew, sum.FilesChanged, size(sum.DataAddedPacked), tranche)
 	x.report.Sets = append(x.report.Sets, state.SetReport{
 		Name: s.Name, Status: "ok", Seed: sd,
 		DataAdded: sum.DataAddedPacked, Files: sum.TotalFilesProcessed, Seconds: time.Since(start).Seconds(),
@@ -455,7 +455,7 @@ func (x *runState) tripwire(ctx context.Context) {
 		x.note("WARN", "tripwire", err.Error())
 		code = exitcode.Fail
 	case res.Blocked:
-		x.note("WARN", "tripwire", fmt.Sprintf("forget and prune blocked: %s; investigate, then touch %s/state/tripwire.ack",
+		x.note("WARN", "tripwire", fmt.Sprintf("forget and prune are blocked: %s; find out why, then run: touch %s/state/tripwire.ack",
 			strings.Join(res.Reasons, "; "), x.c.General.BaseDir))
 		code = exitcode.Tripwire
 	case res.Incomplete != nil: // the WARN lines name the failed listing
@@ -489,7 +489,7 @@ func (x *runState) verify(ctx context.Context, selected []config.Set, spot, chec
 			}
 		}
 		if verify.Critical(err) {
-			x.note("CRIT", "repo "+repo, fmt.Sprintf("%d remote file(s) do not match their sha256 name", len(rb.Mismatches)))
+			x.note("CRIT", "repo "+repo, fmt.Sprintf(damagedMsg, len(rb.Mismatches)))
 		}
 		if err != nil && rb == nil && recount {
 			x.warn("repo "+repo+" read-back", err)
@@ -502,7 +502,7 @@ func (x *runState) verify(ctx context.Context, selected []config.Set, spot, chec
 			}
 			continue
 		}
-		x.note("OK", "repo "+repo+" read-back", fmt.Sprintf("%d packs and %d index/snapshot files match, %d packs unverified", rb.Packs, rb.Meta, rb.Unverified)+readBackNote(rb, spot))
+		x.note("OK", "repo "+repo+" read-back", fmt.Sprintf(readBackMsg, rb.Packs, size(rb.Bytes), rb.Meta, rb.Unverified)+readBackNote(rb, spot))
 		if !seeded || !check {
 			continue // the structural check starts once the seed is complete
 		}
@@ -539,9 +539,28 @@ func worse(a, b int) int {
 	return max(a, b)
 }
 
+// size prints bytes for people.
+func size(n int64) string {
+	switch {
+	case n >= 1<<30:
+		return fmt.Sprintf("%.1f GiB", transport.GiB(n))
+	case n >= 1<<20:
+		return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20))
+	}
+	return fmt.Sprintf("%d bytes", n)
+}
+
+// short prints a duration to the minute, or to the second below one.
+func short(d time.Duration) string {
+	if d < time.Minute {
+		return d.Round(time.Second).String()
+	}
+	return strings.TrimSuffix(d.Round(time.Minute).String(), "0s")
+}
+
 func (x *runState) skip(rest []config.Set) {
 	for _, s := range rest {
-		fmt.Fprintf(x.w, "SKIP  set %s: run aborted\n", s.Name)
+		fmt.Fprintf(x.w, "SKIP  set %s: not backed up, the run stopped at the failure above\n", s.Name)
 		x.report.Sets = append(x.report.Sets, state.SetReport{Name: s.Name, Status: "skip"})
 	}
 }

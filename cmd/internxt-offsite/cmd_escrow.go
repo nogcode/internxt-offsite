@@ -10,7 +10,6 @@ import (
 
 	"github.com/nogcode/internxt-offsite/internal/config"
 	"github.com/nogcode/internxt-offsite/internal/escrow"
-	"github.com/nogcode/internxt-offsite/internal/schedule"
 )
 
 const escrowUsage = "usage: escrow export [-o kit.tar.age] | escrow test [-i identity-file] [kit.tar.age]"
@@ -44,7 +43,7 @@ func escrowExport(ctx context.Context, c *config.Config, out string) error {
 		return usageError("escrow export: escrow.recipients is empty (add them with config)")
 	}
 	// the repo config and keys/* are read with rclone under the run lock, like every other remote access
-	lock, err := schedule.Acquire(c.General.BaseDir)
+	lock, err := acquire(c.General.BaseDir)
 	if err != nil {
 		return err
 	}

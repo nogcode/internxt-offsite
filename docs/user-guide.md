@@ -263,16 +263,16 @@ nohup $BASE/bin/internxt-offsite run > "$BASE/logs/first-run.txt" 2>&1 &
 
 | Line | Means |
 |---|---|
-| `SEED  set X: tranche k/N started, about T` | tranche k of N starts |
-| `OK    set X: snapshot ID, ..., tranche k/N` | tranche uploaded, with snapshot |
-| `SEED  set X: R left in the window, too little to start tranche k/N; next run` | under 30 min left; continues on the next run |
-| `SEED  set X: window ended in tranche k/N; about B bytes to upload again` | cut at 03:30; the next run goes on with it and uploads B bytes again |
-| `SKIP  set X: no seed tranches this run (window closed or quota gate)` | no tranches this run |
-| `FAIL  quota: P% of the plan used: no new seed tranches` | quota above 85 % (exit 12) |
-| `SKIP  set X: quota U of L GiB used, tranche k/N of about T GiB would reach P% (above 85%); next run` | the tranche would go past 85 %; continues on the next run |
+| `SEED  set X: tranche k/N started, about S in T` | tranche k of N starts: at most S to upload, in about T |
+| `OK    set X: snapshot ID, N new and M changed files, S uploaded, tranche k/N` | tranche uploaded, with snapshot |
+| `SEED  set X: tranche k/N waits for the next run: only T of the upload window left` | under 30 min left; continues on the next run |
+| `SEED  set X: tranche k/N paused, the upload window ended; the next run goes on (about S go up again)` | cut at 03:30; the next run goes on with it |
+| `SKIP  set X: no seed tranches in this run: ...` | the window is over, or the quota is above 85 % |
+| `FAIL  quota: P% of the Internxt account is used (limit 85%): no new seed tranches; ...` | exit 12 |
+| `SKIP  set X: tranche k/N (about S) waits: it would fill the Internxt account to P% ...` | the tranche would go past 85 %; the next run tries again |
 | `OK    repo R read-back: ... packs unverified` | read-back of what was uploaded |
-| `...; spot check, the rest waits for the seed uploads to end` | while a set seeds, only 8 packs of the last day's uploads are read back |
-| `...; the window ended, the rest waits for the next run` | the read-back stopped at 03:30 and goes on in the next run |
+| `...; only a sample, the rest is read once the seed is uploaded` | while a set seeds, only 8 packs of the last day's uploads are read back |
+| `...; out of time, the next run goes on with the rest` | the read-back stopped at 03:30 |
 
 ### 4.5 How the seed progresses
 
@@ -315,7 +315,7 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /srv/internxt-
 
 - Check `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin command -v btrfs`, and `docker` if your hooks use it.
 - `logs/tick.log` keeps the `FAIL`, `CRIT` and `ALERT` lines, each with its local date and time; it does not rotate. A `tick` with nothing to do neither writes nor pings and exits with 0.
-- With another action in progress it exits with 0 and logs nothing; at a terminal it prints `SKIP  tick: another run holds the lock`.
+- With another action in progress it exits with 0 and logs nothing; at a terminal it prints `SKIP  tick: another task is still running, ...` with what is running.
 - The tick also keeps the Internxt session alive (12.2).
 
 | Action | When (`[schedule]` defaults) | What it does |
@@ -377,7 +377,7 @@ seed https://hc-ping.com/<uuid>
 | 2 | Usage error or invalid configuration | `config`; `-h`; `forget --force` without a terminal (10.2) |
 | 3 | Partial: some set failed (unreadable source, drift, sanity, hook, restic 3) | the set's `FAIL` line; fix it and `run <set>` |
 | 10 | Transport: network, 429 or 5xx after retries, watchdog | `tick` retries; if the 429s repeat, `bandwidth.connections = 2` |
-| 11 | Locked: another action holds the lock, or restic reports a lock | wait; `status` |
+| 11 | Locked: another task is running (the message says which and how far it is), or restic reports a lock | wait; `status` |
 | 12 | Quota above 85 %: no new tranches | review the quota; do not force anything |
 | 13 | Tripwire: deletes blocked | section 8 |
 | 14 | Login rejected (401, expired session, 2FA), or `status 402` | 401: reconnect (12.2). 402: the plan or the account has no rclone access; a reconnect does not help |
@@ -430,7 +430,7 @@ in `logs/tick.log`; `/13` on the `tripwire` check; `FAIL  tripwire: deletes bloc
 
 | Verification | When | What it checks | Correct output |
 |---|---|---|---|
-| read-back | every `run` (seed: a spot check, then everything once the uploads end) | sha256 of each new pack against its name | `OK    repo R read-back: N packs and M index/snapshot files match, K packs unverified` |
+| read-back | every `run` (seed: a spot check, then everything once the uploads end) | sha256 of each new pack against its name | `OK    repo R read-back: N packs (S) and M index/snapshot files downloaded and intact, K packs unverified` |
 | check | every `run` after the seed; every `verify` | restic structure | `OK    repo R check: structure consistent` |
 | weekly verify | Sundays 06:00 | read-back, check and subset `n/T` | `read-data n/T: passed, coverage age X of T weeks` |
 | drill | `maintenance` or by hand | restores a sample to `restore/` and compares it with the source | `OK    drill set X: ... N files equal the source` |
@@ -540,7 +540,7 @@ password and the 2FA, which you keep elsewhere.
 `status` starts with what is running: the action, its step and, for a backup or a read-back, the
 percentage, the speed over the last 10 minutes and when it would end at that speed, renewed every
 minute (a backup's percentage also counts what it only compares). Then it shows the last run and the code of each action, the latest reports
-with their error, the seed per set, the orphaned budget, the quota (`rclone about`; if the
+with their error, the seed per set, what cut uploads left over, the quota (`rclone about`; if the
 probe fails, `live probe failed: <reason>`), verification coverage, unverified packs
 and the tripwire. Reports live in `logs/runs/` (last 200).
 

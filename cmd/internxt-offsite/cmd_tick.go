@@ -45,10 +45,10 @@ func cmdTick(c *config.Config, args []string) error {
 		return usageError("usage: tick")
 	}
 	// the run lock is shared with run and the manual actions: no overlap, and a busy lock just waits for the next tick
-	lock, err := schedule.Acquire(c.General.BaseDir)
+	lock, err := acquire(c.General.BaseDir)
 	if exitcode.Code(err) == exitcode.Locked {
 		if term.IsTerminal(int(os.Stdout.Fd())) { //nolint:gosec // fd fits int
-			fmt.Fprintln(os.Stdout, "SKIP  tick: another run holds the lock") // in tick.log, a line every 15 min of a long run
+			fmt.Fprintln(os.Stdout, "SKIP  tick:", err) // in tick.log, a line every 15 min of a long run
 		}
 		return nil
 	}
@@ -118,7 +118,11 @@ func tick(ctx context.Context, c *config.Config, w io.Writer, now time.Time) err
 		cc.Bandwidth.Connections = a.Connections
 		e.c = &cc
 		act := tickActions[a.Name]
-		fmt.Fprintf(w, "TICK  %s: start (%d connections, retry %v)\n", a.Name, a.Connections, a.Retry)
+		why := "scheduled"
+		if a.Retry {
+			why = "another try after the last failure"
+		}
+		fmt.Fprintf(w, "TICK  %s: start, %s, %d connections\n", a.Name, why, a.Connections)
 		start := clock()
 		code := e.session(ctx, a.Name, act.check, act.fn)
 		if start.Before(notBefore) {

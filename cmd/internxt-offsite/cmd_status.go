@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nogcode/internxt-offsite/internal/config"
+	"github.com/nogcode/internxt-offsite/internal/exitcode"
 	"github.com/nogcode/internxt-offsite/internal/schedule"
 	"github.com/nogcode/internxt-offsite/internal/seed"
 	"github.com/nogcode/internxt-offsite/internal/state"
@@ -41,15 +43,13 @@ func cmdStatus(c *config.Config, args []string) error {
 func status(ctx context.Context, c *config.Config, w io.Writer) error {
 	base := c.General.BaseDir
 	now := time.Now()
-	when := func(t time.Time) string {
-		if t.IsZero() {
-			return "never"
-		}
-		return t.Local().Format("2006-01-02 15:04")
-	}
-
-	if err := printProgress(w, base, when); err != nil {
+	action, step, err := running(base)
+	if err != nil {
 		return err
+	}
+	fmt.Fprintln(w, "running:", cmp.Or(action, "nothing"))
+	if step != "" {
+		fmt.Fprintln(w, " ", step)
 	}
 	st, err := schedule.Load(base)
 	if err != nil {
@@ -62,9 +62,9 @@ func status(ctx context.Context, c *config.Config, w io.Writer) error {
 		switch {
 		case s.LastStart.IsZero():
 		case s.LastFinish.Before(s.LastStart): // the seed's nested verify is recorded as started at the window end
-			line = fmt.Sprintf("  %-12s last %s, exit %d, covers slots until %s", a, when(s.LastFinish), s.LastResult, when(s.LastStart))
+			line = fmt.Sprintf("  %-12s last %s, exit %d (%s), covers slots until %s", a, when(s.LastFinish), s.LastResult, exitcode.Text(s.LastResult), when(s.LastStart))
 		default:
-			line += fmt.Sprintf(", %s, exit %d", s.LastFinish.Sub(s.LastStart).Round(time.Second), s.LastResult)
+			line += fmt.Sprintf(", %s, exit %d (%s)", s.LastFinish.Sub(s.LastStart).Round(time.Second), s.LastResult, exitcode.Text(s.LastResult))
 		}
 		if !s.NextRetry.IsZero() {
 			line += fmt.Sprintf(", retry at %s with %d connection(s)", when(s.NextRetry), s.RetryConnections)
@@ -79,7 +79,7 @@ func status(ctx context.Context, c *config.Config, w io.Writer) error {
 	fmt.Fprintln(w, "last reports:")
 	for _, a := range slices.Sorted(maps.Keys(reports.byAction)) {
 		r := reports.byAction[a]
-		fmt.Fprintf(w, "  %-12s %s, exit %d\n", a, when(r.End), r.ExitCode)
+		fmt.Fprintf(w, "  %-12s %s, exit %d (%s)\n", a, when(r.End), r.ExitCode, exitcode.Text(r.ExitCode))
 		if r.ExitCode != 0 && r.Error != "" { // a scheduled tick's FAIL lines live only here
 			for l := range strings.SplitSeq(r.Error, "\n") {
 				fmt.Fprintf(w, "    %s\n", l)
@@ -98,14 +98,14 @@ func status(ctx context.Context, c *config.Config, w io.Writer) error {
 		orphans += ss.OrphanBytes
 		switch {
 		case ss.N == 0:
-			fmt.Fprintf(w, "  set %-10s not planned\n", s.Name)
+			fmt.Fprintf(w, "  set %-10s not started\n", s.Name)
 		case ss.K >= ss.N:
 			fmt.Fprintf(w, "  set %-10s seed-complete (%d/%d)\n", s.Name, ss.K, ss.N)
 		default:
-			fmt.Fprintf(w, "  set %-10s tranche %d/%d landed\n", s.Name, ss.K, ss.N)
+			fmt.Fprintf(w, "  set %-10s %d of %d tranches uploaded\n", s.Name, ss.K, ss.N)
 		}
 	}
-	fmt.Fprintf(w, "  orphan budget: %.1f GiB estimated in cut tranches (freed by the first prune)\n", transport.GiB(orphans))
+	fmt.Fprintf(w, "  left over from cut uploads: about %.1f GiB (the first prune frees it)\n", transport.GiB(orphans))
 
 	// shortcut: quota from a live rclone about or the newest report; add a cached probe if status must work offline with fresh numbers.
 	u, err := newRemote(c).Usage(ctx)

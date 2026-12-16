@@ -27,7 +27,7 @@ func cmdVerify(c *config.Config, args []string) error {
 // manualAction runs one action from its command: under the run lock, after the
 // preflight and with the remote watched, through env.session (run report, no pings).
 func manualAction(c *config.Config, name string, fn func(context.Context, *env) int) error {
-	lock, err := schedule.Acquire(c.General.BaseDir)
+	lock, err := acquire(c.General.BaseDir)
 	if err != nil {
 		return err
 	}
@@ -90,11 +90,11 @@ func verifyRepo(ctx context.Context, e *env, k *checks, note func(string, string
 		addReadBack(vr, rb)
 	}
 	if verify.Critical(err) {
-		k.note("CRIT", "repo "+name, fmt.Sprintf("%d remote file(s) do not match their sha256 name: %s", len(rb.Mismatches), strings.Join(rb.Mismatches, ", ")))
+		k.note("CRIT", "repo "+name, fmt.Sprintf(damagedMsg+": %s", len(rb.Mismatches), strings.Join(rb.Mismatches, ", ")))
 	}
 	detail := ""
 	if rb != nil {
-		detail = fmt.Sprintf("%d packs (%d bytes) and %d index/snapshot files match, %d packs unverified", rb.Packs, rb.Bytes, rb.Meta, rb.Unverified) + readBackNote(rb, spot)
+		detail = fmt.Sprintf(readBackMsg, rb.Packs, size(rb.Bytes), rb.Meta, rb.Unverified) + readBackNote(rb, spot)
 	}
 	if !note("repo "+name+" read-back", detail, err) {
 		return false
@@ -131,13 +131,18 @@ func readBack(ctx context.Context, e *env, r *verify.Repo, now time.Time, spot b
 	return rb, seeded, err
 }
 
+const (
+	readBackMsg = "%d packs (%s) and %d index/snapshot files downloaded and intact, %d packs unverified"
+	damagedMsg  = "%d file(s) in Internxt are damaged (they do not match their sha256 name); do not run forget or prune (guide section 9)"
+)
+
 // readBackNote says why a read-back left packs unread on purpose.
 func readBackNote(rb *verify.ReadBackResult, spot bool) string {
 	switch {
 	case rb.Cut:
-		return "; the window ended, the rest waits for the next run"
+		return "; out of time, the next run goes on with the rest"
 	case spot && rb.Unverified > 0:
-		return "; spot check, the rest waits for the seed uploads to end"
+		return "; only a sample, the rest is read once the seed is uploaded"
 	}
 	return ""
 }

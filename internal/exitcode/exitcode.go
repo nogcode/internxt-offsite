@@ -15,6 +15,29 @@ const (
 	Auth      = 14 // login rejected (401: rclone config reconnect inxt:) or no rclone access in the plan (402)
 )
 
+// Text says in a few words what code means, for output people read.
+func Text(code int) string {
+	switch code {
+	case OK:
+		return "OK"
+	case Usage:
+		return "wrong command or config"
+	case Partial:
+		return "part of it failed"
+	case Transport:
+		return "no connection to Internxt"
+	case Locked:
+		return "another task was using the backup"
+	case Quota:
+		return "the Internxt account is almost full"
+	case Tripwire:
+		return "deletes are blocked"
+	case Auth:
+		return "Internxt rejected the login"
+	}
+	return "error"
+}
+
 // Error carries the exit code an error should end the process with.
 type Error struct {
 	Code int

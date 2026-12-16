@@ -3,12 +3,13 @@ package main
 import (
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"syscall"
 	"time"
 
+	"github.com/nogcode/internxt-offsite/internal/exitcode"
+	"github.com/nogcode/internxt-offsite/internal/schedule"
 	"github.com/nogcode/internxt-offsite/internal/state"
 	"github.com/nogcode/internxt-offsite/internal/transport"
 )
@@ -66,28 +67,55 @@ func (e *env) step(name string) func(done, total int64) {
 	}
 }
 
-// printProgress is the first part of status.
+// running describes the action under way, e.g. "backup since 2026-12-16 04:30",
+// and its current step; both are "" when nothing runs.
 // shortcut: a killed run's PID may belong to another process after a reboot; compare start times if that ever misleads.
-func printProgress(w io.Writer, base string, when func(time.Time) string) error {
+func running(base string) (action, step string, err error) {
 	var p progress
 	if err := state.Read(progressPath(base), &p); err != nil {
-		return err
+		return "", "", err
 	}
 	if p.PID <= 0 || errors.Is(syscall.Kill(p.PID, 0), syscall.ESRCH) {
-		fmt.Fprintln(w, "running: nothing")
-		return nil
+		return "", "", nil
 	}
-	fmt.Fprintf(w, "running: %s since %s\n", p.Action, when(p.Start))
+	if p.Action == schedule.Run {
+		p.Action = "backup"
+	}
+	action = p.Action + " since " + when(p.Start)
 	if p.Step == "" {
-		return nil
+		return action, "", nil
 	}
-	line := "  " + p.Step
+	line := p.Step
 	if p.Total > 0 {
 		line += fmt.Sprintf(": %d%% of %.1f GiB, %.1f MB/s", percent(p.Done, p.Total), transport.GiB(p.Total), p.Rate/1e6)
 		if left := p.Total - p.Done; p.Rate > 0 && left > 0 {
 			line += ", done about " + when(p.Updated.Add(time.Duration(float64(left)/p.Rate*float64(time.Second))))
 		}
 	}
-	fmt.Fprintf(w, "%s (at %s)\n", line, when(p.Updated))
-	return nil
+	return action, fmt.Sprintf("%s (at %s)", line, when(p.Updated)), nil
+}
+
+// when prints a time for the operator.
+func when(t time.Time) string {
+	if t.IsZero() {
+		return "never"
+	}
+	return t.Local().Format("2006-01-02 15:04")
+}
+
+// acquire takes the run lock; when another task holds it, the error says which one.
+func acquire(base string) (*schedule.Lock, error) {
+	lock, err := schedule.Acquire(base)
+	if exitcode.Code(err) != exitcode.Locked {
+		return lock, err
+	}
+	action, step, perr := running(base)
+	if perr != nil || action == "" { // restore and escrow keep no progress
+		return nil, err
+	}
+	if step != "" {
+		step = "\n  now: " + step
+	}
+	return nil, &exitcode.Error{Code: exitcode.Locked, Err: fmt.Errorf(
+		"another task is still running, so this one did nothing: %s%s\n  try again when it ends; \"status\" shows its progress", action, step)}
 }

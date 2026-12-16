@@ -56,13 +56,13 @@ func TestStatus(t *testing.T) {
 	out := b.String()
 	for _, want := range []string{
 		"run          last never",
-		"verify       last " + t0.Local().Format("2006-01-02 15:04") + ", exit 0, covers slots until " + t0.Add(14*time.Hour).Local().Format("2006-01-02 15:04") + "\n",
+		"verify       last " + t0.Local().Format("2006-01-02 15:04") + ", exit 0 (OK), covers slots until " + t0.Add(14*time.Hour).Local().Format("2006-01-02 15:04") + "\n",
 		"run          2026-10-01", ", exit 3", // newest run report
-		"exit 3\n    set data: hook failed\n    drift: /x is not covered\n", // and why
+		"exit 3 (part of it failed)\n    set data: hook failed\n    drift: /x is not covered\n", // and why
 		"set crit       seed-complete (3/3)",
-		"set main       tranche 1/4 landed",
-		"set new        not planned",
-		"orphan budget: 1.0 GiB",
+		"set main       1 of 4 tranches uploaded",
+		"set new        not started",
+		"left over from cut uploads: about 1.0 GiB",
 		"quota: 2.0 of 10.0 GiB used (20%)", "live probe failed: rclone about: ", // fallback to the newest report with quota, and why
 		"repo crit      coverage age 0 of 52 weeks",
 		"unverified packs: 4", "(1 mismatches)",
@@ -161,7 +161,7 @@ func TestVerifyRecount(t *testing.T) {
 	}{
 		"listed": {
 			`echo '[{"Path":"ab/` + id + `","Size":1,"ModTime":"` + time.Now().UTC().Format(time.RFC3339) + `"}]'`,
-			"OK    repo main read-back: 0 packs and 0 index/snapshot files match, 1 packs unverified; the window ended",
+			"OK    repo main read-back: 0 packs (0 bytes) and 0 index/snapshot files downloaded and intact, 1 packs unverified; out of time",
 			state.VerifyReport{ReadBack: 8, Mismatches: 1, Unverified: 1},
 		},
 		"listing failed": {"echo 'connection refused' >&2; exit 1", "WARN  repo main read-back: list packs of main", prev},

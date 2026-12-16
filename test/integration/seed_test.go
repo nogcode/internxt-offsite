@@ -197,7 +197,7 @@ func TestSeed(t *testing.T) {
 	code, out = seedTick(t, x, "tranche 3/4 started", func() { engFault(t, base, "lsjson", faultTransport) })
 	x.env = env
 	engFault(t, base, "lsjson", "")
-	runExpect(t, "tick with the remote down", code, out, 10, "TICK  run: start (4 connections, retry false)", "OK    set big: snapshot", "tranche 2/4", "watchdog: remote unreachable")
+	runExpect(t, "tick with the remote down", code, out, 10, "TICK  run: start, scheduled, 4 connections", "OK    set big: snapshot", "tranche 2/4", "watchdog: remote unreachable")
 	if d := time.Since(start); d > 4*time.Minute {
 		t.Fatalf("watchdog took %s", d)
 	}
@@ -214,14 +214,14 @@ func TestSeed(t *testing.T) {
 	seedRun(t, base, func(a *schedule.ActionState) { a.NextRetry = time.Now().Add(-time.Minute) })
 	code, out = seedTick(t, x, "tranche 3/4 started", func() {
 		time.Sleep(2 * time.Second)
-		if code, out := x.run("status"); code != 0 || !strings.Contains(out, "running: run since ") || !strings.Contains(out, "\n  set big, tranche 3/4") {
+		if code, out := x.run("status"); code != 0 || !strings.Contains(out, "running: backup since ") || !strings.Contains(out, "\n  set big, tranche 3/4") {
 			t.Errorf("status during tranche 3: exit %d\n%s", code, out)
 		}
 		engFault(t, base, "lsjson", faultTransport)
 		time.Sleep(3 * time.Second)
 		engFault(t, base, "lsjson", "")
 	})
-	runExpect(t, "retry tick with a network hang", code, out, 0, "TICK  run: start (3 connections, retry true)", "tranche 3/4", "tranche 4/4")
+	runExpect(t, "retry tick with a network hang", code, out, 0, "TICK  run: start, another try after the last failure, 3 connections", "tranche 3/4", "tranche 4/4")
 	if st := seedState(t, base); st.K != 4 || st.N != 4 {
 		t.Fatalf("after the retry: %+v, want 4 of 4", st)
 	}
@@ -275,7 +275,7 @@ func TestSeedQuota(t *testing.T) {
 	engFault(t, base, "about", about(70)) // 70 MiB of 100 + a 6 MiB tranche: admitted
 	seedSchedule(t, base)
 	code, out = seedTick(t, x, "tranche 1/4 started", func() { engFault(t, base, "about", about(80)) }) // 80 + 6: above 85 %
-	runExpect(t, "tick", code, out, 0, "tranche 1/4", "SKIP  set big: quota 0.1 of 0.1 GiB used, tranche 2/4 of about 0.0 GiB would reach 86% (above 85%); next run")
+	runExpect(t, "tick", code, out, 0, "tranche 1/4", "SKIP  set big: tranche 2/4 (about 6.0 MiB) waits: it would fill the Internxt account to 86% (limit 85%, now 80.0 MiB of 100.0 MiB used)")
 	if strings.Contains(out, "tranche 2/4 started") {
 		t.Fatalf("tranche 2 admitted above the quota\n%s", out)
 	}
@@ -298,7 +298,7 @@ func TestSeedCutCount(t *testing.T) {
 	about := func(used int) string { return fmt.Sprintf("out\n{\"total\":%d,\"used\":%d}\n", 100<<20, used<<20) }
 	engFault(t, base, "about", about(80)) // 80 MiB of 100 + the 6 MiB tranche: planned, not started
 	code, out = x.run("run")
-	runExpect(t, "run that plans", code, out, 0, "tranche 1/1 of about")
+	runExpect(t, "run that plans", code, out, 0, "tranche 1/1 (about 6.0 MiB) waits")
 	engFault(t, base, "about", about(0))
 	engWriteTree(t, dir, map[string]int{"big": 24 << 20}) // the plan keeps its 6 s estimate; the upload takes 30 s
 
@@ -310,7 +310,7 @@ func TestSeedCutCount(t *testing.T) {
 		fmt.Sprintf(`run = "%d %d %d %d *"`, next.Minute(), next.Hour(), next.Day(), int(next.Month())), 1), 0o600)
 	time.Sleep(time.Until(end) - lead)
 	code, out = x.run("run")
-	runExpect(t, "run cut by the window", code, out, 0, "window ended in tranche 1/1", "the window ended, the rest waits for the next run")
+	runExpect(t, "run cut by the window", code, out, 0, "tranche 1/1 paused, the upload window ended", "out of time, the next run goes on with the rest")
 
 	code, out = x.run("status")
 	if code != 0 || !regexp.MustCompile(`unverified packs: [1-9][0-9]* at`).MatchString(out) {

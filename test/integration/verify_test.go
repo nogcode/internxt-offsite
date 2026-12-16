@@ -135,7 +135,7 @@ func TestVerifyCLI(t *testing.T) {
 	runWrite(t, flip, string(flipped), 0o600)
 
 	code, out := x.run("verify")
-	runExpect(t, "verify with corrupted packs", code, out, 1, "CRIT  repo crit: 2 remote file(s)",
+	runExpect(t, "verify with corrupted packs", code, out, 1, "CRIT  repo crit: 2 file(s) in Internxt are damaged",
 		filepath.Base(trunc), filepath.Base(flip))
 	verified := filepath.Join(base, "state", "verified-packs-crit.txt")
 	b, err := os.ReadFile(verified)
@@ -214,14 +214,14 @@ func TestVerifySpotWhileSeeding(t *testing.T) {
 	}
 
 	code, out := x.run("verify")
-	runExpect(t, "verify while new seeds", code, out, 0, "OK    repo crit read-back: 8 packs", "spot check, the rest waits for the seed uploads to end")
+	runExpect(t, "verify while new seeds", code, out, 0, "OK    repo crit read-back: 8 packs", "only a sample, the rest is read once the seed is uploaded")
 	if strings.Contains(out, " 0 packs unverified") {
 		t.Fatalf("verify while new seeds read everything back:\n%s", out)
 	}
 	runWrite(t, filepath.Join(base, "state", "seed", "new.json"), `{"k":1,"n":1}`, 0o600)
 	code, out = x.run("verify")
 	runExpect(t, "verify after new seeded", code, out, 0, "OK    repo crit read-back", " 0 packs unverified")
-	if strings.Contains(out, "spot check") {
+	if strings.Contains(out, "only a sample") {
 		t.Fatalf("verify after the seed still spot checks:\n%s", out)
 	}
 }

@@ -489,7 +489,7 @@ esac
 			err = x.tranches(ctx, eng, s, &sets.Prepared{Paths: s.Paths})
 			st, serr := x.store.State(s.Name)
 			if !errors.Is(err, tt.wantErr) || serr != nil || st.K != 1 || st.N != 2 || st.OrphanBytes != 4096 || x.closed != tt.closed ||
-				strings.Contains(b.String(), "SEED  set big: window ended in tranche 2/2; about 4096 bytes to upload again") != tt.closed {
+				strings.Contains(b.String(), "SEED  set big: tranche 2/2 paused, the upload window ended; the next run goes on (about 4096 bytes go up again)") != tt.closed {
 				t.Errorf("err %v, state %+v (%v), closed %v; output:\n%s", err, st, serr, x.closed, b.String())
 			}
 			// the report holds the cut tranche too; on a signal jobs adds the failure
@@ -509,7 +509,7 @@ func TestTranchesQuotaSize(t *testing.T) {
 		line  string
 	}{
 		"fits once measured": {10, 1, "OK    set big: snapshot 5ca1ab1e"},
-		"does not fit":       {20, 0, "SKIP  set big: quota 0.0 of 0.0 GiB used, tranche 1/1 of about 0.0 GiB would reach 90% (above 85%); next run"},
+		"does not fit":       {20, 0, "SKIP  set big: tranche 1/1 (about 20 bytes) waits: it would fill the Internxt account to 90% (limit 85%, now 70 bytes of 100 bytes used)"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			base, src := t.TempDir(), t.TempDir()
@@ -584,5 +584,15 @@ func TestTickLockedIsQuiet(t *testing.T) {
 	os.Stdout = stdout
 	if fi, serr := f.Stat(); err != nil || serr != nil || fi.Size() != 0 {
 		t.Errorf("tick = %v, log %v %v", err, fi, serr)
+	}
+}
+
+func TestShort(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		45 * time.Second: "45s", 8*time.Hour + 12*time.Second: "8h0m", 13*time.Hour + 40*time.Minute + 43*time.Second: "13h41m", 10 * time.Minute: "10m",
+	} {
+		if got := short(d); got != want {
+			t.Errorf("short(%v) = %q, want %q", d, got, want)
+		}
 	}
 }

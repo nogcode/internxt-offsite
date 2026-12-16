@@ -6,7 +6,6 @@ import (
 
 	"github.com/nogcode/internxt-offsite/internal/config"
 	"github.com/nogcode/internxt-offsite/internal/engine"
-	"github.com/nogcode/internxt-offsite/internal/schedule"
 )
 
 // cmdInit creates one repo explicitly; run never does, so a wrong
@@ -18,7 +17,7 @@ func cmdInit(c *config.Config, args []string) error {
 	if _, ok := c.Repos[args[0]]; !ok {
 		return usageError("init: unknown repo %q", args[0])
 	}
-	lock, err := schedule.Acquire(c.General.BaseDir)
+	lock, err := acquire(c.General.BaseDir)
 	if err != nil {
 		return err
 	}

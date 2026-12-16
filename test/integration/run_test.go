@@ -278,7 +278,7 @@ func TestRun(t *testing.T) {
 	// the remote goes down during the run: the set fails as transport (10) and the rest is skipped
 	runWrite(t, filepath.Join(state, "pre-fault"), faultTransport, 0o600)
 	code, out = x.run("run")
-	runExpect(t, "run with the remote down", code, out, 10, "OK    set crit: snapshot", "FAIL  set main: restic backup: transport failure", "SKIP  set empty: run aborted")
+	runExpect(t, "run with the remote down", code, out, 10, "OK    set crit: snapshot", "FAIL  set main: restic backup: transport failure", "SKIP  set empty: not backed up, the run stopped")
 	_ = os.Remove(filepath.Join(state, "pre-fault"))
 	engFault(t, base, "serve", "")
 

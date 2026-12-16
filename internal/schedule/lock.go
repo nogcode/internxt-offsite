@@ -28,7 +28,7 @@ func Acquire(baseDir string) (*Lock, error) {
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil { //nolint:gosec // fd fits int
 		_ = f.Close()
 		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return nil, &exitcode.Error{Code: exitcode.Locked, Err: fmt.Errorf("another run, tick or manual action holds %s", path)}
+			return nil, &exitcode.Error{Code: exitcode.Locked, Err: errors.New("another internxt-offsite task is still running, so this one did nothing; try again when it ends")}
 		}
 		return nil, fmt.Errorf("lock: %w", err)
 	}

@@ -6,7 +6,6 @@ import (
 
 	"github.com/nogcode/internxt-offsite/internal/config"
 	"github.com/nogcode/internxt-offsite/internal/engine"
-	"github.com/nogcode/internxt-offsite/internal/schedule"
 	"github.com/nogcode/internxt-offsite/internal/wizard"
 )
 
@@ -17,7 +16,7 @@ func cmdRestore(c *config.Config, args []string) error {
 	if len(args) > 0 {
 		return usageError("usage: restore")
 	}
-	lock, err := schedule.Acquire(c.General.BaseDir)
+	lock, err := acquire(c.General.BaseDir)
 	if err != nil {
 		return err
 	}
