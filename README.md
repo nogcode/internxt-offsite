@@ -9,6 +9,9 @@ The tool is data-agnostic: it backs up the paths listed in its configuration wit
 verification of every uploaded pack, a resumable initial backup in batches, rate-limit aware
 scheduling, a deletion check and dead-man alerts.
 
+Optional second copy: plain files and daily read-only Btrfs snapshots on rotated disks,
+with cloud accounts synced by rclone (`disk`, `eject`, `rclone`; user guide section 15).
+
 ## Status
 
 Beta: used by its author on one NAS. Commands, configuration keys and
@@ -18,7 +21,8 @@ it (`restore-test`, `restore`, and `docs/dr-runbook.md`).
 ## Requirements
 
 - Linux, x86_64 or arm64, and root.
-- Btrfs only for sets with `snapshot = "btrfs"`; other sets back up the live files.
+- Btrfs only for sets with `snapshot = "btrfs"`; other sets back up the live files. The disk copy
+  needs Btrfs disks, `btrfs-progs`, `rsync` and `util-linux`.
 - An Internxt account whose plan includes rclone access.
 - restic 0.19.1 and rclone 1.76.0: `setup` (or `install`) downloads them from their upstream
   releases and checks their sha256. They are not redistributed here.
@@ -45,7 +49,7 @@ The user guide (section 2) has what each screen does, and the manual way (`insta
 | Path | What |
 |---|---|
 | `cmd/internxt-offsite/` | Command entry point, one file per subcommand |
-| `internal/` | Packages: config, wizard, engine (restic), transport (rclone remote), sets, snapshot, seed, verify, tripwire, retention, notify, escrow, state, schedule, hooks, exitcode |
+| `internal/` | Packages: config, wizard, engine (restic), transport (rclone remote), sets, snapshot, seed, verify, tripwire, retention, notify, escrow, state, schedule, hooks, exitcode, disk |
 | `examples/` | Example config, checked by a test |
 | `docs/` | User guide, DR runbook and manual tests |
 | `test/integration/` | Integration tests against a local rclone remote |
@@ -89,7 +93,7 @@ gh attestation verify internxt-offsite-linux-amd64 --repo nogcode/internxt-offsi
 
 ## Docs
 
-- [docs/user-guide.md](docs/user-guide.md): install, Internxt login, first run, alerts, exit codes, retention, recovery kit.
+- [docs/user-guide.md](docs/user-guide.md): install, Internxt login, first run, alerts, exit codes, retention, recovery kit, disk copy.
 - [docs/dr-runbook.md](docs/dr-runbook.md): restore on another machine with the recovery kit.
 - [docs/manual-tests.md](docs/manual-tests.md): end-to-end tests by hand before production (laptop, then NAS).
 

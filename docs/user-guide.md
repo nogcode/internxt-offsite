@@ -1,7 +1,7 @@
 # internxt-offsite: user guide
 
 Off-site copy of the NAS to Internxt: restic → `rclone serve restic --stdio --append-only` →
-rclone's native `internxt` backend.
+rclone's native `internxt` backend. Optional second copy to rotated disks: section 15.
 End-to-end tests before production: `docs/manual-tests.md`.
 
 ## Conventions
@@ -631,7 +631,144 @@ The kit, one YubiKey, the Internxt credentials and any Linux are enough.
 - [ ] Sets: `services` (pre_hook `docker compose stop`, post_hook `start`, repo `crit`) and `clouds` (no hooks, at the end of the initial backup).
 - [ ] If the future NAS may be ARM: `pg_dump`/`mysqldump` in the pre_hook for the important databases.
 
-## 15. Known pending items
+## 15. Disk copy
+
+A second copy, of plain files, to rotated Btrfs disks: one plugged into the NAS, the others stored
+elsewhere. They share a filesystem label and are told apart by their UUID. It has its own command,
+lock (`state/locks/disk.lock`), state (`state/disk.json`) and checks: a disk that is absent, hung or
+full never stops or delays the remote copy, nor the reverse. Nothing on the disk is encrypted, and
+nothing under `base_dir` reaches it.
+
+### 15.1 Setup
+
+1. Format each disk yourself (the tool never formats): `mkfs.btrfs -L offline /dev/sdX1`.
+2. `rsync`, `btrfs`, `lsblk`, `findmnt`, `nice` and `ionice` in the scheduler's `PATH` (section 5).
+3. Cloud accounts: `$BASE/bin/internxt-offsite rclone config` writes `secrets/rclone-cloud.conf`
+   (`rclone <args>` runs the tool's rclone on that file; the remote's `rclone.conf` is never used).
+4. `[disk]` in `etc/config.toml`, by hand (`config` keeps it):
+
+```toml
+[disk]
+label = "offline"
+mount_point = "/mnt/offline"
+sets = ["photos"]
+cloud_accounts = ["<account>:", "<account2>:<folder>"]
+cloud_exclude = ["/<private-folder>/**"]
+schedule = "0 1 * * *"
+ping_urls_file = "secrets/hc-disk.url"
+retention = { daily = 30, weekly = 12, monthly = 6 }
+```
+
+| Key | Note |
+|---|---|
+| `label` | required: the label every rotated disk carries |
+| `mount_point` | absolute, not `/`, not overlapping `base_dir` or a path of a disk set |
+| `sets` | the `[[set]]`s copied to the disk. A `[[set]]` without `repo` goes only to the disk and must be listed here; the remote copy skips it |
+| `cloud_accounts` | `name:` or `name:folder`, remotes of `secrets/rclone-cloud.conf` |
+| `cloud_exclude` | rclone `--exclude` patterns, for every account |
+| `schedule` | cron, 5 fields; empty: only `disk` by hand |
+| `ping_urls_file` | optional; format of 6.2, sent as `alerts.type` says: `disk <url>` (required) and `rotation <url>` |
+| `retention` | daily / weekly / monthly snapshots of the disk; no yearly |
+
+- An error in `[disk]` stops only `disk`, `eject` and the disk half of `run-due`, which logs one
+  `WARN  disk: ...` line per tick and keeps the remote half's exit code. An error in a key of the
+  remote copy (`repos`, `schedule`, `retention`, a set's `repo`...) stops only the remote commands.
+  `base_dir`, `alerts.type`, the sets' other keys and a TOML syntax error stop both.
+- `setup` creates no checks for the disk. In Healthchecks: `disk` with the period of `schedule`;
+  `rotation` with how often you swap the disks.
+
+### 15.2 What `disk` does
+
+`$BASE/bin/internxt-offsite disk` by hand, or `run-due` once a time of `schedule` has passed since the
+last copy started:
+
+1. Finds the one disk with the label (`lsblk`). None or several: exit 1 by hand; `run-due` does
+   nothing at all, and the copy waits for a tick with one disk plugged in.
+2. Takes `disk.lock`. Busy: exit 11 by hand; `run-due` skips.
+3. Mounts it at `mount_point` (`noatime,nosuid,nodev`) unless something is mounted there. If `findmnt`
+   then shows anything but that disk's Btrfs: exit 1, nothing written. Creates the `data` subvolume if
+   missing and writes `RESTORE.txt`. Under 5 % free: exit 1, nothing copied or deleted.
+4. Each set: hooks, Btrfs snapshot, empty source and expected size as for the remote (3.2), with their
+   own snapshot and stats; then `rsync -aHAX --numeric-ids --delete --delete-excluded` of each path to
+   `data/nas<path>/`. The hooks of a set never run for both copies at once: the second waits up to
+   1 h, then that set fails. `exclude_file` may hold only names with `*` and no `/`, and absolute
+   paths without wildcards; any other line fails the set (`doctor` names it).
+5. Each account: if `rclone lsf` lists nothing, it fails and is not synced (that would empty its
+   copy). Then `rclone sync` to `data/cloud/<name>/<folder>/`, at most 1000 deletes, within 6 h.
+6. `snap/<date>`, a read-only snapshot of `data`, once a day, also after failures.
+7. Prune, only when everything was clean: the snapshots `retention` does not keep, at most 10 per
+   run, never fewer than 3 left.
+8. Scrub (`btrfs scrub`, the whole disk) every 30 days per disk; every 7 while it finds damage.
+9. Unmounts if it mounted, saves `state/disk.json` and pings `disk`; after a clean copy to a disk other
+   than the last clean one, also `rotation`.
+
+- A failed set or account does not stop the others. rsync, rclone and the scrub run under
+  `nice -n 10 ionice -c 2 -n 7`. Ctrl-C or SIGTERM: post hooks run, no snapshot, scrub cancelled, unmounted.
+- `run-due` runs the remote half, then the disk half: a backup in progress delays the disk copy one
+  tick at most. It exits with the remote half's code, else the disk half's.
+- `--dry-run`: rsync `-n` and rclone `--dry-run`; it mounts the disk but writes nothing on it; no
+  snapshot, prune, scrub, state or ping. It still runs the hooks and the sets' Btrfs snapshots, and
+  records each set's size as its last success for the expected-size check.
+- Exit codes: 0 clean; 1 disk unusable (none or several, mount check, space) or snapshot, prune or
+  state failed; 2 config; 3 a set, account or scrub failed, expected size missed, mass change, damage; 11 busy.
+
+| Line | Means |
+|---|---|
+| `OK    set X, <path>: N files, W written, D deleted` | path copied |
+| `FAIL  set X: <path>: N of the M files on the disk were rewritten or deleted, more than a quarter: ...` | mass change (at least 100 files): ransomware or a mistake at the source looks like this. No snapshot is deleted; check the source. Reported once: the next copy compares with this one |
+| `FAIL  account A: A lists nothing, so it was not synced: ...` | check the account or its login |
+| `FAIL  account A: A: the sync would delete more than 1000 files, ...` and `FAIL  disk: the last scrub of this disk found uncorrectable errors: ...` | 15.5 |
+
+### 15.3 `status`, `doctor` and `eject`
+
+- `status` adds `disk copy:`: `running now`, the last copy (start, duration, exit code and its first
+  `FAIL` line), each disk by UUID with its last clean copy and last scrub, and the disk plugged in now.
+- `doctor` adds `disk config`, `disk tools`, `disk` (none plugged in is `WARN`), `cloud account A`
+  (lists something within 1 min) and `disk set X` (its `exclude_file` fits rsync). It mounts nothing.
+- `eject` waits for a copy in progress (up to 24 h), unmounts the disk and powers it off:
+  `OK    eject: the disk can be pulled out`.
+
+### 15.4 Restore from the disk
+
+`RESTORE.txt` at the top of each disk says the same. On any Linux with Btrfs:
+
+```sh
+mount -o ro /dev/sdX1 /mnt
+ls /mnt/snap                    # one read-only snapshot a day; data/ is the latest copy
+rsync -aHAX --numeric-ids /mnt/snap/<date>/nas/<path>/ <destination>/
+```
+
+The accounts are in `snap/<date>/cloud/<name>/<folder>/`. If ransomware or an intruder is suspected,
+never plug the stored disk into the NAS: mount it `ro` on another machine.
+
+### 15.5 When the copy stops
+
+- **More than 1000 deletes in an account.** Check the account. If the deletes are wanted, sync it by
+  hand with the disk mounted:
+
+  ```sh
+  mount -L offline /mnt/offline
+  $BASE/bin/internxt-offsite rclone sync <name>:<folder> /mnt/offline/data/cloud/<name>/<folder> --exclude '<each cloud_exclude>'
+  umount /mnt/offline
+  ```
+
+- **Damage found by the scrub.** `dmesg` names the files. Delete them from `data/`, and the read-only
+  snapshots that hold them (`btrfs subvolume delete /mnt/offline/snap/<date>`); the next copy rewrites
+  the files. Every copy to that disk fails until a scrub ends clean, and the next scrub runs 7 days
+  after the last one.
+
+### 15.6 Move from an earlier rotation script, and back
+
+1. Turn off the script's scheduled task.
+2. On each disk, move its cloud folder so that each account sits at `data/cloud/<name>/<folder>/`
+   (`mv data/<old cloud folder> data/cloud`). The `data` subvolume and the `snap/<date>` snapshots stay.
+3. `[disk]` without `schedule`, `doctor`, `disk --dry-run`, and the first `disk` by hand.
+4. Then add `schedule`.
+
+Back: delete `[disk]` and every set without `repo`, move the cloud folder back on each disk, and turn
+the script's task on again.
+
+## 16. Known pending items
 
 - Clean install on the NAS that passes `doctor`; `btrfs` in the task scheduler's fixed `PATH`.
 - Unattended session on the NAS not tested: if it fails, only 12.2 changes.

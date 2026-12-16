@@ -19,6 +19,7 @@ Rules for the whole process:
 | E1. Planned migration (both NAS alive) | `btrfs send \| ssh new btrfs receive` per subvolume. Internxt is not involved | Restore from Internxt (slower; doubles as a DR rehearsal) |
 | E2. NAS lost | Common procedure (sections 1-6), on any Linux | — |
 | E3. Move or test a service | `restic restore latest:<path> --tag <set> --target …` (sections 6 and 9) + `docker compose up -d` | `restic mount` (FUSE) to browse |
+| E4. NAS lost or encrypted, a rotated disk at hand | Plain files from the disk's `snap/<date>` (guide 15.4, `RESTORE.txt` on the disk); a stored disk only read-only, on another machine | The remote, sections 1-6 |
 
 After E1 or E2, section 8 to keep backing up.
 
@@ -170,6 +171,7 @@ restic -r <disk>/<repo> restore <id>:<subpath> --target <target> --exclude-xattr
    - All packs are unverified again. `forget` and `prune` delete nothing until all of them are read back, and every backup and `verify` exits with 1 (`packs unverified longer than verify.max_unverified_weeks`) while any pack uploaded more than 4 weeks ago is left.
    - Once the initial backups are planned again, every backup reads them back until its window ends (03:30); `status` shows `unverified packs: 0` when it is done.
 5. If `secrets/rclone.conf` does not come along: log in with `config`, `Internxt login` (guide, 2.3).
+   With `[disk]`: `secrets/rclone-cloud.conf` is not in the kit either: `internxt-offsite rclone config` again (guide 15.1).
 6. `doctor` green.
 7. Schedule `run-due` every 15 min (cron, a systemd timer or the NAS's task scheduler) with the line `install` prints.
 8. New `recovery-kit create`, `recovery-kit test` with both YubiKeys, and `restore-test`.

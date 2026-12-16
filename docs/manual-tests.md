@@ -297,3 +297,23 @@ What it means:
 
 Not covered: `tick` and the scheduler, a window that ends during the spot check, several sets or
 repos seeding at once, a cap that changes during the run, and a seed long enough for the lag alarm.
+
+## 5. Disk copy (not run yet)
+
+`make test` and `make integration` cover a copy end to end with fake `lsblk`, `findmnt`, `mount`,
+`umount` and `btrfs scrub` on a Btrfs folder. By hand, as root, with a spare USB disk
+(`mkfs.btrfs -L ixo-test`), a test install with `[disk]` `label = "ixo-test"`, a small set and one
+test cloud account (guide §15):
+
+| Test | Expected |
+|---|---|
+| `doctor` with the disk out, then in | `WARN  disk: no disk with the label ...`, then `OK    disk: /dev/sdX1, filesystem <uuid>` |
+| `disk --dry-run` | no `FAIL`, nothing new on the disk, `state/disk.json` unchanged |
+| `disk`, twice | `snap/<today>` read-only (`btrfs property get`), `RESTORE.txt`; the second copy writes 0 files |
+| Delete 150 of 400 files of a set without `expected_size`, `disk` | `FAIL  set X: ... more than a quarter`, exit 3, no prune; next `disk` exit 0 |
+| Empty the test account's folder, `disk` | `FAIL  account A: A lists nothing ...`, its copy untouched |
+| Two disks with the label plugged in | exit 1, `leave only one` |
+| `disk` and `eject` at once | `WAIT  eject: ...`, then `OK    eject: ...` when the copy ends; the disk is gone from `lsblk` |
+| `run-due` with `schedule` due, disk in, a `start` running | the disk copy runs anyway |
+| SIGTERM during rsync | post hook ran, no `snap/<today>`, unmounted, exit 1 |
+| Restore of guide §15.4 on another machine | files equal to the source |
