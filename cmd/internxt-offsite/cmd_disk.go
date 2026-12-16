@@ -98,11 +98,11 @@ func diskAction(ctx context.Context, c *config.Config, w io.Writer, dev disk.Dev
 	fmt.Fprintf(w, "START disk %s at %s\n", dev.UUID, c.Disk.MountPoint)
 	rec := st.Disks[dev.UUID]
 	x.copy(ctx, &rec)
-	if x.halted(ctx) {
-		x.worst = max(x.worst, exitcode.Fail) // a signal: not "finished with problems"
-	}
 	if rec.Damaged {
 		x.fail(exitcode.Partial, "disk", disk.ErrDamaged)
+	}
+	if x.halted(ctx) {
+		x.worst = exitcode.Fail // stopped by a signal: the cut set's 3 would read "finished, but with problems"
 	}
 	if dryRun {
 		return x.worst

@@ -155,7 +155,7 @@ func TestDiskCopySignal(t *testing.T) {
 	code := diskAction(ctx, c, &out, testDev, false)
 	st, err := disk.ReadState(c.General.BaseDir)
 	_, merr := os.Stat(filepath.Join(fakes, "mounted"))
-	if code == exitcode.OK || merr == nil || err != nil || st.LastFinish.IsZero() || st.LastResult != code ||
+	if code != exitcode.Fail || merr == nil || err != nil || st.LastFinish.IsZero() || st.LastResult != code ||
 		len(n.calls) != 2 || !strings.HasPrefix(n.calls[1], fmt.Sprintf("disk %d ", code)) {
 		t.Fatalf("exit %d, mounted %v, state %+v %v, pings %q\n%s", code, merr == nil, st, err, n.calls, out.String())
 	}
