@@ -23,6 +23,7 @@ type env struct {
 	report *state.Report     // never nil; Action, Start, End and ExitCode are set by the caller
 	n      notify.Notifier   // nil: no pings
 
+	prog                  progress              // set by session; status shows it
 	probeEvery, downAfter time.Duration         // watchdog; zero: defaults
 	fatal                 bool                  // run: a set hit restic exit 1, tick retries it like a transport abort
 	beforeSeeds           func(context.Context) // run calls it before the seed tranches; nil: nothing

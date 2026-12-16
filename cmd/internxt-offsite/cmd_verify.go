@@ -84,7 +84,7 @@ func verifyRepo(ctx context.Context, e *env, k *checks, note func(string, string
 	if !note("repo "+name+" unlock", "no stale locks", r.Engine.Unlock(ctx)) {
 		return false
 	}
-	rb, _, err := readBack(ctx, e.c, r, now, spot)
+	rb, _, err := readBack(ctx, e, r, now, spot)
 	if rb != nil {
 		*read++
 		addReadBack(vr, rb)
@@ -99,6 +99,7 @@ func verifyRepo(ctx context.Context, e *env, k *checks, note func(string, string
 	if !note("repo "+name+" read-back", detail, err) {
 		return false
 	}
+	e.step("repo " + name + " check")
 	if !note("repo "+name+" check", "structure consistent", r.Check(ctx)) {
 		return false
 	}
@@ -106,6 +107,7 @@ func verifyRepo(ctx context.Context, e *env, k *checks, note func(string, string
 		k.note("SKIP", "repo "+name+" read-data", "the repo has no data yet")
 		return true
 	}
+	e.step("repo " + name + " read-data")
 	label, err := r.Rotate(ctx, now)
 	var n, t int
 	if _, serr := fmt.Sscanf(label, "%d/%d", &n, &t); serr == nil && t > vr.Subsets {
@@ -119,11 +121,12 @@ func verifyRepo(ctx context.Context, e *env, k *checks, note func(string, string
 // spot only a few of the last uploads (uploading comes first while a set
 // seeds), else every unverified pack. seeded is whether every tranche of the
 // repo's sets landed.
-func readBack(ctx context.Context, c *config.Config, r *verify.Repo, now time.Time, spot bool) (rb *verify.ReadBackResult, seeded bool, err error) {
-	if seeded, err = setsSeeded(c, r.Name); err != nil {
+func readBack(ctx context.Context, e *env, r *verify.Repo, now time.Time, spot bool) (rb *verify.ReadBackResult, seeded bool, err error) {
+	if seeded, err = setsSeeded(e.c, r.Name); err != nil {
 		return nil, false, err
 	}
-	until, _ := schedule.WindowEnd(now, c) // the next run needs the lock; an unreadable schedule sets no limit
+	until, _ := schedule.WindowEnd(now, e.c) // the next run needs the lock; an unreadable schedule sets no limit
+	r.Progress = e.step("repo " + r.Name + " read-back")
 	rb, err = r.ReadBack(ctx, spot, until, now)
 	return rb, seeded, err
 }

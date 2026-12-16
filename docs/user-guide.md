@@ -537,7 +537,9 @@ password and the 2FA, which you keep elsewhere.
 
 ### 12.1 Status
 
-`status` shows the last run and the code of each action, the latest reports
+`status` starts with what is running: the action, its step and, for a backup or a read-back, the
+percentage, the speed over the last 10 minutes and when it would end at that speed, renewed every
+minute (a backup's percentage also counts what it only compares). Then it shows the last run and the code of each action, the latest reports
 with their error, the seed per set, the orphaned budget, the quota (`rclone about`; if the
 probe fails, `live probe failed: <reason>`), verification coverage, unverified packs
 and the tripwire. Reports live in `logs/runs/` (last 200).

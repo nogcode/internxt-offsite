@@ -48,6 +48,9 @@ func status(ctx context.Context, c *config.Config, w io.Writer) error {
 		return t.Local().Format("2006-01-02 15:04")
 	}
 
+	if err := printProgress(w, base, when); err != nil {
+		return err
+	}
 	st, err := schedule.Load(base)
 	if err != nil {
 		return err

@@ -57,6 +57,7 @@ type Repo struct {
 	BaseDir  string
 	StateDir string
 	Verify   config.Verify
+	Progress func(done, total int64) // ReadBack calls it after each pack with the bytes read and to read; nil: nothing
 }
 
 func New(c *config.Config, repo string) (*Repo, error) {
@@ -220,7 +221,9 @@ func (r *Repo) ReadBack(ctx context.Context, spot bool, until, now time.Time) (*
 	done := map[string]bool{}
 	pack := map[string]Pack{}
 	var paths []string // packs, then index and snapshot files not read back before
+	var total int64
 	for _, p := range todo {
+		total += p.Size
 		path := "data/" + p.ID[:2] + "/" + p.ID
 		pack[path] = p
 		paths = append(paths, path)
@@ -248,6 +251,9 @@ func (r *Repo) ReadBack(ctx context.Context, spot bool, until, now time.Time) (*
 			done[id] = true
 			res.Packs++
 			res.Bytes += p.Size
+			if r.Progress != nil {
+				r.Progress(res.Bytes, total)
+			}
 		}
 		return nil
 	}

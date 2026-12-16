@@ -331,6 +331,7 @@ func (x *runState) tranches(ctx context.Context, eng *engine.Engine, s config.Se
 			x.fail(exitcode.Fail, "quota probe", err)
 		} else if percent(u.Used+up, u.Limit) > quotaNoTranches {
 			// on disk counts excluded and already uploaded data too: a dry run says what really goes up
+			x.step(fmt.Sprintf("set %s, sizing tranche %d/%d", s.Name, k, n))
 			up, err = x.store.Size(wctx, eng, s.Name, o)
 			if err != nil && windowEnded(err) {
 				fmt.Fprintf(x.w, "SEED  set %s: window ended while sizing tranche %d/%d; next run\n", s.Name, k, n)
@@ -414,9 +415,19 @@ func backupOpts(s config.Set, p *sets.Prepared) engine.BackupOpts {
 }
 
 // backup runs one restic backup and records its snapshot for the tripwire.
-func (x *runState) backup(ctx context.Context, eng *engine.Engine, s config.Set, o engine.BackupOpts, progress func(engine.Status), sd *state.Seed) (*engine.Summary, error) {
+func (x *runState) backup(ctx context.Context, eng *engine.Engine, s config.Set, o engine.BackupOpts, onStatus func(engine.Status), sd *state.Seed) (*engine.Summary, error) {
+	tranche := ""
+	if sd != nil {
+		tranche = fmt.Sprintf(", tranche %d/%d", sd.K, sd.N)
+	}
+	advance := x.step("set " + s.Name + tranche)
 	start := time.Now()
-	sum, err := eng.Backup(ctx, o, progress)
+	sum, err := eng.Backup(ctx, o, func(st engine.Status) {
+		advance(st.BytesDone, st.TotalBytes)
+		if onStatus != nil {
+			onStatus(st)
+		}
+	})
 	if err == nil && sum == nil {
 		err = errors.New("restic backup printed no summary")
 	}
@@ -425,10 +436,6 @@ func (x *runState) backup(ctx context.Context, eng *engine.Engine, s config.Set,
 	}
 	if err != nil {
 		return sum, err
-	}
-	tranche := ""
-	if sd != nil {
-		tranche = fmt.Sprintf(", tranche %d/%d", sd.K, sd.N)
 	}
 	fmt.Fprintf(x.w, "OK    set %s: snapshot %s, %d new, %d changed files, %d bytes added%s\n",
 		s.Name, sum.SnapshotID, sum.FilesNew, sum.FilesChanged, sum.DataAddedPacked, tranche)
@@ -473,7 +480,7 @@ func (x *runState) verify(ctx context.Context, selected []config.Set, spot, chec
 		var rb *verify.ReadBackResult
 		var seeded bool
 		if err == nil {
-			rb, seeded, err = readBack(ctx, x.c, r, now, spot)
+			rb, seeded, err = readBack(ctx, x.env, r, now, spot)
 		}
 		if rb != nil {
 			addReadBack(vr, rb)
@@ -499,6 +506,7 @@ func (x *runState) verify(ctx context.Context, selected []config.Set, spot, chec
 		if !seeded || !check {
 			continue // the structural check starts once the seed is complete
 		}
+		x.step("repo " + repo + " check")
 		if err := r.Check(ctx); err != nil {
 			x.fail(exitcode.Code(err), "repo "+repo+" check", err)
 			if aborts(ctx, err) {

@@ -1,0 +1,93 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"github.com/nogcode/internxt-offsite/internal/state"
+	"github.com/nogcode/internxt-offsite/internal/transport"
+)
+
+const (
+	progressEvery = time.Minute      // between writes of the file
+	progressSpan  = 10 * time.Minute // the rate averages about this long
+)
+
+// progress is state/progress.json: what the action under way is doing, for
+// status, which takes no lock. The file is removed when the action ends.
+type progress struct {
+	Action  string    `json:"action"`
+	PID     int       `json:"pid"`
+	Start   time.Time `json:"start"`
+	Step    string    `json:"step,omitempty"`
+	Done    int64     `json:"done_bytes"`
+	Total   int64     `json:"total_bytes"` // 0: the step has no figures
+	Rate    float64   `json:"bytes_per_sec"`
+	Updated time.Time `json:"updated"`
+}
+
+func progressPath(base string) string { return filepath.Join(state.Dir(base), "progress.json") }
+
+// saveProgress writes the file, or removes it when no action is under way. It
+// only feeds the display, so a failure must not cost the backup.
+func (e *env) saveProgress() {
+	if e.prog.Action == "" {
+		_ = os.Remove(progressPath(e.c.General.BaseDir))
+		return
+	}
+	_ = state.Write(progressPath(e.c.General.BaseDir), e.prog)
+}
+
+// step names what the action does now; the func it returns takes the step's bytes so far.
+func (e *env) step(name string) func(done, total int64) {
+	if e.prog.Action == "" { // outside a session
+		return func(int64, int64) {}
+	}
+	p := &e.prog
+	p.Step, p.Done, p.Total, p.Rate, p.Updated = name, 0, 0, 0, time.Now()
+	e.saveProgress()
+	return func(done, total int64) {
+		now := time.Now()
+		d := now.Sub(p.Updated)
+		if d < progressEvery {
+			return
+		}
+		rate := float64(done-p.Done) / d.Seconds()
+		if p.Rate > 0 {
+			rate = p.Rate + min(1, d.Seconds()/progressSpan.Seconds())*(rate-p.Rate)
+		}
+		p.Done, p.Total, p.Rate, p.Updated = done, total, rate, now
+		e.saveProgress()
+	}
+}
+
+// printProgress is the first part of status.
+// shortcut: a killed run's PID may belong to another process after a reboot; compare start times if that ever misleads.
+func printProgress(w io.Writer, base string, when func(time.Time) string) error {
+	var p progress
+	if err := state.Read(progressPath(base), &p); err != nil {
+		return err
+	}
+	if p.PID <= 0 || errors.Is(syscall.Kill(p.PID, 0), syscall.ESRCH) {
+		fmt.Fprintln(w, "running: nothing")
+		return nil
+	}
+	fmt.Fprintf(w, "running: %s since %s\n", p.Action, when(p.Start))
+	if p.Step == "" {
+		return nil
+	}
+	line := "  " + p.Step
+	if p.Total > 0 {
+		line += fmt.Sprintf(": %d%% of %.1f GiB, %.1f MB/s", percent(p.Done, p.Total), transport.GiB(p.Total), p.Rate/1e6)
+		if left := p.Total - p.Done; p.Rate > 0 && left > 0 {
+			line += ", done about " + when(p.Updated.Add(time.Duration(float64(left)/p.Rate*float64(time.Second))))
+		}
+	}
+	fmt.Fprintf(w, "%s (at %s)\n", line, when(p.Updated))
+	return nil
+}

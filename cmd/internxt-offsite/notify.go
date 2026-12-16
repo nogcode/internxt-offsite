@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
+	"os"
 	"time"
 
 	"github.com/nogcode/internxt-offsite/internal/state"
@@ -13,8 +14,13 @@ import (
 // fn, the run report, then the outcome ping, which a SIGTERM does not stop.
 func (e *env) session(ctx context.Context, action, check string, fn func(context.Context, *env) int) int {
 	rid := runID()
-	prev := e.report
-	defer func() { e.report = prev }() // a session nested in the run (the seed's Sunday verify) keeps the run's report
+	prev, prevProg := e.report, e.prog
+	defer func() { // a session nested in the run (the seed's Sunday verify) keeps the run's report
+		e.report, e.prog = prev, prevProg
+		e.saveProgress()
+	}()
+	e.prog = progress{Action: action, PID: os.Getpid(), Start: time.Now()}
+	e.saveProgress()
 	e.report = &state.Report{Action: action, Start: time.Now().UTC()}
 	if check != "" && e.n != nil {
 		e.warn("notify", e.n.Start(ctx, check, rid))
