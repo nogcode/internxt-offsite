@@ -288,6 +288,21 @@ func (v *checker) disk(c *Config) {
 			}
 		}
 	}
+	// one path's rsync --delete(-excluded) would remove or rewrite another's copy on the disk
+	var copied []string
+	for _, s := range c.Sets {
+		if !slices.Contains(d.Sets, s.Name) {
+			continue
+		}
+		for _, p := range s.Paths {
+			for _, q := range copied {
+				if Within(p, q) || Within(q, p) {
+					v.add("disk.sets", "%q and %q overlap: the disk copies each path apart, so list only one of their sets", q, p)
+				}
+			}
+			copied = append(copied, p)
+		}
+	}
 	for i, name := range d.Sets {
 		if !slices.ContainsFunc(c.Sets, func(s Set) bool { return s.Name == name }) {
 			v.add(fmt.Sprintf("disk.sets[%d]", i), "unknown set %q", name)

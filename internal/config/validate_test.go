@@ -40,6 +40,10 @@ func TestValidate(t *testing.T) {
 		{"disk mount in base", withDisk(func(c *Config) { c.Disk.MountPoint = "/srv/internxt-offsite/mnt" }), "disk.mount_point: \"/srv/internxt-offsite/mnt\" overlaps"},
 		{"disk mount in set", withDisk(func(c *Config) { c.Disk.MountPoint = "/srv/photos/mnt" }), "disk.mount_point"},
 		{"disk mount in other set", withDisk(func(c *Config) { c.Disk.MountPoint = "/srv/crit/mnt" }), ""},
+		{"disk sets nested", withDisk(func(c *Config) {
+			c.Sets[1].Paths = []string{"/srv/photos/raw"}
+			c.Disk.Sets = append(c.Disk.Sets, "crit-extra")
+		}), `disk.sets: "/srv/photos" and "/srv/photos/raw" overlap`},
 		{"disk unknown set", withDisk(func(c *Config) { c.Disk.Sets = []string{"nope"} }), "disk.sets[0]: unknown set"},
 		{"disk account", withDisk(func(c *Config) { c.Disk.CloudAccounts = []string{"acct"} }), "disk.cloud_accounts[0]"},
 		{"disk account escapes", withDisk(func(c *Config) { c.Disk.CloudAccounts = []string{"acct:../x"} }), "disk.cloud_accounts[0]"},
