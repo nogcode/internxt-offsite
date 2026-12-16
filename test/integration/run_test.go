@@ -171,7 +171,7 @@ func TestRun(t *testing.T) {
 	runExpect(t, "doctor after init", code, out, 0, "OK    repo crit: 0 snapshots", "OK    repo main: 0 snapshots")
 
 	// init -> run -> restore is byte-exact
-	code, out = x.run("run", "crit", "main")
+	code, out = x.run("start", "crit", "main")
 	runExpect(t, "run", code, out, 0, "OK    set crit: snapshot", "OK    set main: snapshot")
 	if log := runHooksLog(t, base); log != "pre\npost ok\n" {
 		t.Fatalf("hooks.log = %q", log)
@@ -211,7 +211,7 @@ func TestRun(t *testing.T) {
 
 	// a failing pre hook and an empty source skip only their sets
 	runWrite(t, filepath.Join(state, "pre-fail"), "", 0o600)
-	code, out = x.run("run")
+	code, out = x.run("start")
 	runExpect(t, "run with failing sets", code, out, 3, "OK    set crit: snapshot", "FAIL  set main: pre hook",
 		"FAIL  set empty: sanity: source is empty")
 	if log := runHooksLog(t, base); log != "pre\npost fail\n" {
@@ -225,7 +225,7 @@ func TestRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	runWrite(t, x.cfg, strings.Replace(string(orig), `name = "crit"`, "name = \"crit\"\nexpected_size = { min_files = 100000 }", 1), 0o600)
-	code, out = x.run("run", "crit")
+	code, out = x.run("start", "crit")
 	runExpect(t, "run under the sanity band", code, out, 3, "OK    set crit: snapshot", "FAIL  set crit: sanity: ")
 	runWrite(t, x.cfg, string(orig), 0o600)
 
@@ -234,7 +234,7 @@ func TestRun(t *testing.T) {
 	engWriteTree(t, filepath.Join(src, "main"), map[string]int{"big.bin": 16 << 20})
 	slowCfg := filepath.Join(base, "etc", "slow.toml")
 	runWrite(t, slowCfg, runConfig(base, src, "1M"), 0o600)
-	cmd := x.cmd(slowCfg, "run", "main")
+	cmd := x.cmd(slowCfg, "start", "main")
 	var termOut strings.Builder
 	cmd.Stdout, cmd.Stderr = &termOut, &termOut
 	if err := cmd.Start(); err != nil {
@@ -256,7 +256,7 @@ func TestRun(t *testing.T) {
 
 	// a rejected login stops the run before any set is prepared: 14, no pre hook, and the fix in the output
 	engFault(t, base, "lsjson", faultAuth)
-	code, out = x.run("run")
+	code, out = x.run("start")
 	runExpect(t, "run with a rejected login", code, out, 14, "rclone config reconnect inxt:")
 	if log := runHooksLog(t, base); log != "" {
 		t.Fatalf("hooks.log after a rejected login = %q, want no hook run", log)
@@ -270,14 +270,14 @@ func TestRun(t *testing.T) {
 	engFault(t, base, "lsjson", "")
 	engFault(t, base, "hashsum", faultAuth)
 	engFault(t, base, "cat", faultAuth)
-	code, out = x.run("run", "crit")
+	code, out = x.run("start", "crit")
 	runExpect(t, "read-back with a rejected login", code, out, 14, "FAIL  repo crit read-back", "rclone config reconnect inxt:")
 	engFault(t, base, "hashsum", "")
 	engFault(t, base, "cat", "")
 
 	// the remote goes down during the run: the set fails as transport (10) and the rest is skipped
 	runWrite(t, filepath.Join(state, "pre-fault"), faultTransport, 0o600)
-	code, out = x.run("run")
+	code, out = x.run("start")
 	runExpect(t, "run with the remote down", code, out, 10, "OK    set crit: snapshot", "FAIL  set main: restic backup: transport failure", "SKIP  set empty: not backed up, the run stopped")
 	_ = os.Remove(filepath.Join(state, "pre-fault"))
 	engFault(t, base, "serve", "")
@@ -285,7 +285,7 @@ func TestRun(t *testing.T) {
 	// the remote stops answering mid-upload: restic and rclone alone keep retrying; the watchdog stops them.
 	// restic still uploads here, so a 3 s threshold trips well inside the 16 s upload.
 	runHooksLog(t, base) // so the wait below sees this run's pre hook
-	cmd = x.cmd(slowCfg, "run", "main")
+	cmd = x.cmd(slowCfg, "start", "main")
 	cmd.Env = append(slices.Clip(x.env), "INTERNXT_OFFSITE_WATCHDOG=1s,3s") // the last value wins
 	var downOut strings.Builder
 	cmd.Stdout, cmd.Stderr = &downOut, &downOut
@@ -333,7 +333,7 @@ func TestRunHangup(t *testing.T) {
 	hangup := func(wrapper string) (int, string) {
 		t.Helper()
 		before, _ := os.ReadDir(runs)
-		cmd := exec.Command(wrapper, x.bin, "-c", slowCfg, "run", "main")
+		cmd := exec.Command(wrapper, x.bin, "-c", slowCfg, "start", "main")
 		cmd.Env = x.env
 		var out strings.Builder
 		cmd.Stdout, cmd.Stderr = &out, &out
@@ -397,7 +397,7 @@ func TestRunDeadPipe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := x.cmd(x.cfg, "run", "crit", "main") // the fixture's third set is empty and fails
+	cmd := x.cmd(x.cfg, "start", "crit", "main") // the fixture's third set is empty and fails
 	cmd.Stdout, cmd.Stderr = w, w
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)

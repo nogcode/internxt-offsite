@@ -37,10 +37,10 @@ const (
 
 var errRemoteDown = errors.New("remote unreachable")
 
-const runUsage = "usage: run [set...]"
+const runUsage = "usage: start [set...]"
 
 func cmdRun(c *config.Config, args []string) error {
-	fs := flag.NewFlagSet("run", flag.ContinueOnError)
+	fs := flag.NewFlagSet("start", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	if err := fs.Parse(args); err != nil {
 		return usageError(runUsage)
@@ -62,7 +62,7 @@ func cmdRun(c *config.Config, args []string) error {
 	}
 	// no daily ping: a manual run may cover only some sets
 	code := e.session(ctx, schedule.Run, "", func(ctx context.Context, e *env) int { return runAction(ctx, e, selected) })
-	return codeErr("run", code)
+	return codeErr(label(schedule.Run), code)
 }
 
 func codeErr(action string, code int) error {

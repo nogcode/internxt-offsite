@@ -139,7 +139,7 @@ func TestTripwireCLI(t *testing.T) {
 	code, out = x.run("forget")
 	runExpect(t, "forget over 25%", code, out, 1, "would remove 2 of 5")
 	// no controlling terminal, as under cron
-	force := x.cmd(x.cfg, "forget", "--force")
+	force := x.cmd(x.cfg, "forget", "--ask")
 	force.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	b, _ := force.CombinedOutput() // the exit code is checked below
 	runExpect(t, "forget --force without a terminal", force.ProcessState.ExitCode(), string(b), 2, "needs a terminal")
@@ -150,7 +150,7 @@ func TestTripwireCLI(t *testing.T) {
 	}
 	code, out = x.run("prune")
 	runExpect(t, "prune", code, out, 0, "OK    prune repo crit")
-	code, out = x.run("drill")
+	code, out = x.run("restore-test")
 	runExpect(t, "drill", code, out, 0, "OK    drill set crit: snapshot ", ": 2 files equal the source, 0 skipped", "WARN  escrow crit")
 	// every file over restore_test_max_bytes: nothing is compared, which is no proof of a restore
 	b, err = os.ReadFile(x.cfg)
@@ -158,7 +158,7 @@ func TestTripwireCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	runWrite(t, x.cfg, strings.Replace(string(b), "reread_cycle_weeks = 2", "reread_cycle_weeks = 2\nrestore_test_max_bytes = 100", 1), 0o600)
-	code, out = x.run("drill")
+	code, out = x.run("restore-test")
 	runExpect(t, "drill with every file over restore_test_max_bytes", code, out, 1, "FAIL  drill set crit: nothing compared: 0 skipped; check restore_test_max_bytes and the source")
 }
 

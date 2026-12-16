@@ -78,10 +78,7 @@ func running(base string) (action, step string, err error) {
 	if p.PID <= 0 || errors.Is(syscall.Kill(p.PID, 0), syscall.ESRCH) {
 		return "", "", nil
 	}
-	if p.Action == schedule.Run {
-		p.Action = "backup"
-	}
-	action = p.Action + " since " + when(p.Start)
+	action = label(p.Action) + " since " + when(p.Start)
 	if p.Step == "" {
 		return action, "", nil
 	}
@@ -93,6 +90,17 @@ func running(base string) (action, step string, err error) {
 		}
 	}
 	return action, fmt.Sprintf("%s (at %s)", line, when(p.Updated)), nil
+}
+
+// label is the name people see for an action; state and reports keep the stored ones.
+func label(action string) string {
+	switch action {
+	case schedule.Run:
+		return "backup"
+	case "drill":
+		return "restore-test"
+	}
+	return action
 }
 
 // when prints a time for the operator.

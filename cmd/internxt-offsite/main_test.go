@@ -50,6 +50,9 @@ func TestRun(t *testing.T) {
 		{[]string{"-c", bad, "status"}, exitcode.Usage},
 		{[]string{"-c", good, "status"}, exitcode.Fail},
 		{[]string{"-c", missing, "config"}, exitcode.Fail},
+		{[]string{"-c", good, "recovery-kit", "create", "extra"}, exitcode.Usage},
+		{[]string{"--config", good, "recovery-kit", "test", "--identity", missing}, exitcode.Fail},
+		{[]string{"-c", good, "recovery-kit", "create", "--output", missing}, exitcode.Usage}, // no public keys
 		{[]string{"-c", good, "escrow", "export", "extra"}, exitcode.Usage},
 		{[]string{"-c", good, "escrow", "test"}, exitcode.Fail},
 		{[]string{"-c", good, "prune", "--max-repack-size", "20GB"}, exitcode.Usage},
@@ -114,7 +117,11 @@ func plantTree(t *testing.T, base string) string {
 
 // Every command that runs bin/ refuses a tree that fails checkTree before executing rclone.
 func TestRefusesUntrustedTree(t *testing.T) {
-	for _, cmd := range []string{"tick", "run", "verify", "forget", "prune", "init", "drill", "restore", "status", "escrow export"} {
+	cmds := []string{
+		"run-due", "start", "verify", "forget", "prune", "init", "restore-test", "restore", "status", "recovery-kit create",
+		"tick", "run", "drill", "escrow export", // the names of 0.4.0
+	}
+	for _, cmd := range cmds {
 		base := t.TempDir()
 		marker := plantTree(t, base)
 		var stderr bytes.Buffer

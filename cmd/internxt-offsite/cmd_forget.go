@@ -24,16 +24,19 @@ import (
 func cmdForget(c *config.Config, args []string) error {
 	fs := flag.NewFlagSet("forget", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	force := fs.Bool("force", false, "at a terminal, confirm each set that would lose more than 25% of its kept snapshots")
+	var ask bool
+	const askUsage = "at a terminal, ask about each set that would lose more than 25% of its kept snapshots"
+	fs.BoolVar(&ask, "ask", false, askUsage)
+	fs.BoolVar(&ask, "force", false, askUsage) // its name in 0.4.0: it always asked
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
-		return usageError("usage: forget [--force]")
+		return usageError("usage: forget [--ask]")
 	}
 	var tty io.ReadWriteCloser
-	if *force {
+	if ask {
 		// root on the NAS: a key would stop nothing, a person at the terminal stops scripts and cron
 		var err error
 		if tty, err = terminal(); err != nil {
-			return usageError("forget --force needs a terminal: %v", err)
+			return usageError("forget --ask needs a terminal: %v", err)
 		}
 		defer tty.Close()
 	}

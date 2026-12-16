@@ -96,7 +96,7 @@ func seedFast(cfg string) string {
 // It returns the exit code and the output.
 func seedTick(t *testing.T, x *runCLI, marker string, at func()) (int, string) {
 	t.Helper()
-	cmd := x.cmd(x.cfg, "tick")
+	cmd := x.cmd(x.cfg, "run-due")
 	pr, pw := io.Pipe()
 	cmd.Stdout, cmd.Stderr = pw, pw
 	if err := cmd.Start(); err != nil {
@@ -297,7 +297,7 @@ func TestSeedCutCount(t *testing.T) {
 	runExpect(t, "init", code, out, 0)
 	about := func(used int) string { return fmt.Sprintf("out\n{\"total\":%d,\"used\":%d}\n", 100<<20, used<<20) }
 	engFault(t, base, "about", about(80)) // 80 MiB of 100 + the 6 MiB tranche: planned, not started
-	code, out = x.run("run")
+	code, out = x.run("start")
 	runExpect(t, "run that plans", code, out, 0, "tranche 1/1 (about 6.0 MiB) waits")
 	engFault(t, base, "about", about(0))
 	engWriteTree(t, dir, map[string]int{"big": 24 << 20}) // the plan keeps its 6 s estimate; the upload takes 30 s
@@ -309,7 +309,7 @@ func TestSeedCutCount(t *testing.T) {
 	runWrite(t, x.cfg, strings.Replace(seedConfig(base, src), `backup = "0 0 1 1 *"`,
 		fmt.Sprintf(`backup = "%d %d %d %d *"`, next.Minute(), next.Hour(), next.Day(), int(next.Month())), 1), 0o600)
 	time.Sleep(time.Until(end) - lead)
-	code, out = x.run("run")
+	code, out = x.run("start")
 	runExpect(t, "run cut by the window", code, out, 0, "tranche 1/1 paused, the upload window ended", "out of time, the next run goes on with the rest")
 
 	code, out = x.run("status")
@@ -344,7 +344,7 @@ func TestSeedNewPath(t *testing.T) {
 	engWriteTree(t, more, map[string]int{"m": 6 << 20})
 	cfg := strings.Replace(seedConfig(base, src), fmt.Sprintf("paths = [%q]", data), fmt.Sprintf("paths = [%q, %q]", data, more), 1)
 	runWrite(t, x.cfg, cfg, 0o600)
-	code, out = x.run("run")
+	code, out = x.run("start")
 	runExpect(t, "run with a new path", code, out, 3, "FAIL  set big: seed plan big: built for paths", "to replan")
 	if strings.Contains(out, "OK    set big: snapshot") {
 		t.Fatalf("the incremental backed up a path outside the plan\n%s", out)
@@ -356,10 +356,10 @@ func TestSeedNewPath(t *testing.T) {
 	}
 	// nothing is cut any more: the replanned seed and its read-back go at full speed
 	runWrite(t, x.cfg, seedFast(cfg), 0o600)
-	x.run("run") // the incremental still fails (no plan, k from the old one) and the seed replans
+	x.run("start") // the incremental still fails (no plan, k from the old one) and the seed replans
 	if st := seedState(t, base); st.K != st.N || st.N == 0 {
 		t.Fatalf("seed state after the replan %+v, want a complete new plan", st)
 	}
-	code, out = x.run("run")
+	code, out = x.run("start")
 	runExpect(t, "run after the seed", code, out, 0, "OK    set big: snapshot")
 }

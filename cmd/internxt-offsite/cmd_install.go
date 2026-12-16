@@ -158,7 +158,7 @@ func install(ctx context.Context, base, arch string, w io.Writer) error {
 		fmt.Fprintln(w, "OK    etc/config.toml: exists, kept")
 	}
 	if err := checkTree(base); err != nil { // e.g. a base_dir made through a share, or files a user can replace
-		return fmt.Errorf("install: %w; tick runs these as root: make them root-owned and not group/other-writable", err)
+		return fmt.Errorf("install: %w; run-due runs these as root: make them root-owned and not group/other-writable", err)
 	}
 	return nil
 }
@@ -310,12 +310,12 @@ By hand instead (as root):
 2. Create the secrets with "umask 077" (files 0600, root):
    %[3]s/restic.pw     restic repo password, one line
    %[3]s/hc.url        "<check> <https ping URL>" lines, at least "daily"; checks: daily verify monthly tripwire seed
-                       (only with notify.type = "healthchecks")
+                       (only with alerts.type = "healthchecks")
 3. Log in to Internxt: %[1]s -c %[2]s config, option l
 4. Check: %[1]s -c %[2]s doctor
    then run "init crit" and "init main" if doctor reports a repo as not initialised.
 5. Schedule as root (cron, systemd timer or the NAS task scheduler), every 15 minutes:
    %[4]s
-   (tick runs with this PATH, not your shell's: check "PATH=%[5]s command -v btrfs", and docker if your hooks use it)
+   (run-due runs with this PATH, not your shell's: check "PATH=%[5]s command -v btrfs", and docker if your hooks use it)
 `, bin, cfg, filepath.Join(base, "secrets"), tickCommand(base), hooks.MinimalPath)
 }

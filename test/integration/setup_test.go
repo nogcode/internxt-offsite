@@ -44,7 +44,7 @@ cat > "$d/table"
 	}
 	tab, _ := os.ReadFile(filepath.Join(cron, "table"))
 	bin := filepath.Join(base, "bin", "internxt-offsite")
-	if want := "*/15 * * * * PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin " + bin + " -c " + filepath.Join(base, "etc", "config.toml") + " tick >> " + filepath.Join(base, "logs", "tick.log") + " 2>&1\n"; string(tab) != want {
+	if want := "*/15 * * * * PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin " + bin + " -c " + filepath.Join(base, "etc", "config.toml") + " run-due >> " + filepath.Join(base, "logs", "tick.log") + " 2>&1\n"; string(tab) != want {
 		t.Errorf("crontab = %q, want %q", tab, want)
 	}
 

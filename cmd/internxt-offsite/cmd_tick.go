@@ -39,16 +39,16 @@ var tickActions = map[string]tickAction{
 }
 
 func cmdTick(c *config.Config, args []string) error {
-	fs := flag.NewFlagSet("tick", flag.ContinueOnError)
+	fs := flag.NewFlagSet("run-due", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
-		return usageError("usage: tick")
+		return usageError("usage: run-due")
 	}
 	// the run lock is shared with run and the manual actions: no overlap, and a busy lock just waits for the next tick
 	lock, err := acquire(c.General.BaseDir)
 	if exitcode.Code(err) == exitcode.Locked {
 		if term.IsTerminal(int(os.Stdout.Fd())) { //nolint:gosec // fd fits int
-			fmt.Fprintln(os.Stdout, "SKIP  tick:", err) // in tick.log, a line every 15 min of a long run
+			fmt.Fprintln(os.Stdout, "SKIP  run-due:", err) // in tick.log, a line every 15 min of a long run
 		}
 		return nil
 	}
@@ -152,7 +152,7 @@ func tick(ctx context.Context, c *config.Config, w io.Writer, now time.Time) err
 			break // the rest stays due; a dead network or login fails it too
 		}
 	}
-	return codeErr("tick", worst)
+	return codeErr("run-due", worst)
 }
 
 // tests swap these

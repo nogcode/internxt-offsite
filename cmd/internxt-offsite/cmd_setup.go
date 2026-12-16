@@ -167,14 +167,14 @@ func createRepos(ctx context.Context, c *config.Config, w io.Writer) error {
 	return nil
 }
 
-// tickCommand is what the scheduler runs: tick with a fixed PATH (btrfs, and docker for hooks), output kept in logs/tick.log.
+// tickCommand is what the scheduler runs: run-due with a fixed PATH (btrfs, and docker for hooks), output kept in logs/tick.log.
 // shortcut: logs/tick.log is not rotated (a tick with nothing due, or the lock held, prints nothing); add rotation if it ever grows large.
 func tickCommand(base string) string {
-	return fmt.Sprintf("PATH=%s %s -c %s tick >> %s 2>&1", hooks.MinimalPath,
+	return fmt.Sprintf("PATH=%s %s -c %s run-due >> %s 2>&1", hooks.MinimalPath,
 		filepath.Join(base, "bin", "internxt-offsite"), filepath.Join(base, "etc", "config.toml"), filepath.Join(base, "logs", "tick.log"))
 }
 
-// addCron puts line in the crontab in place of any earlier tick line of
+// addCron puts line in the crontab in place of any earlier run-due line (tick in 0.4.0) of
 // internxt-offsite (an install moved or copied), keeping every other line.
 func addCron(ctx context.Context, line string) error {
 	cur, err := exec.CommandContext(ctx, "crontab", "-l").Output()
@@ -188,7 +188,7 @@ func addCron(ctx context.Context, line string) error {
 	}
 	var b strings.Builder
 	for l := range strings.Lines(string(cur)) {
-		if strings.Contains(l, "/internxt-offsite ") && strings.Contains(l, " tick") {
+		if strings.Contains(l, "/internxt-offsite ") && (strings.Contains(l, " run-due") || strings.Contains(l, " tick")) {
 			continue
 		}
 		b.WriteString(l)

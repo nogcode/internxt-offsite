@@ -38,7 +38,7 @@ func manualAction(c *config.Config, name string, fn func(context.Context, *env) 
 	if err != nil {
 		return err
 	}
-	return codeErr(name, e.session(ctx, name, "", withRemote(fn)))
+	return codeErr(label(name), e.session(ctx, name, "", withRemote(fn)))
 }
 
 // verifyAction is the weekly verification of every repo: read-back of the

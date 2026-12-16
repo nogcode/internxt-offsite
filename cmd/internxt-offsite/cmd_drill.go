@@ -13,7 +13,7 @@ import (
 
 func cmdDrill(c *config.Config, args []string) error {
 	if len(args) > 0 {
-		return usageError("usage: drill")
+		return usageError("usage: restore-test")
 	}
 	return manualAction(c, "drill", drillAction)
 }

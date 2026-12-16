@@ -1,7 +1,8 @@
-// Command internxt-offsite backs up configured NAS paths to Internxt with restic.
+// Command internxt-offsite backs up configured NAS paths to a cloud remote (Internxt) with restic.
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -18,31 +19,38 @@ import (
 	"golang.org/x/term"
 )
 
-const usage = `usage: internxt-offsite [-c config.toml] <command> [args]
+const usage = `usage: internxt-offsite [-c, --config config.toml] <command> [args]
 
 commands:
   setup                  guided first install and repair: folder, Internxt sign-in, password,
                          folders to back up, alerts, schedule (the default in a terminal)
   install --base-dir <dir> [--arch amd64|arm64]
-                         lay out base_dir, fetch pinned restic/rclone, write a starter config
+                         create the install folder, download restic and rclone and write a first
+                         config (setup does this too)
   config                 create or edit the config, log in to Internxt (wizard)
-  doctor                 preflight checks; reports repos that are not initialised
-  init <repo>            create a repo (once; run never creates one)
-  tick                   run whatever is due per schedule
-  run [set...]           back up now (all sets in order when none are named)
-  verify                 read back unverified packs and a rotation subset
-  forget [--force]       apply retention (tripwire-gated); a set losing over 25% (as the first
-                         after the seed does) needs --force and a phrase typed at the terminal
+  doctor                 check that everything is ready to back up; repairs nothing
+  init <repo>            create a repo (once; start never creates one)
+  run-due                run what the schedule says is due (for cron)
+  start [set...]         back up now (all sets in order when none are named)
+  verify                 check the backups in the remote: new uploads, repo structure and this
+                         week's share of the older data
+  forget [--ask]         delete the snapshots that retention no longer keeps (prune then frees their
+                         space); a set losing over 25% of them (as the first time after the initial
+                         backup) is left alone, unless --ask and you type a phrase at the terminal
   prune [--max-repack-size <size>]
-                         prune (tripwire-gated); default 0: delete unused packs only
-  drill                  restore a sample to scratch and compare
+                         free the space of deleted snapshots; by default deletes only the packs
+                         that are fully unused
+  restore-test           restore some random files of each set to a temporary folder and compare
+                         them with the originals
   restore                browse the sets, their versions (snapshots) and folders, and restore a
                          file or folder into base_dir/restore after a confirmation (interactive)
-  status                 last runs and their errors, seed progress, quota, verify coverage
-  escrow export [-o file] | test [-i identity] [kit]
-                         build the encrypted kit or test decrypting it
+  status                 what is running, last runs and their errors, initial backup, quota, checks
+  recovery-kit create [-o, --output file] | test [-i, --identity file] [kit]
+                         create the encrypted recovery kit (what you need to restore without this
+                         NAS), or test that your key opens it
   version                print the version of this binary
 
+The names of 0.4.0 still work: run, tick, drill, escrow export and forget --force.
 The config path defaults to $INTERNXT_OFFSITE_CONFIG, else ../etc/config.toml next to
 the binary (bin/internxt-offsite under base_dir), never the working directory.
 `
@@ -50,18 +58,21 @@ the binary (bin/internxt-offsite under base_dir), never the working directory.
 // commands run with a loaded, valid config; "config", "install", "setup" and "version" are
 // dispatched apart because they must work without one.
 var commands = map[string]func(c *config.Config, args []string) error{
-	"doctor":  cmdDoctor,
-	"init":    cmdInit,
-	"tick":    cmdTick,
-	"run":     cmdRun,
-	"verify":  cmdVerify,
-	"forget":  cmdForget,
-	"prune":   cmdPrune,
-	"drill":   cmdDrill,
-	"restore": cmdRestore,
-	"status":  cmdStatus,
-	"escrow":  cmdEscrow,
+	"doctor":       cmdDoctor,
+	"init":         cmdInit,
+	"run-due":      cmdTick,
+	"start":        cmdRun,
+	"verify":       cmdVerify,
+	"forget":       cmdForget,
+	"prune":        cmdPrune,
+	"restore-test": cmdDrill,
+	"restore":      cmdRestore,
+	"status":       cmdStatus,
+	"recovery-kit": cmdEscrow,
 }
+
+// oldCommands are the names of 0.4.0 and older: crontabs and habits keep working.
+var oldCommands = map[string]string{"tick": "run-due", "run": "start", "drill": "restore-test", "escrow": "recovery-kit"}
 
 func main() {
 	// A dead output pipe (run | tee, and the terminal died) must not kill the tool
@@ -79,14 +90,16 @@ func run(args []string, stderr io.Writer) int {
 	if def == "" {
 		def = defaultConfig()
 	}
-	path := fs.String("c", def, "config path")
+	var path string
+	fs.StringVar(&path, "c", def, "config path")
+	fs.StringVar(&path, "config", def, "config path")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return exitcode.OK
 		}
 		return exitcode.Usage
 	}
-	err := dispatch(*path, fs.Args())
+	err := dispatch(path, fs.Args())
 	if err != nil {
 		fmt.Fprintln(stderr, "internxt-offsite:", err)
 	}
@@ -118,12 +131,12 @@ func dispatch(path string, args []string) error {
 		return nil
 	}
 	if path == "" {
-		return usageError("no config path: use -c or INTERNXT_OFFSITE_CONFIG")
+		return usageError("no config path: use --config or INTERNXT_OFFSITE_CONFIG")
 	}
 	if name == "config" {
 		return cmdConfig(path, args)
 	}
-	cmd, ok := commands[name]
+	cmd, ok := commands[cmp.Or(oldCommands[name], name)]
 	if !ok {
 		return usageError("unknown command %q", name)
 	}

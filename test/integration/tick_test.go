@@ -46,7 +46,7 @@ func TestTickNotify(t *testing.T) {
 	}
 	seedSchedule(t, base)
 
-	code, out := x.run("tick") // the empty set fails its sanity band: exit 3
+	code, out := x.run("run-due") // the empty set fails its sanity band: exit 3
 	runExpect(t, "tick", code, out, 3, "OK    set crit: snapshot", "FAIL  set empty: sanity")
 	mu.Lock()
 	defer mu.Unlock()
@@ -81,7 +81,7 @@ func TestTickNotify(t *testing.T) {
 		}
 		pings = nil
 		mu.Unlock()
-		code, out = x.run("run", "crit")
+		code, out = x.run("start", "crit")
 		mu.Lock()
 		runExpect(t, "steady run", code, out, 0, "OK    set crit: snapshot")
 		if slices.ContainsFunc(pings, seedPing) != seeded {
