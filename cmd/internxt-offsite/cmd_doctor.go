@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -182,7 +181,9 @@ func doctorDisk(ctx context.Context, k *checks, c *config.Config, treeOK bool) {
 			k.note("SKIP", "cloud account "+acct, "base_dir failed")
 			continue
 		}
-		k.report("cloud account "+acct, "lists files", listAccount(ctx, base, acct))
+		lctx, cancel := context.WithTimeout(ctx, time.Minute)
+		k.report("cloud account "+acct, "lists files", disk.Listed(lctx, filepath.Join(base, "bin", "rclone"), cloudConf(base), acct))
+		cancel()
 	}
 
 	ds, _ := sets.Resolve(c, d.Sets...) // validated: every name exists
@@ -198,22 +199,6 @@ func doctorDisk(ctx context.Context, k *checks, c *config.Config, treeOK bool) {
 		}
 		k.report("disk set "+s.Name, "exclude_file fits rsync", err)
 	}
-}
-
-// listAccount wants the account to list something within a minute, as the disk copy does before syncing it.
-func listAccount(ctx context.Context, base, acct string) error {
-	ctx, cancel := context.WithTimeout(ctx, time.Minute)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, filepath.Join(base, "bin", "rclone"), "--config", filepath.Join(base, "secrets", "rclone-cloud.conf"), "lsf", "--max-depth", "1", acct).Output() //nolint:gosec // bin under the checked base_dir, account from the config
-	var ee *exec.ExitError
-	switch {
-	case errors.As(err, &ee):
-		lines := strings.Split(strings.TrimSpace(string(ee.Stderr)), "\n")
-		return fmt.Errorf("%w: %s", err, lines[len(lines)-1])
-	case err == nil && len(bytes.TrimSpace(out)) == 0:
-		return errors.New("lists nothing, so the disk copy will not sync it")
-	}
-	return err
 }
 
 // rootFiles are what tick runs or reads as root; set hooks are checked when they run.

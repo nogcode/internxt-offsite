@@ -716,7 +716,7 @@ last copy started:
 |---|---|
 | `OK    set X, <path>: N files, W written, D deleted` | path copied |
 | `FAIL  set X: <path>: N of the M files on the disk were rewritten or deleted, more than a quarter: ...` | mass change (at least 100 files): ransomware or a mistake at the source looks like this. No snapshot is deleted; check the source. Reported once: the next copy compares with this one |
-| `FAIL  account A: A lists nothing, so it was not synced: ...` | check the account or its login |
+| `FAIL  account A: A lists nothing, so it is not synced: ...` | check the account or its login |
 | `FAIL  account A: A: the sync would delete more than 1000 files, ...` and `FAIL  disk: the last scrub of this disk found uncorrectable errors: ...` | 15.5 |
 
 ### 15.3 `status`, `doctor` and `eject`

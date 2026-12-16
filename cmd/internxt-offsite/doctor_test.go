@@ -320,7 +320,7 @@ func TestDoctorDisk(t *testing.T) {
 		"FAIL  config: repos: bad\n",
 		"OK    disk config: valid, 1 sets, 1 cloud accounts\n",
 		"WARN  disk: no disk with the label is connected (label offline): the copy waits until one is plugged in\n",
-		"FAIL  cloud account acct:: lists nothing, so the disk copy will not sync it\n",
+		"FAIL  cloud account acct:: acct: lists nothing, so it is not synced",
 		"FAIL  disk set photos: photos.exclude line 2: \"**/cache\"",
 		"missing rclone-cloud.conf",
 		"FAIL  disk alerts: ",

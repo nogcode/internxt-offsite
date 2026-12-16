@@ -109,12 +109,8 @@ func parseStats(out []byte) Stats {
 func Cloud(ctx context.Context, rclone, conf, account, dst string, exclude []string, dryRun bool) error {
 	ctx, cancel := context.WithTimeout(ctx, cloudLimit)
 	defer cancel()
-	out, err := run(ctx, false, rclone, "--config", conf, "lsf", "--max-depth", "1", account)
-	if err != nil {
+	if err := Listed(ctx, rclone, conf, account); err != nil {
 		return err
-	}
-	if len(bytes.TrimSpace(out)) == 0 {
-		return fmt.Errorf("%s lists nothing, so it was not synced: a sync from an empty listing would empty its copy", account)
 	}
 	args := []string{"--config", conf, "sync", account, dst, "--max-delete", strconv.Itoa(maxDelete)}
 	for _, e := range exclude {
@@ -123,12 +119,22 @@ func Cloud(ctx context.Context, rclone, conf, account, dst string, exclude []str
 	if dryRun {
 		args = append(args, "--dry-run")
 	}
-	_, err = run(ctx, true, rclone, args...)
+	_, err := run(ctx, true, rclone, args...)
 	switch {
 	case err != nil && strings.Contains(err.Error(), "max-delete threshold reached"):
 		return fmt.Errorf("%s: the sync would delete more than %d files, so it stopped: check the account, then sync it by hand with the rclone command: %w", account, maxDelete, err)
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return fmt.Errorf("%s: the sync took over %v and was stopped: %w", account, cloudLimit, err)
+	}
+	return err
+}
+
+// Listed is an error when account lists nothing: it is then not synced, since
+// a sync from an empty listing would empty its copy.
+func Listed(ctx context.Context, rclone, conf, account string) error {
+	out, err := run(ctx, false, rclone, "--config", conf, "lsf", "--max-depth", "1", account)
+	if err == nil && len(bytes.TrimSpace(out)) == 0 {
+		err = fmt.Errorf("%s lists nothing, so it is not synced: a sync from an empty listing would empty its copy", account)
 	}
 	return err
 }
