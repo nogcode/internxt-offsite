@@ -95,13 +95,12 @@ func diskAction(ctx context.Context, c *config.Config, w io.Writer, dev disk.Dev
 			x.warn("alerts", n.Start(ctx, notify.CheckDisk, rid))
 		}
 	}
-	what := "copy"
-	if dryRun {
-		what = "dry run, nothing is written"
-	}
-	fmt.Fprintf(w, "START disk %s at %s: %s\n", dev.UUID, c.Disk.MountPoint, what)
+	fmt.Fprintf(w, "START disk %s at %s\n", dev.UUID, c.Disk.MountPoint)
 	rec := st.Disks[dev.UUID]
 	x.copy(ctx, &rec)
+	if x.halted(ctx) {
+		x.worst = max(x.worst, exitcode.Fail) // a signal: not "finished with problems"
+	}
 	if rec.Damaged {
 		x.fail(exitcode.Partial, "disk", disk.ErrDamaged)
 	}
@@ -182,7 +181,7 @@ func (x *diskRun) copy(ctx context.Context, rec *disk.Record) {
 		name, folder, _ := strings.Cut(a, ":")
 		err := disk.Cloud(ctx, filepath.Join(base, "bin", "rclone"), cloudConf(base), a, filepath.Join(mp, "data", "cloud", name, folder), d.CloudExclude, x.dryRun)
 		if err != nil {
-			x.fail(x.code(ctx), "account "+a, err)
+			x.fail(exitcode.Partial, "account "+a, err)
 			continue
 		}
 		fmt.Fprintf(x.w, "OK    account %s\n", a)
@@ -207,7 +206,7 @@ func (x *diskRun) copy(ctx context.Context, rec *disk.Record) {
 		fmt.Fprintln(x.w, "START scrub: reading the whole disk to check it")
 		damaged, err := disk.Scrub(ctx, mp)
 		if err != nil { // a cancelled scrub records nothing
-			x.fail(x.code(ctx), "scrub", err)
+			x.fail(exitcode.Partial, "scrub", err)
 			return
 		}
 		rec.LastScrub, rec.Damaged = time.Now(), damaged
@@ -221,11 +220,10 @@ func (x *diskRun) copy(ctx context.Context, rec *disk.Record) {
 func (x *diskRun) set(ctx context.Context, r *sets.Runner, s config.Set) {
 	p, err := r.Prepare(ctx, s)
 	if err != nil {
-		x.fail(x.code(ctx), "set "+s.Name, err)
+		x.fail(exitcode.Partial, "set "+s.Name, err)
 		return
 	}
 	var errs []error
-	var sum disk.Stats
 	for i, src := range p.Paths {
 		excludes, err := sets.RsyncExcludes(x.c.General.BaseDir, s, i)
 		var st disk.Stats
@@ -242,25 +240,17 @@ func (x *diskRun) set(ctx context.Context, r *sets.Runner, s config.Set) {
 			x.stopped = true
 			break
 		}
-		sum.Files, sum.Transferred, sum.Deleted = sum.Files+st.Files, sum.Transferred+st.Transferred, sum.Deleted+st.Deleted
+		if err == nil {
+			fmt.Fprintf(x.w, "OK    set %s, %s: %d files, %d written, %d deleted\n", s.Name, s.Paths[i], st.Files, st.Transferred, st.Deleted)
+		}
 	}
 	copyErr := errors.Join(errs...)
 	if err := errors.Join(copyErr, r.Finish(ctx, p, copyErr)); err != nil {
-		x.fail(x.code(ctx), "set "+s.Name, err)
-		return
+		x.fail(exitcode.Partial, "set "+s.Name, err)
 	}
-	fmt.Fprintf(x.w, "OK    set %s: %d files, %d written, %d deleted\n", s.Name, sum.Files, sum.Transferred, sum.Deleted)
 }
 
 func (x *diskRun) halted(ctx context.Context) bool { return x.stopped || ctx.Err() != nil }
-
-// code is a set's or account's failure: 3, or 1 when a signal stopped the action.
-func (x *diskRun) code(ctx context.Context) int {
-	if x.halted(ctx) {
-		return exitcode.Fail
-	}
-	return exitcode.Partial
-}
 
 func (x *diskRun) fail(code int, name string, err error) {
 	fmt.Fprintf(x.w, "FAIL  %s: %v\n", name, err)

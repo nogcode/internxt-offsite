@@ -126,7 +126,7 @@ func TestDiskCopy(t *testing.T) {
 	d.Sets = d.Sets[:1]
 	copyTo(false, exitcode.OK)
 	st, err := disk.ReadState(base)
-	if !strings.Contains(out.String(), "set data: 1 files, 0 written, 0 deleted") || snaps() != 3 ||
+	if !strings.Contains(out.String(), "1 files, 0 written, 0 deleted") || snaps() != 3 ||
 		err != nil || st.LastResult != 0 || st.Disks["u1"].LastCopy.IsZero() || st.Disks["u1"].LastScrub.IsZero() {
 		t.Fatalf("%d snapshots, state %+v %v\n%s", snaps(), st, err, out.String())
 	}
