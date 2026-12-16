@@ -156,6 +156,10 @@ func doctorDisk(ctx context.Context, k *checks, c *config.Config, treeOK bool) {
 	}
 	base := c.General.BaseDir
 	k.report("disk config", fmt.Sprintf("valid, %d sets, %d cloud accounts", len(d.Sets), len(d.CloudAccounts)), nil)
+	if d.URLFile != "" && c.Notify.Type == "healthchecks" { // a copy only warns in tick.log, and a check never pinged never alerts
+		_, err := notify.NewDisk(c.Notify, d.URLFile, base)
+		k.report("disk alerts", "ping_urls_file valid", err)
+	}
 	var missing []error
 	for _, t := range diskTools {
 		if _, err := exec.LookPath(t); err != nil {

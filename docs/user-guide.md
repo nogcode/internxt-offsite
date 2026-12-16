@@ -723,7 +723,7 @@ last copy started:
 
 - `status` adds `disk copy:`: `running now`, the last copy (start, duration, exit code and its first
   `FAIL` line), each disk by UUID with its last clean copy and last scrub, and the disk plugged in now.
-- `doctor` adds `disk config`, `disk tools`, `disk` (none plugged in is `WARN`), `cloud account A`
+- `doctor` adds `disk config`, `disk alerts` (`ping_urls_file`), `disk tools`, `disk` (none plugged in is `WARN`), `cloud account A`
   (lists something within 1 min) and `disk set X` (its `exclude_file` fits rsync). It mounts nothing.
 - `eject` waits for a copy in progress (up to 24 h), unmounts the disk and powers it off:
   `OK    eject: the disk can be pulled out`.

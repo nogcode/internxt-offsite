@@ -309,9 +309,9 @@ func TestDoctorDisk(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := &config.Config{
-		General: config.General{BaseDir: base}, RemoteErr: errors.New("repos: bad"),
+		General: config.General{BaseDir: base}, RemoteErr: errors.New("repos: bad"), Notify: config.Notify{Type: "healthchecks"},
 		Sets: []config.Set{{Name: "photos", Paths: []string{"/srv/photos"}, ExcludeFile: "photos.exclude"}},
-		Disk: &config.Disk{Label: "offline", Sets: []string{"photos"}, CloudAccounts: []string{"acct:"}},
+		Disk: &config.Disk{Label: "offline", Sets: []string{"photos"}, CloudAccounts: []string{"acct:"}, URLFile: "secrets/hc-disk.url"},
 	}
 	var b bytes.Buffer
 	_ = doctor(context.Background(), c, &b)
@@ -323,6 +323,7 @@ func TestDoctorDisk(t *testing.T) {
 		"FAIL  cloud account acct:: lists nothing, so the disk copy will not sync it\n",
 		"FAIL  disk set photos: photos.exclude line 2: \"**/cache\"",
 		"missing rclone-cloud.conf",
+		"FAIL  disk alerts: ",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("doctor lacks %q:\n%s", want, out)
