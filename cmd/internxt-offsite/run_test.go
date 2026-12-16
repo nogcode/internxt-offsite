@@ -492,6 +492,10 @@ esac
 				strings.Contains(b.String(), "SEED  set big: window ended in tranche 2/2; about 4096 bytes to upload again") != tt.closed {
 				t.Errorf("err %v, state %+v (%v), closed %v; output:\n%s", err, st, serr, x.closed, b.String())
 			}
+			// the report holds the cut tranche too; on a signal jobs adds the failure
+			if rs := x.report.Sets; (len(rs) == 2 && rs[1].Status == "cut" && *rs[1].Seed == state.Seed{K: 2, N: 2} && rs[1].Seconds > 0) != tt.closed {
+				t.Errorf("report sets %+v", rs)
+			}
 		})
 	}
 }

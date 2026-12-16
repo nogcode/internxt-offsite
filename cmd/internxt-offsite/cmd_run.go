@@ -376,6 +376,11 @@ func (x *runState) tranches(ctx context.Context, eng *engine.Engine, s config.Se
 			x.warn("seed cut", cerr)
 			if windowEnded(err) {
 				fmt.Fprintf(x.w, "SEED  set %s: window ended in tranche %d/%d; about %d bytes to upload again\n", s.Name, k, n, lost)
+				r := state.SetReport{Name: s.Name, Status: "cut", Seed: &state.Seed{K: k, N: n}, Seconds: time.Since(start).Seconds()}
+				if after, err := x.remote.Usage(ctx); err == nil && u.Limit > 0 { // restic gives no summary; 0: unknown
+					r.DataAdded = max(after.Used-u.Used, 0)
+				}
+				x.report.Sets = append(x.report.Sets, r)
 				x.closed = true
 				return nil
 			}

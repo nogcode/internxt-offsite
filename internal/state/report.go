@@ -37,9 +37,9 @@ type Report struct {
 // SetReport is one set's outcome in a run.
 type SetReport struct {
 	Name      string  `json:"name"`
-	Status    string  `json:"status"` // ok, fail or skip
+	Status    string  `json:"status"` // ok, fail, skip, or cut (the window ended in the tranche)
 	Seed      *Seed   `json:"seed,omitempty"`
-	DataAdded int64   `json:"data_added_bytes"` // restic data_added_packed
+	DataAdded int64   `json:"data_added_bytes"` // restic data_added_packed; cut: growth of the used quota
 	Files     int64   `json:"files"`            // restic total_files_processed
 	Seconds   float64 `json:"seconds"`
 	Error     string  `json:"error,omitempty"`
