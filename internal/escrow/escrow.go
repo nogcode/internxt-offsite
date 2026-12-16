@@ -440,7 +440,7 @@ keeps them apart.
    machine. "repo already locked, waiting": the NAS holds an exclusive lock;
    let it wait, rerun if it exits 11 after 3 h, never unlock from here.
 4. restic -r rclone:inxt:<remote> snapshots --host nas. Tags = set name; add
-   --tag <set> to filter. Tag seed-partial = set never finished its seed.
+   --tag <set> to filter. Tag seed-partial = set never finished its initial backup.
 5. Restore by snapshot subpath (the Paths column of step 4; restic ls <id>
    shows what is below it), as root so the numeric uid/gid the containers
    expect survive:

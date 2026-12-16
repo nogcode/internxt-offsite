@@ -6,14 +6,14 @@ The tool is data-agnostic: it backs up the paths listed in its configuration wit
 [restic](https://restic.net), which talks to Internxt through
 `rclone serve restic --stdio --append-only` and [rclone](https://rclone.org)'s native
 `internxt` backend. No docker. It compensates for Internxt's limits in code: read-back
-verification of every uploaded pack, resumable seeding in tranches, rate-limit aware
-scheduling, a deletion tripwire and dead-man alerts.
+verification of every uploaded pack, a resumable initial backup in batches, rate-limit aware
+scheduling, a deletion check and dead-man alerts.
 
 ## Status
 
 Beta: used by its author on one NAS. Commands, configuration keys and
 output may still change between releases. Do a test restore yourself before you rely on
-it (`drill`, `restore`, and `docs/dr-runbook.md`).
+it (`restore-test`, `restore`, and `docs/dr-runbook.md`).
 
 ## Requirements
 
@@ -89,8 +89,8 @@ gh attestation verify internxt-offsite-linux-amd64 --repo nogcode/internxt-offsi
 
 ## Docs
 
-- [docs/user-guide.md](docs/user-guide.md): install, Internxt login, first run, alerts, exit codes, retention, escrow.
-- [docs/dr-runbook.md](docs/dr-runbook.md): restore on another machine with the escrow kit.
+- [docs/user-guide.md](docs/user-guide.md): install, Internxt login, first run, alerts, exit codes, retention, recovery kit.
+- [docs/dr-runbook.md](docs/dr-runbook.md): restore on another machine with the recovery kit.
 - [docs/manual-tests.md](docs/manual-tests.md): end-to-end tests by hand before production (laptop, then NAS).
 
 ## Rules for this repository

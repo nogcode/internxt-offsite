@@ -43,7 +43,7 @@ tags.
   to start the restored services.
 - `age` ≥ 1.1, `age-plugin-yubikey` and `pcscd` running (if there is no package, the binary
   from the GitHub releases of `str4d/age-plugin-yubikey`).
-- One YubiKey and its PIN; the kit and its sha256 (`escrow export` prints `sha256 …`).
+- One YubiKey and its PIN; the kit and its sha256 (`recovery-kit create` prints `sha256 …`).
 - Internxt email, password and 2FA, or a recovery code.
 - Free disk: the size of what you restore, or twice that on the section 7 route.
 
@@ -65,7 +65,7 @@ age -d -i ~/yk-id.txt kit-<date>.tar.age | tar -x -C "$K"   # asks for PIN and t
 (cd "$K" && sha256sum -c MANIFEST.sha256)        # all "OK"
 ```
 
-Optional, without writing anything decrypted: `internxt-offsite -c <config.toml> escrow test -i ~/yk-id.txt kit-<date>.tar.age`
+Optional, without writing anything decrypted: `internxt-offsite -c <config.toml> recovery-kit test -i ~/yk-id.txt kit-<date>.tar.age`
 (any valid config works, e.g. `examples/config.example.toml`).
 
 ## 4. restic 0.19.1 and rclone 1.76.0
@@ -109,9 +109,9 @@ grep '^repo ' "$K/versions.txt"                  # repo <name> = rclone:inxt:<re
 rs -r rclone:inxt:<remote> snapshots --host nas  # Tags = set (--tag <set> filters); Paths = snapshot path
 ```
 
-- Tag `seed-partial`: that set never finished its seed and the restore will be incomplete.
+- Tag `seed-partial`: that set never finished its initial backup and the restore will be incomplete.
 - If 429s appear, change `rclone.connections=4` to `2`.
-- If the NAS holds the exclusive lock (check after the daily `run`, Sunday `verify`, `forget`/`prune`),
+- If the NAS holds the exclusive lock (check after the daily backup, Sunday `verify`, `forget`/`prune`),
   restic waits and only prints `repo already locked, waiting up to 3h0m0s for the lock`: do not interrupt it.
   If it exits with 11 after 3 h, rerun the command. Never `unlock` from here: it does not remove the NAS's live lock
   (only stale ones), and `unlock --remove-all` would remove it.
@@ -156,40 +156,40 @@ restic -r <disk>/<repo> restore <id>:<subpath> --target <target> --exclude-xattr
 
 ## 8. Keep backing up from the new NAS
 
-1. Disable the old NAS's tick **before** you enable the new one's: there can be only one writer.
+1. Disable the old NAS's scheduled `run-due` (`tick` before 0.5.0) **before** you enable the new one's: there can be only one writer.
 2. Mount the data at the same paths: restic reuses the parent snapshot.
-   If they change, the first backup rereads everything and uploads very little (deduplication), but the tripwire
-   flags every earlier snapshot (`not made by this tool: paths ... are not set X's`) and blocks
+   If they change, the first backup rereads everything and uploads very little (deduplication), but the deletion check
+   flags every earlier snapshot (`does not match this config: paths ... are not set X's`) and blocks
    `forget`/`prune` (exit 13): check they are the old NAS's and acknowledge (ack) them (guide, 8.2).
-   With the seed half done, the tranche plan refuses (guide, 4.6).
+   With the initial backup half done, the batch plan refuses (guide, 4.6).
 3. `internxt-offsite install --base-dir <BASE>` (guide, 2.1).
 4. Copy `config.toml`, `secrets/` and `state/` from the old NAS.
    If the NAS was lost (E2) there is no `state/` and the start is not equivalent (the plan does not cover this case):
    - `restic.pw` from the kit; `etc/config.toml`, the hooks and the exclude files from the kit, at the same paths under `BASE`, owned by root and the hooks `chmod 755` (check `base_dir`, the data paths and the container names in them); with a kit from before v0.3.1, `config.toml` rebuilt with `config`, with the same remotes and set names; `secrets/hc.url` created again (it is not in the kit; without it `doctor` fails with `missing hc.url`).
-   - Each set's seed is measured and planned again: it rereads everything and uploads very little.
-   - All packs are unverified again. `forget` and `prune` delete nothing until all of them are read back, and every `run` and `verify` exits with 1 (`packs unverified longer than verify.seed_lag_weeks`) while any pack uploaded more than 4 weeks ago is left.
-   - Once the seeds are planned again, every `run` reads them back until its window ends (03:30); `status` shows `unverified packs: 0` when it is done.
+   - The initial backup of each set is measured and planned again: it rereads everything and uploads very little.
+   - All packs are unverified again. `forget` and `prune` delete nothing until all of them are read back, and every backup and `verify` exits with 1 (`packs unverified longer than verify.max_unverified_weeks`) while any pack uploaded more than 4 weeks ago is left.
+   - Once the initial backups are planned again, every backup reads them back until its window ends (03:30); `status` shows `unverified packs: 0` when it is done.
 5. If `secrets/rclone.conf` does not come along: log in with `config`, `Internxt login` (guide, 2.3).
 6. `doctor` green.
-7. Schedule `tick` every 15 min (cron, a systemd timer or the NAS's task scheduler) with the line `install` prints.
-8. New `escrow export`, `escrow test` with both YubiKeys, and `drill`.
+7. Schedule `run-due` every 15 min (cron, a systemd timer or the NAS's task scheduler) with the line `install` prints.
+8. New `recovery-kit create`, `recovery-kit test` with both YubiKeys, and `restore-test`.
 9. Delete the temporary material: `rm -rf "$K" ~/yk-id.txt` and `shred -u "$D/rclone.conf"`.
 
 ## 9. Yearly rehearsal
 
 On a machine **other than the NAS** (live USB or VM) and with no access to the NAS. The first one when
-the `services` seed finishes; after that, once a year.
+the initial backup of `services` finishes; after that, once a year.
 
 With the NAS running (this rehearsal, E1 from Internxt or E3), restore on a weekday, after
-the daily `run` passes its check (`OK    repo <R> check: structure consistent` in `logs/tick.log`;
-while the repo is still in its seed there is no check), and finish before the next 04:30. Never on a Sunday
+the daily backup passes its check (`OK    repo <R> check: no structural errors` in `logs/tick.log`;
+while the repo is still in its initial backup there is no check), and finish before the next 04:30. Never on a Sunday
 (`verify` at 06:00; `maintenance` on the first Sunday, at 07:00). With `--retry-lock` the restore
 only waits for the NAS; the NAS pays the cost: while you restore it cannot take its exclusive lock, and its
 check, `verify` or `prune` exit with 11, are retried once after 30 min and then fail (alert).
 A failed check blocks `forget`/`prune` until the next green one. Nothing is lost.
 
 - [ ] The kit's sha256 matches the one written down and it is the latest exported.
-- [ ] **YubiKey A only**: `age-plugin-yubikey --identity` and `escrow test -i` (or `age -d … | tar -t`) give OK.
+- [ ] **YubiKey A only**: `age-plugin-yubikey --identity` and `recovery-kit test -i` (or `age -d … | tar -t`) give OK.
 - [ ] **YubiKey B only**: the same. Both PINs are known.
 - [ ] Manual decryption (section 3) works without `internxt-offsite` and `sha256sum -c` gives all OK.
 - [ ] The password manager holds the same `restic.pw` as the kit.
@@ -199,7 +199,7 @@ A failed check blocks `forget`/`prune` until the next green one. Nothing is lost
 - [ ] A `services` project restores completely (section 6) and works with `docker compose up -d`.
 - [ ] POSIX ACLs of the shared folders: `getfattr -d -m 'system.posix_acl' <file>` on the NAS and on the restored copy.
       If they are not restored, write it down in this section.
-- [ ] `versions.txt` matches `sha256sum <BASE>/bin/{restic,rclone}` on the NAS; if not, a new `escrow export`.
+- [ ] `versions.txt` matches `sha256sum <BASE>/bin/{restic,rclone}` on the NAS; if not, a new `recovery-kit create`.
 - [ ] Write down the date, the duration, the MB/s and the problems, and update this
       runbook and `RUNBOOK.txt` (`internal/escrow`).
 - [ ] Cleanup: `rm -rf "$K" ~/yk-id.txt "$D"` (`shred -u` the `rclone.conf` first). If the machine is not yours, destroy the VM or the disk.
