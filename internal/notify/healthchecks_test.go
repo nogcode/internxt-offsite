@@ -142,7 +142,7 @@ func (h *hang) RoundTrip(r *http.Request) (*http.Response, error) {
 func TestTimeout(t *testing.T) {
 	tr := &hang{}
 	h := &Healthchecks{
-		urls: map[string]string{CheckDaily: "https://hc.invalid/d"}, client: &http.Client{Transport: tr},
+		urls: map[string]string{CheckDaily: "https://hc.invalid/d"}, known: checks, client: &http.Client{Transport: tr},
 		timeout: 20 * time.Millisecond, retries: pingRetries, backoff: time.Millisecond,
 	}
 	// without the per-attempt timeout the first attempt would hang until this context ends: 1 attempt
@@ -194,7 +194,7 @@ func TestParseURLs(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := parseURLs([]byte(tt.data))
+			_, err := parseURLs([]byte(tt.data), checks)
 			switch {
 			case tt.wantErr == "" && err != nil:
 				t.Fatalf("unexpected error %v", err)
@@ -229,7 +229,7 @@ func TestNewHealthchecksFileMode(t *testing.T) {
 }
 
 func TestMissing(t *testing.T) {
-	h := &Healthchecks{urls: map[string]string{CheckDaily: "https://h/d", CheckSeed: "https://h/s"}}
+	h := &Healthchecks{urls: map[string]string{CheckDaily: "https://h/d", CheckSeed: "https://h/s"}, known: checks}
 	if got := strings.Join(h.Missing(), ","); got != "verify,monthly,tripwire" {
 		t.Errorf("Missing = %s", got)
 	}

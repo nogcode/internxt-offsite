@@ -72,7 +72,7 @@ func TestCreateChecks(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		urls, err := parseURLs(data)
+		urls, err := parseURLs(data, checks)
 		if err != nil || len(urls) != len(checks) || urls[CheckDaily] != "https://hc-ping.com/uuid-ixo-daily" {
 			t.Fatalf("url file %q: %v", data, err)
 		}

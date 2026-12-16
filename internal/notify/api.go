@@ -60,7 +60,7 @@ func CreateChecks(ctx context.Context, key string) ([]byte, error) {
 		fmt.Fprintf(&b, "%s %s\n", c, res.PingURL)
 	}
 	data := []byte(b.String())
-	if _, err := parseURLs(data); err != nil { // what run will read back
+	if _, err := parseURLs(data, checks); err != nil { // what run will read back
 		return nil, fmt.Errorf("healthchecks: %w", err)
 	}
 	return data, nil

@@ -17,6 +17,7 @@ import (
 // Healthchecks pings a check's URL: <url>/start, then the outcome. The URLs are secrets.
 type Healthchecks struct {
 	urls    map[string]string // check -> ping URL without a trailing slash
+	known   []string          // the checks its file may name
 	client  *http.Client
 	timeout time.Duration // per attempt
 	retries int           // after the first attempt
@@ -30,22 +31,24 @@ const (
 )
 
 // NewHealthchecks reads the ping URLs from the file at path, which must be no looser than 0600.
-func NewHealthchecks(path string) (*Healthchecks, error) {
+func NewHealthchecks(path string) (*Healthchecks, error) { return newHealthchecks(path, checks) }
+
+func newHealthchecks(path string, known []string) (*Healthchecks, error) {
 	data, err := readURLFile(path)
 	if err != nil {
 		return nil, err
 	}
-	urls, err := parseURLs(data)
+	urls, err := parseURLs(data, known)
 	if err != nil {
 		return nil, fmt.Errorf("ping_urls_file: %w", err)
 	}
-	return &Healthchecks{urls: urls, client: &http.Client{}, timeout: pingTimeout, retries: pingRetries, backoff: pingBackoff}, nil
+	return &Healthchecks{urls: urls, known: known, client: &http.Client{}, timeout: pingTimeout, retries: pingRetries, backoff: pingBackoff}, nil
 }
 
 // Missing returns the checks the file has no ping URL for: they are never pinged.
 func (h *Healthchecks) Missing() []string {
 	var m []string
-	for _, c := range checks {
+	for _, c := range h.known {
 		if _, ok := h.urls[c]; !ok {
 			m = append(m, c)
 		}
@@ -117,7 +120,7 @@ func (h *Healthchecks) try(ctx context.Context, u, body string) (retry bool, err
 // pingURL returns the URL for check. A check the file does not name is not
 // pinged: falling back to daily would turn a red daily check green.
 func (h *Healthchecks) pingURL(check string) (string, error) {
-	if !slices.Contains(checks, check) {
+	if !slices.Contains(h.known, check) {
 		return "", fmt.Errorf("unknown check %q", check)
 	}
 	if u, ok := h.urls[check]; ok {
@@ -147,9 +150,10 @@ func readURLFile(path string) ([]byte, error) {
 	return data, nil
 }
 
-// parseURLs reads "<check> <https-url>" lines; blank lines and # comments are skipped.
-// Errors never echo a line, because a misplaced ping URL is a secret.
-func parseURLs(data []byte) (map[string]string, error) {
+// parseURLs reads "<check> <https-url>" lines of the checks known, the first one
+// required; blank lines and # comments are skipped. Errors never echo a line,
+// because a misplaced ping URL is a secret.
+func parseURLs(data []byte, known []string) (map[string]string, error) {
 	urls := map[string]string{}
 	n := 0
 	for line := range strings.Lines(string(data)) {
@@ -163,8 +167,8 @@ func parseURLs(data []byte) (map[string]string, error) {
 			return nil, fmt.Errorf("line %d: want \"<check> <ping-url>\"", n)
 		}
 		check, u := f[0], f[1]
-		if !slices.Contains(checks, check) {
-			return nil, fmt.Errorf("line %d: unknown check (want one of %s)", n, strings.Join(checks, ", "))
+		if !slices.Contains(known, check) {
+			return nil, fmt.Errorf("line %d: unknown check (want one of %s)", n, strings.Join(known, ", "))
 		}
 		if _, dup := urls[check]; dup {
 			return nil, fmt.Errorf("line %d: duplicate check %s", n, check)
@@ -174,8 +178,8 @@ func parseURLs(data []byte) (map[string]string, error) {
 		}
 		urls[check] = strings.TrimSuffix(u, "/")
 	}
-	if _, ok := urls[CheckDaily]; !ok {
-		return nil, fmt.Errorf("no %s ping URL", CheckDaily)
+	if _, ok := urls[known[0]]; !ok {
+		return nil, fmt.Errorf("no %s ping URL", known[0])
 	}
 	return urls, nil
 }

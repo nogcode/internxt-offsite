@@ -16,9 +16,16 @@ const (
 	CheckMonthly  = "monthly"
 	CheckTripwire = "tripwire"
 	CheckSeed     = "seed"
+	// the disk copy's, in a URL file of their own
+	CheckDisk     = "disk"
+	CheckRotation = "rotation"
 )
 
-var checks = []string{CheckDaily, CheckVerify, CheckMonthly, CheckTripwire, CheckSeed}
+// The checks each URL file may name; the first one is required.
+var (
+	checks     = []string{CheckDaily, CheckVerify, CheckMonthly, CheckTripwire, CheckSeed}
+	diskChecks = []string{CheckDisk, CheckRotation}
+)
 
 // Notifier pings the monitoring service around one run. A returned error is for
 // the caller to log; a notifier failure never changes the run's exit code. Pass
@@ -33,15 +40,28 @@ type Notifier interface {
 // New returns the notifier for n, nil for notify.type = "none"; a healthchecks
 // URL file is read from under baseDir.
 func New(n config.Notify, baseDir string) (Notifier, error) {
-	switch n.Type {
+	return newNotifier(n.Type, filepath.Join(baseDir, n.URLFile), checks)
+}
+
+// NewDisk returns the disk copy's notifier: alerts.type with urlFile (disk.ping_urls_file),
+// which names the checks disk and rotation; nil without a urlFile.
+func NewDisk(n config.Notify, urlFile, baseDir string) (Notifier, error) {
+	if urlFile == "" {
+		return nil, nil
+	}
+	return newNotifier(n.Type, filepath.Join(baseDir, urlFile), diskChecks)
+}
+
+func newNotifier(typ, path string, known []string) (Notifier, error) {
+	switch typ {
 	case "none":
 		return nil, nil
 	case "healthchecks":
-		h, err := NewHealthchecks(filepath.Join(baseDir, n.URLFile))
+		h, err := newHealthchecks(path, known)
 		if err != nil {
 			return nil, err
 		}
 		return h, nil
 	}
-	return nil, fmt.Errorf("alerts: unknown type %q", n.Type)
+	return nil, fmt.Errorf("alerts: unknown type %q", typ)
 }
