@@ -42,6 +42,19 @@ func Resolve(c *config.Config, names ...string) ([]config.Set, error) {
 	return slices.DeleteFunc(sets, func(s config.Set) bool { return !slices.Contains(names, s.Name) }), errors.Join(errs...)
 }
 
+// ResolveRemote is Resolve for the remote copy: it leaves out the sets without a
+// repo, and a name among them is an error.
+func ResolveRemote(c *config.Config, names ...string) ([]config.Set, error) {
+	all, err := Resolve(c, names...)
+	errs := []error{err}
+	for _, s := range all {
+		if s.Repo == "" && len(names) > 0 {
+			errs = append(errs, fmt.Errorf("set %q goes only to the disk: it has no repo", s.Name))
+		}
+	}
+	return slices.DeleteFunc(all, func(s config.Set) bool { return s.Repo == "" }), errors.Join(errs...)
+}
+
 // Stats is the pre-backup walk of a set's paths.
 type Stats struct {
 	Files int64 `json:"files"`

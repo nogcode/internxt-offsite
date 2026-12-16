@@ -32,7 +32,7 @@ type tickAction struct {
 // tickActions is keyed by schedule action name; tests swap the bodies.
 var tickActions = map[string]tickAction{
 	schedule.Run: {notify.CheckDaily, func(ctx context.Context, e *env) int {
-		all, _ := sets.Resolve(e.c) // no names to reject
+		all, _ := sets.ResolveRemote(e.c) // no names to reject
 		return runAction(ctx, e, all)
 	}},
 	schedule.Verify:      {notify.CheckVerify, withRemote(verifyAction)},

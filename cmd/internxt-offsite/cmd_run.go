@@ -45,7 +45,7 @@ func cmdRun(c *config.Config, args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return usageError(runUsage)
 	}
-	selected, err := sets.Resolve(c, fs.Args()...)
+	selected, err := sets.ResolveRemote(c, fs.Args()...)
 	if err != nil {
 		return usageError("%s: %v", runUsage, err)
 	}

@@ -45,6 +45,20 @@ func TestResolve(t *testing.T) {
 	}
 }
 
+// start, run-due and forget resolve through ResolveRemote; restore and status use RemoteSets.
+func TestResolveRemote(t *testing.T) {
+	c := &config.Config{Sets: []config.Set{{Name: "a", Repo: "main"}, {Name: "d"}}}
+	if got, err := ResolveRemote(c); err != nil || len(got) != 1 || got[0].Name != "a" {
+		t.Errorf("all = %v %v", got, err)
+	}
+	if _, err := ResolveRemote(c, "a", "d"); err == nil || !strings.Contains(err.Error(), `set "d" goes only to the disk`) {
+		t.Errorf("disk-only named: %v", err)
+	}
+	if got := c.RemoteSets(); len(got) != 1 || got[0].Name != "a" || len(c.Sets) != 2 {
+		t.Errorf("RemoteSets = %v, config %v", got, c.Sets)
+	}
+}
+
 func TestCheckSanity(t *testing.T) {
 	last := Stats{Files: 1000, Bytes: 1 << 30}
 	tests := []struct {

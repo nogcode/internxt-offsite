@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -148,6 +149,12 @@ func Default() *Config {
 		Retention: Retention{Default: Keep{Daily: 14, Weekly: 4, Monthly: 12, Yearly: 2}},
 		Verify:    defaultVerify(),
 	}
+}
+
+// RemoteSets returns the sets that go to the remote, in file order: those with a
+// repo. A set without one goes only to the disk.
+func (c *Config) RemoteSets() []Set {
+	return slices.DeleteFunc(slices.Clone(c.Sets), func(s Set) bool { return s.Repo == "" })
 }
 
 // Load reads, strictly decodes and validates the config at path. On a

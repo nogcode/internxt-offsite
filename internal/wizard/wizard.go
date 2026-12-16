@@ -126,6 +126,9 @@ func Run(in io.Reader, out io.Writer, path string, launch func(rclone, conf, std
 func strange(before, after []config.Set) []string {
 	var names []string
 	for _, o := range before {
+		if o.Repo == "" { // a disk-only set has no snapshots in the remote
+			continue
+		}
 		i := slices.IndexFunc(after, func(s config.Set) bool { return s.Name == o.Name && s.Repo == o.Repo })
 		if i < 0 || slices.ContainsFunc(o.Paths, func(p string) bool { return !slices.Contains(after[i].Paths, p) }) {
 			names = append(names, o.Name)

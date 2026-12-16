@@ -30,7 +30,7 @@ func cmdRestore(c *config.Config, args []string) error {
 	if err := os.MkdirAll(src.Dir, 0o700); err != nil { // restored plaintext: private like the rest of base_dir
 		return err
 	}
-	for _, s := range c.Sets {
+	for _, s := range c.RemoteSets() {
 		e, err := engine.New(c, s.Repo)
 		if err != nil {
 			return err

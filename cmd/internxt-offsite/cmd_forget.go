@@ -129,7 +129,7 @@ func retentionAction(ctx context.Context, e *env, forget bool, repack string, co
 			return r.Green()
 		},
 	}
-	ordered, _ := sets.Resolve(e.c) // all sets: no names to reject
+	ordered, _ := sets.ResolveRemote(e.c) // no names to reject
 	if forget {
 		for _, s := range ordered {
 			eng, err := engine.New(e.c, s.Repo)

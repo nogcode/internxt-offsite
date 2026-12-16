@@ -169,7 +169,7 @@ func statusRemote(ctx context.Context, c *config.Config, w io.Writer) error {
 	fmt.Fprintln(w, "initial backup:")
 	store := seed.Store{BaseDir: base}
 	var orphans int64
-	for _, s := range c.Sets {
+	for _, s := range c.RemoteSets() {
 		ss, err := store.State(s.Name)
 		if err != nil {
 			return err
