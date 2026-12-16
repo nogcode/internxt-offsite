@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -406,4 +407,18 @@ func must[T any](v T, err error) T {
 		panic(err)
 	}
 	return v
+}
+
+// Choosing the folders again leaves the sets that go only to the disk as they are.
+func TestBuildSetsKeepsDiskOnly(t *testing.T) {
+	media := config.Set{Name: "media", Order: 9, Paths: []string{"/srv/media"}, HookTimeout: config.DefaultHookTimeout}
+	w := newWiz(strings.NewReader(""), io.Discard)
+	w.c = &config.Config{Sets: []config.Set{media, {Name: "old", Repo: "main"}}}
+	f := &fakeSetup{}
+	if err := w.buildSets(context.Background(), []string{"/srv/docs"}, []bool{false}, f.deps(t)); err != nil {
+		t.Fatal(err)
+	}
+	if len(w.c.Sets) != 2 || w.c.Sets[0].Name != "docs" || !reflect.DeepEqual(w.c.Sets[1], media) {
+		t.Errorf("sets %+v", w.c.Sets)
+	}
 }

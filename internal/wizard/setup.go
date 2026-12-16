@@ -346,6 +346,10 @@ func (w *wiz) buildSets(ctx context.Context, paths []string, important []bool, d
 	var list []config.Set
 	repos := map[string]config.Repo{}
 	taken := map[string]bool{}
+	diskOnly := slices.DeleteFunc(slices.Clone(c.Sets), func(s config.Set) bool { return s.Repo != "" }) // edited by hand, in [disk]
+	for _, s := range diskOnly {
+		taken[s.Name] = true
+	}
 	for _, first := range []bool{true, false} {
 		for i, p := range paths {
 			if important[i] != first {
@@ -376,7 +380,7 @@ func (w *wiz) buildSets(ctx context.Context, paths []string, important []bool, d
 		}
 	}
 	slices.Sort(roots)
-	c.Sets, c.Repos = list, repos
+	c.Sets, c.Repos = append(list, diskOnly...), repos
 	c.General.DriftRoots, c.General.DriftIgnore = roots, nil
 	return nil
 }
