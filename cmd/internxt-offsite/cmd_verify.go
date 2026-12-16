@@ -102,6 +102,10 @@ func verifyRepo(ctx context.Context, e *env, k *checks, note func(string, string
 	if !note("repo "+name+" check", "structure consistent", r.Check(ctx)) {
 		return false
 	}
+	if rb != nil && rb.Total == 0 { // a pass over nothing would keep this subset from being read for a whole cycle
+		k.note("SKIP", "repo "+name+" read-data", "the repo has no data yet")
+		return true
+	}
 	label, err := r.Rotate(ctx, now)
 	var n, t int
 	if _, serr := fmt.Sscanf(label, "%d/%d", &n, &t); serr == nil && t > vr.Subsets {

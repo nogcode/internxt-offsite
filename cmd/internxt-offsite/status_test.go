@@ -126,6 +126,30 @@ func TestStatusAfterFailedReadBack(t *testing.T) {
 	}
 }
 
+// The verify of an empty repo (the seed's first run) records no data subset: it read nothing.
+func TestVerifyEmptyRepo(t *testing.T) {
+	base := t.TempDir()
+	c := config.Default()
+	c.General.BaseDir = base
+	c.Repos = map[string]config.Repo{"main": {Remote: "offsite/restic-main"}}
+	if err := os.MkdirAll(filepath.Join(base, "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for f, sh := range map[string]string{"rclone": "echo '[]'", "restic": "exit 0"} {
+		if err := os.WriteFile(filepath.Join(base, "bin", f), []byte("#!/bin/sh\n"+sh+"\n"), 0o755); err != nil { //nolint:gosec // test script
+			t.Fatal(err)
+		}
+	}
+	var b strings.Builder
+	code := verifyAction(context.Background(), &env{c: c, w: &b, report: &state.Report{}})
+	if code != exitcode.OK || !strings.Contains(b.String(), "SKIP  repo main read-data: the repo has no data yet") {
+		t.Errorf("exit %d:\n%s", code, b.String())
+	}
+	if _, err := os.Stat(filepath.Join(state.Dir(base), "verify-subsets.tsv")); err == nil {
+		t.Error("a subset was recorded for an empty repo")
+	}
+}
+
 // The listing after a window cut renews only the unverified count: the run's
 // read-back figures stay, and a failed listing warns without changing the exit code.
 func TestVerifyRecount(t *testing.T) {

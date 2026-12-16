@@ -174,6 +174,7 @@ type ReadBackResult struct {
 	Packs      int       // packs read back
 	Bytes      int64     // their listed bytes
 	Meta       int       // index and snapshot files read back
+	Total      int       // packs in the repo
 	Unverified int       // packs still unverified afterwards
 	Oldest     time.Time // upload time of the oldest of them; zero when none
 	Mismatches []string  // repo-relative paths whose sha256 is not their name
@@ -187,12 +188,12 @@ type ReadBackResult struct {
 // It keeps going past a mismatch and then returns errMismatch (exit 1,
 // Critical); errLag joins it when a pack is unverified past seed_lag_weeks.
 func (r *Repo) ReadBack(ctx context.Context, spot bool, until, now time.Time) (*ReadBackResult, error) {
-	_, unverified, err := r.unverified(ctx)
+	packs, unverified, err := r.unverified(ctx)
 	if err != nil {
 		return nil, err
 	}
 	todo := unverified
-	res := &ReadBackResult{}
+	res := &ReadBackResult{Total: len(packs)}
 	if spot {
 		todo = spotCheck(unverified)
 	}
