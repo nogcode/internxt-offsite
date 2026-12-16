@@ -287,3 +287,48 @@ func TestDoctorUntrustedTree(t *testing.T) {
 		t.Errorf("the untrusted rclone ran:\n%s", b.String())
 	}
 }
+
+// A remote config error skips the remote checks but not the disk's: no disk
+// is a warning, an account that lists nothing and an exclude rsync cannot
+// take are failures.
+func TestDoctorDisk(t *testing.T) {
+	noDisk(t)
+	base := t.TempDir()
+	for _, d := range []string{"bin", "secrets"} {
+		if err := os.MkdirAll(filepath.Join(base, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chmod(base, 0o700); err != nil { // checkTree, whatever the umask
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(base, "bin", "rclone"), []byte("#!/bin/sh\n"), 0o755); err != nil { //nolint:gosec // test script
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(base, "photos.exclude"), []byte("*.tmp\n**/cache\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := &config.Config{
+		General: config.General{BaseDir: base}, RemoteErr: errors.New("repos: bad"),
+		Sets: []config.Set{{Name: "photos", Paths: []string{"/srv/photos"}, ExcludeFile: "photos.exclude"}},
+		Disk: &config.Disk{Label: "offline", Sets: []string{"photos"}, CloudAccounts: []string{"acct:"}},
+	}
+	var b bytes.Buffer
+	_ = doctor(context.Background(), c, &b)
+	out := b.String()
+	for _, want := range []string{
+		"FAIL  config: repos: bad\n",
+		"OK    disk config: valid, 1 sets, 1 cloud accounts\n",
+		"WARN  disk: no disk with the label is connected (label offline): the copy waits until one is plugged in\n",
+		"FAIL  cloud account acct:: lists nothing, so the disk copy will not sync it\n",
+		"FAIL  disk set photos: photos.exclude line 2: \"**/cache\"",
+		"missing rclone-cloud.conf",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("doctor lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "login") {
+		t.Errorf("remote checks ran with a remote config error:\n%s", out)
+	}
+}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -8,16 +9,20 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/nogcode/internxt-offsite/internal/config"
+	"github.com/nogcode/internxt-offsite/internal/disk"
 	"github.com/nogcode/internxt-offsite/internal/engine"
 	"github.com/nogcode/internxt-offsite/internal/exitcode"
 	"github.com/nogcode/internxt-offsite/internal/hooks"
 	"github.com/nogcode/internxt-offsite/internal/notify"
+	"github.com/nogcode/internxt-offsite/internal/sets"
 	"github.com/nogcode/internxt-offsite/internal/snapshot"
 	"github.com/nogcode/internxt-offsite/internal/transport"
 )
@@ -58,7 +63,11 @@ func (k *checks) note(level, name, detail string) {
 func doctor(ctx context.Context, c *config.Config, w io.Writer) error {
 	k := &checks{w: w}
 	base := c.General.BaseDir
-	k.report("config", fmt.Sprintf("valid, %d sets, %d repos", len(c.Sets), len(c.Repos)), nil)
+	if c.RemoteErr != nil {
+		configFail(k, "config", c.RemoteErr)
+	} else {
+		k.report("config", fmt.Sprintf("valid, %d sets, %d repos", len(c.Sets), len(c.Repos)), nil)
+	}
 	// binVersion and the remote and repo checks execute bin/: nothing runs from an untrusted tree
 	treeOK := k.report("base_dir", "tool files and their dirs writable by root only", checkTree(base))
 	for _, name := range slices.Sorted(maps.Keys(wantVersions)) {
@@ -74,6 +83,32 @@ func doctor(ctx context.Context, c *config.Config, w io.Writer) error {
 	if warn != "" {
 		k.note("WARN", "secrets", warn)
 	}
+	if c.RemoteErr == nil {
+		doctorRemote(ctx, k, c, treeOK)
+	}
+
+	for _, s := range c.Sets {
+		if s.Snapshot != "btrfs" {
+			continue
+		}
+		var b snapshot.Btrfs
+		_, err := b.Plan(ctx, s.Name, s.Paths)
+		k.report("btrfs set "+s.Name, "paths on btrfs, no nested subvolumes or mounts below", err)
+	}
+	doctorDisk(ctx, k, c, treeOK)
+	return codeErr("doctor", k.worst)
+}
+
+// configFail prints one FAIL line per config error; the part it belongs to is not checked further.
+func configFail(k *checks, name string, err error) {
+	for l := range strings.SplitSeq(err.Error(), "\n") {
+		k.report(name, "", &exitcode.Error{Code: exitcode.Usage, Err: errors.New(l)})
+	}
+}
+
+// doctorRemote checks what only the remote copy uses.
+func doctorRemote(ctx context.Context, k *checks, c *config.Config, treeOK bool) {
+	base := c.General.BaseDir
 	notifyChecks(k, c)
 	if len(c.Escrow.Recipients) == 0 {
 		k.note("WARN", "recovery kit", "no public keys, so no recovery kit: without restic.pw stored elsewhere, losing this NAS loses the backup (guide section 11)")
@@ -103,17 +138,78 @@ func doctor(ctx context.Context, c *config.Config, w io.Writer) error {
 		}
 		k.report("repo "+name, fmt.Sprintf("%d snapshots", len(snaps)), err)
 	}
+}
 
-	for _, s := range c.Sets {
-		if s.Snapshot != "btrfs" {
-			continue
+// diskTools are what the disk copy runs from PATH.
+var diskTools = []string{"rsync", "btrfs", "lsblk", "findmnt", "nice", "ionice"}
+
+// doctorDisk checks the disk copy's config, tools, disk, cloud accounts and
+// excludes; nothing without [disk]. It mounts nothing.
+func doctorDisk(ctx context.Context, k *checks, c *config.Config, treeOK bool) {
+	if c.DiskErr != nil {
+		configFail(k, "disk config", c.DiskErr)
+		return
+	}
+	d := c.Disk
+	if d == nil {
+		return
+	}
+	base := c.General.BaseDir
+	k.report("disk config", fmt.Sprintf("valid, %d sets, %d cloud accounts", len(d.Sets), len(d.CloudAccounts)), nil)
+	var missing []error
+	for _, t := range diskTools {
+		if _, err := exec.LookPath(t); err != nil {
+			missing = append(missing, err)
 		}
-		var b snapshot.Btrfs
-		_, err := b.Plan(ctx, s.Name, s.Paths)
-		k.report("btrfs set "+s.Name, "paths on btrfs, no nested subvolumes or mounts below", err)
+	}
+	k.report("disk tools", strings.Join(diskTools, ", ")+" found", errors.Join(missing...))
+
+	fctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	dev, err := disk.Find(fctx, d.Label)
+	cancel()
+	if errors.Is(err, disk.ErrNone) {
+		k.note("WARN", "disk", firstLine(err)+": the copy waits until one is plugged in")
+	} else {
+		k.report("disk", dev.Path+", filesystem "+dev.UUID, err)
 	}
 
-	return codeErr("doctor", k.worst)
+	for _, acct := range d.CloudAccounts {
+		if !treeOK {
+			k.note("SKIP", "cloud account "+acct, "base_dir failed")
+			continue
+		}
+		k.report("cloud account "+acct, "lists files", listAccount(ctx, base, acct))
+	}
+
+	ds, _ := sets.Resolve(c, d.Sets...) // validated: every name exists
+	for _, s := range ds {
+		if s.ExcludeFile == "" {
+			continue
+		}
+		var err error
+		for i := range s.Paths {
+			if _, err = sets.RsyncExcludes(base, s, i); err != nil {
+				break
+			}
+		}
+		k.report("disk set "+s.Name, "exclude_file fits rsync", err)
+	}
+}
+
+// listAccount wants the account to list something within a minute, as the disk copy does before syncing it.
+func listAccount(ctx context.Context, base, acct string) error {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, filepath.Join(base, "bin", "rclone"), "--config", filepath.Join(base, "secrets", "rclone-cloud.conf"), "lsf", "--max-depth", "1", acct).Output() //nolint:gosec // bin under the checked base_dir, account from the config
+	var ee *exec.ExitError
+	switch {
+	case errors.As(err, &ee):
+		lines := strings.Split(strings.TrimSpace(string(ee.Stderr)), "\n")
+		return fmt.Errorf("%w: %s", err, lines[len(lines)-1])
+	case err == nil && len(bytes.TrimSpace(out)) == 0:
+		return errors.New("lists nothing, so the disk copy will not sync it")
+	}
+	return err
 }
 
 // rootFiles are what tick runs or reads as root; set hooks are checked when they run.
@@ -197,8 +293,11 @@ func parseVersion(out string) string {
 
 func requiredSecrets(c *config.Config) []string {
 	req := []string{"restic.pw"}
-	if c.Notify.Type == "healthchecks" {
+	if c.Notify.Type == "healthchecks" && c.RemoteErr == nil {
 		req = append(req, strings.TrimPrefix(filepath.Clean(c.Notify.URLFile), "secrets/"))
+	}
+	if c.Disk != nil && c.DiskErr == nil && len(c.Disk.CloudAccounts) > 0 {
+		req = append(req, "rclone-cloud.conf")
 	}
 	return req
 }

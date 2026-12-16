@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nogcode/internxt-offsite/internal/config"
+	"github.com/nogcode/internxt-offsite/internal/disk"
 	"github.com/nogcode/internxt-offsite/internal/exitcode"
 	"github.com/nogcode/internxt-offsite/internal/schedule"
 	"github.com/nogcode/internxt-offsite/internal/state"
@@ -224,5 +226,44 @@ func TestStatusLeavesAckPending(t *testing.T) {
 		if got, err := os.ReadFile(filepath.Join(state.Dir(base), f)); err != nil || string(got) != s {
 			t.Errorf("status changed %s: %q, %v", f, got, err)
 		}
+	}
+}
+
+// noDisk puts first on PATH an lsblk that lists no device.
+func noDisk(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "lsblk"), []byte("#!/bin/sh\necho '{\"blockdevices\":[]}'\n"), 0o755); err != nil { //nolint:gosec // test script
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+}
+
+// A remote config error hides only the remote part; the disk part reads disk.json and finds no disk.
+func TestStatusDisk(t *testing.T) {
+	noDisk(t)
+	base := t.TempDir()
+	c := config.Default()
+	c.General.BaseDir = base
+	c.RemoteErr = errors.New("repos: bad\nschedule: bad")
+	c.Disk = &config.Disk{Label: "offline"}
+	t0 := time.Date(2026, 12, 1, 1, 0, 0, 0, time.UTC)
+	st := disk.State{
+		LastStart: t0, LastFinish: t0.Add(time.Hour), LastResult: 3, LastError: "set photos: failed\nmore",
+		Disks: map[string]disk.Record{"uuid-a": {LastCopy: t0, LastScrub: t0, Damaged: true}},
+	}
+	if err := st.Save(base); err != nil {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	if err := status(context.Background(), c, &b); err != nil {
+		t.Fatal(err)
+	}
+	at := t0.Local().Format("2006-01-02 15:04")
+	want := "remote: not shown, its config has errors:\n  repos: bad\n  schedule: bad\n" +
+		"disk copy:\n  last " + at + ", 1h0m0s, exit 3 (finished, but with problems)\n    set photos: failed\n" +
+		"  disk uuid-a: last clean copy " + at + ", last scrub " + at + ", which found damage\n  plugged in: none\n"
+	if b.String() != want {
+		t.Errorf("got:\n%s\nwant:\n%s", b.String(), want)
 	}
 }

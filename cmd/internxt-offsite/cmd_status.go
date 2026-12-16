@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nogcode/internxt-offsite/internal/config"
+	"github.com/nogcode/internxt-offsite/internal/disk"
 	"github.com/nogcode/internxt-offsite/internal/exitcode"
 	"github.com/nogcode/internxt-offsite/internal/schedule"
 	"github.com/nogcode/internxt-offsite/internal/seed"
@@ -38,9 +40,86 @@ func cmdStatus(c *config.Config, args []string) error {
 	return status(ctx, c, os.Stdout)
 }
 
-// status prints local state only, plus the live quota (rclone about).
-// It names sets and repos but never secrets or URLs.
+// status prints local state only, plus the live quota (rclone about) and
+// the disk plugged in. It names sets and repos but never secrets or URLs.
+// A config error of one part is printed in place of that part.
 func status(ctx context.Context, c *config.Config, w io.Writer) error {
+	var err error
+	if c.RemoteErr != nil {
+		configLines(w, "remote", c.RemoteErr)
+	} else {
+		err = statusRemote(ctx, c, w)
+	}
+	return errors.Join(err, statusDisk(ctx, c, w))
+}
+
+func configLines(w io.Writer, part string, err error) {
+	fmt.Fprintf(w, "%s: not shown, its config has errors:\n", part)
+	for l := range strings.SplitSeq(err.Error(), "\n") {
+		fmt.Fprintf(w, "  %s\n", l)
+	}
+}
+
+// statusDisk prints the disk copy: whether it runs, its last result, each
+// disk seen and the one plugged in now. Nothing without [disk].
+func statusDisk(ctx context.Context, c *config.Config, w io.Writer) error {
+	if c.DiskErr != nil {
+		configLines(w, "disk copy", c.DiskErr)
+		return nil
+	}
+	if c.Disk == nil {
+		return nil
+	}
+	base := c.General.BaseDir
+	st, err := disk.ReadState(base)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(w, "disk copy:")
+	l, err := schedule.Hold(ctx, base, "disk", 0)
+	switch {
+	case errors.Is(err, schedule.ErrBusy):
+		fmt.Fprintln(w, "  running now")
+	case err != nil:
+		return err
+	default:
+		_ = l.Close()
+	}
+	line := "  last " + when(st.LastStart)
+	switch {
+	case st.LastStart.IsZero():
+	case st.LastFinish.Before(st.LastStart):
+		line += ", not finished"
+	default:
+		line += fmt.Sprintf(", %s, exit %d (%s)", st.LastFinish.Sub(st.LastStart).Round(time.Second), st.LastResult, exitcode.Text(st.LastResult))
+	}
+	fmt.Fprintln(w, line)
+	if e, _, _ := strings.Cut(st.LastError, "\n"); e != "" {
+		fmt.Fprintln(w, "   ", e)
+	}
+	for _, uuid := range slices.Sorted(maps.Keys(st.Disks)) {
+		r := st.Disks[uuid]
+		line := fmt.Sprintf("  disk %s: last clean copy %s, last scrub %s", uuid, when(r.LastCopy), when(r.LastScrub))
+		if r.Damaged {
+			line += ", which found damage"
+		}
+		fmt.Fprintln(w, line)
+	}
+	// its own limit: the quota probe above may have used up ctx's
+	fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	switch dev, err := disk.Find(fctx, c.Disk.Label); {
+	case errors.Is(err, disk.ErrNone):
+		fmt.Fprintln(w, "  plugged in: none")
+	case err != nil:
+		fmt.Fprintln(w, "  plugged in: unknown:", firstLine(err))
+	default:
+		fmt.Fprintf(w, "  plugged in: disk %s (%s)\n", dev.UUID, dev.Path)
+	}
+	return nil
+}
+
+func statusRemote(ctx context.Context, c *config.Config, w io.Writer) error {
 	base := c.General.BaseDir
 	now := time.Now()
 	action, step, err := running(base)
