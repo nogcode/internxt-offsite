@@ -94,12 +94,12 @@ func (b *Btrfs) Take(ctx context.Context, ms []Mapping) (cleanup func() error, e
 		defer cancel()
 		var errs []error
 		for _, m := range ms {
-			errs = append(errs, b.remove(ctx, m.Snap))
+			errs = append(errs, b.Remove(ctx, m.Snap))
 		}
 		return errors.Join(errs...)
 	}
 	for _, m := range ms {
-		err := b.remove(ctx, m.Snap)
+		err := b.Remove(ctx, m.Snap)
 		if err == nil {
 			err = os.MkdirAll(filepath.Dir(m.Snap), 0o700)
 		}
@@ -113,10 +113,10 @@ func (b *Btrfs) Take(ctx context.Context, ms []Mapping) (cleanup func() error, e
 	return cleanup, nil
 }
 
-// remove deletes the snapshot at snap if it exists. It refuses anything that
+// Remove deletes the snapshot at snap if it exists. It refuses anything that
 // is not a subvolume root reached without symlinks: a planted link must not
 // turn the leftover cleanup into deleting a real share.
-func (b *Btrfs) remove(ctx context.Context, snap string) error {
+func (b *Btrfs) Remove(ctx context.Context, snap string) error {
 	fi, err := os.Lstat(snap)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
