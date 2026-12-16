@@ -1,0 +1,127 @@
+package disk
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"time"
+
+	"github.com/nogcode/internxt-offsite/internal/snapshot"
+)
+
+const (
+	maxPrune     = 10 // snapshots deleted per run at most: a wrong rule or clock costs at most this many
+	minSnapshots = 3  // snapshots never pruned below
+)
+
+// ErrDamaged is the failure of every copy to a disk whose last scrub found uncorrectable errors.
+var ErrDamaged = errors.New("the last scrub of this disk found uncorrectable errors: dmesg names the damaged files; " +
+	"delete them from data/ and from the snapshots holding them, and the next copy rewrites them; copies fail until a scrub ends clean")
+
+// Snapshot makes snap/<date of now>, a read-only snapshot of data, unless it exists.
+func Snapshot(ctx context.Context, mp string, now time.Time) error {
+	day := filepath.Join(mp, "snap", now.Format(time.DateOnly))
+	if _, err := os.Lstat(day); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(day), 0o750); err != nil {
+		return err
+	}
+	_, err := run(ctx, false, "btrfs", "subvolume", "snapshot", "-r", filepath.Join(mp, "data"), day)
+	return err
+}
+
+// Prune deletes, oldest first, the snapshots the retention does not keep: at
+// most maxPrune, never leaving fewer than minSnapshots, and only read-only
+// snapshots. It returns the dates deleted.
+func Prune(ctx context.Context, mp string, daily, weekly, monthly int) (deleted []string, err error) {
+	entries, err := os.ReadDir(filepath.Join(mp, "snap"))
+	if err != nil {
+		return nil, err
+	}
+	var snaps []string // ReadDir sorts by name: oldest first
+	for _, e := range entries {
+		if isDate(e.Name()) {
+			snaps = append(snaps, e.Name())
+		}
+	}
+	kept := keep(snaps, daily, weekly, monthly)
+	if len(kept) == 0 {
+		return nil, errors.New("prune: the retention keeps no snapshot, so none was deleted: check disk.retention")
+	}
+	var errs []error
+	for _, s := range snaps {
+		if len(deleted) >= min(maxPrune, len(snaps)-minSnapshots) || ctx.Err() != nil {
+			break
+		}
+		if slices.Contains(kept, s) {
+			continue
+		}
+		if err := (&snapshot.Btrfs{}).Remove(ctx, filepath.Join(mp, "snap", s)); err != nil {
+			errs = append(errs, fmt.Errorf("prune: %w", err))
+			continue
+		}
+		deleted = append(deleted, s)
+	}
+	return deleted, errors.Join(errs...)
+}
+
+// keep returns the names to keep, newest first: newest to oldest, a date is
+// kept when it is among the first daily dates, or the first one seen of its
+// ISO week while fewer than weekly weeks are kept, or of its month while
+// fewer than monthly months are. Names that are not dates are left out.
+func keep(names []string, daily, weekly, monthly int) []string {
+	dates := slices.DeleteFunc(slices.Clone(names), func(n string) bool { return !isDate(n) })
+	slices.Sort(dates)
+	dates = slices.Compact(dates)
+	weeks, months := map[[2]int]bool{}, map[[2]int]bool{}
+	var kept []string
+	for _, n := range slices.Backward(dates) {
+		t, _ := time.Parse(time.DateOnly, n)
+		y, w := t.ISOWeek()
+		week, month := [2]int{y, w}, [2]int{t.Year(), int(t.Month())}
+		k := false
+		if daily > 0 {
+			daily--
+			k = true
+		}
+		if !weeks[week] && len(weeks) < weekly {
+			weeks[week] = true
+			k = true
+		}
+		if !months[month] && len(months) < monthly {
+			months[month] = true
+			k = true
+		}
+		if k {
+			kept = append(kept, n)
+		}
+	}
+	return kept
+}
+
+// isDate reports whether n is a real date written YYYY-MM-DD, nothing else.
+func isDate(n string) bool {
+	_, err := time.Parse(time.DateOnly, n)
+	return err == nil
+}
+
+// Scrub reads the whole disk at mp and checks it. damaged says it found
+// uncorrectable errors. When ctx ends the scrub is cancelled.
+func Scrub(ctx context.Context, mp string) (damaged bool, err error) {
+	_, err = run(ctx, true, "btrfs", "scrub", "start", "-B", "-d", mp)
+	if ctx.Err() != nil { // killing btrfs leaves the scrub running in the kernel
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		defer cancel()
+		_, cerr := run(cctx, false, "btrfs", "scrub", "cancel", mp)
+		return false, errors.Join(ctx.Err(), cerr)
+	}
+	if exitCode(err) == 3 {
+		return true, nil
+	}
+	return false, err
+}

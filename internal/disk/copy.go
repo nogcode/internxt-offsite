@@ -1,0 +1,134 @@
+package disk
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// ErrInterrupted means the copy was stopped by a signal: the action stops.
+var ErrInterrupted = errors.New("interrupted")
+
+const (
+	massShare  = 4   // more than a quarter of the files rewritten or deleted is a mass change
+	massMin    = 100 // and at least this many
+	maxDelete  = 1000
+	cloudLimit = 6 * time.Hour // per account
+)
+
+// Stats are rsync's counts of regular files for one copy.
+type Stats struct {
+	Files       int64 // in the source
+	Created     int64 // new on the disk
+	Deleted     int64 // deleted from the disk
+	Transferred int64 // written: new or changed
+}
+
+// MassChange is an error when the copy rewrote or deleted more than a
+// quarter of the files already on the disk, and at least massMin. A first
+// copy to an empty destination changes none of them, so it never counts.
+func (s Stats) MassChange() error {
+	before := s.Files - s.Created + s.Deleted
+	changed := max(s.Transferred-s.Created, 0) + s.Deleted
+	if changed < massMin || changed*massShare <= before {
+		return nil
+	}
+	return fmt.Errorf("%d of the %d files on the disk were rewritten or deleted, more than a quarter: "+
+		"ransomware or a mistake at the source looks like this; no old snapshot was deleted, check the source before the next copy", changed, before)
+}
+
+// Rsync copies src, a folder or a file, to dst. excludes are rsync
+// arguments. dryRun copies nothing and counts the same. Files vanishing
+// while copying (exit 24) are fine; a signal gives ErrInterrupted.
+func Rsync(ctx context.Context, src, dst string, excludes []string, dryRun bool) (Stats, error) {
+	fi, err := os.Stat(src)
+	if err != nil {
+		return Stats{}, err
+	}
+	if fi.IsDir() {
+		src, dst = src+"/", dst+"/"
+	}
+	args := []string{"-aHAX", "--numeric-ids", "--delete", "--delete-excluded", "--filter=-x security.*", "--stats", "--no-h"}
+	args = append(args, excludes...)
+	if dryRun {
+		args = append(args, "-n")
+	} else if err := os.MkdirAll(filepath.Dir(dst), 0o750); err != nil {
+		return Stats{}, err
+	}
+	out, err := run(ctx, true, "rsync", append(args, src, dst)...)
+	st := parseStats(out)
+	switch {
+	case err == nil || exitCode(err) == 24:
+		return st, nil
+	case ctx.Err() != nil || exitCode(err) == 20:
+		return st, fmt.Errorf("%w: %w", ErrInterrupted, err)
+	}
+	return st, err
+}
+
+// parseStats reads the lines of rsync --stats --no-h it needs.
+func parseStats(out []byte) Stats {
+	var s Stats
+	num := func(v string) int64 {
+		f := strings.Fields(v)
+		if len(f) == 0 {
+			return 0
+		}
+		n, _ := strconv.ParseInt(strings.TrimRight(f[0], ",)"), 10, 64)
+		return n
+	}
+	reg := func(v string) int64 { // "1502 (reg: 1500, dir: 2)"; "0" has no parentheses
+		_, r, _ := strings.Cut(v, "reg: ")
+		return num(r)
+	}
+	for line := range strings.Lines(string(out)) {
+		k, v, _ := strings.Cut(strings.TrimSpace(line), ": ")
+		switch k {
+		case "Number of files":
+			s.Files = reg(v)
+		case "Number of created files":
+			s.Created = reg(v)
+		case "Number of deleted files":
+			s.Deleted = reg(v)
+		case "Number of regular files transferred":
+			s.Transferred = num(v)
+		}
+	}
+	return s
+}
+
+// Cloud syncs account ("name:" or "name:Folder") to dst with the rclone
+// binary and its config conf, excluding exclude, within cloudLimit. An
+// account that lists nothing is not synced: that would empty its copy.
+func Cloud(ctx context.Context, rclone, conf, account, dst string, exclude []string, dryRun bool) error {
+	ctx, cancel := context.WithTimeout(ctx, cloudLimit)
+	defer cancel()
+	out, err := run(ctx, false, rclone, "--config", conf, "lsf", "--max-depth", "1", account)
+	if err != nil {
+		return err
+	}
+	if len(bytes.TrimSpace(out)) == 0 {
+		return fmt.Errorf("%s lists nothing, so it was not synced: a sync from an empty listing would empty its copy", account)
+	}
+	args := []string{"--config", conf, "sync", account, dst, "--max-delete", strconv.Itoa(maxDelete)}
+	for _, e := range exclude {
+		args = append(args, "--exclude", e)
+	}
+	if dryRun {
+		args = append(args, "--dry-run")
+	}
+	_, err = run(ctx, true, rclone, args...)
+	switch {
+	case err != nil && strings.Contains(err.Error(), "max-delete threshold reached"):
+		return fmt.Errorf("%s: the sync would delete more than %d files, so it stopped: check the account, then sync it by hand with the rclone command: %w", account, maxDelete, err)
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return fmt.Errorf("%s: the sync took over %v and was stopped: %w", account, cloudLimit, err)
+	}
+	return err
+}
