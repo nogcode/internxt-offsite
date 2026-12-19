@@ -706,9 +706,9 @@ last copy started:
   `nice -n 10 ionice -c 2 -n 7`. Ctrl-C or SIGTERM: post hooks run, no snapshot, scrub cancelled, unmounted.
 - `run-due` runs the remote half, then the disk half: a backup in progress delays the disk copy one
   tick at most. It exits with the remote half's code, else the disk half's.
-- `--dry-run`: rsync `-n` and rclone `--dry-run`; it mounts the disk but writes nothing on it; no
-  snapshot, prune, scrub, state or ping. It still runs the hooks and the sets' Btrfs snapshots, and
-  records each set's size as its last success for the expected-size check.
+- `--dry-run`: rsync `-n` of the live folders and rclone `--dry-run`; it mounts the disk but writes
+  nothing on it; no hooks, no Btrfs snapshot of a set, no snapshot, prune, scrub, state or ping.
+  Empty source and expected size are checked, and nothing of them is recorded.
 - Exit codes: 0 clean; 1 disk unusable (none or several, mount check, space) or snapshot, prune or
   state failed; 2 config; 3 a set, account or scrub failed, expected size missed, mass change, damage; 11 busy.
 

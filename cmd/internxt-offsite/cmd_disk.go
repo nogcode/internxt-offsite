@@ -166,7 +166,7 @@ func (x *diskRun) copy(ctx context.Context, rec *disk.Record) {
 		return
 	}
 
-	r := &sets.Runner{BaseDir: base, Copy: "disk"}
+	r := &sets.Runner{BaseDir: base, Copy: "disk", DryRun: x.dryRun}
 	selected, _ := sets.Resolve(x.c, d.Sets...) // config checked the names
 	for _, s := range selected {
 		if x.halted(ctx) {

@@ -308,7 +308,7 @@ test cloud account (guide §15):
 | Test | Expected |
 |---|---|
 | `doctor` with the disk out, then in | `WARN  disk: no disk with the label ...`, then `OK    disk: /dev/sdX1, filesystem <uuid>` |
-| `disk --dry-run` | no `FAIL`, nothing new on the disk, `state/disk.json` unchanged |
+| `disk --dry-run` | no `FAIL`, no hook ran, nothing new on the disk, `state/disk.json` unchanged |
 | `disk`, twice | `snap/<today>` read-only (`btrfs property get`), `RESTORE.txt`; the second copy writes 0 files |
 | Delete 150 of 400 files of a set without `expected_size`, `disk` | `FAIL  set X: ... more than a quarter`, exit 3, no prune; next `disk` exit 0 |
 | Empty the test account's folder, `disk` | `FAIL  account A: A lists nothing ...`, its copy untouched |

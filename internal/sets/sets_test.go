@@ -220,6 +220,23 @@ func TestPrepareFinish(t *testing.T) {
 	}
 }
 
+// A dry run reads the live paths: no hook runs, no snapshot is made, no stats are recorded.
+func TestDryRun(t *testing.T) {
+	r, s := fixture(t, "0")
+	r.DryRun, s.Snapshot = true, "btrfs"
+	p, err := r.Prepare(context.Background(), s)
+	must(t, err)
+	must(t, r.Finish(context.Background(), p, nil))
+	if !slices.Equal(p.Paths, s.Paths) || p.Stats.Files != 2 {
+		t.Errorf("Prepared = %+v, want the live paths counted", p)
+	}
+	for _, f := range []string{"logs/pre", "logs/post", "state/set-docs.json"} {
+		if _, err := os.Stat(filepath.Join(r.BaseDir, f)); err == nil {
+			t.Errorf("a dry run left %s", f)
+		}
+	}
+}
+
 func TestFinishAfterFailedBackup(t *testing.T) {
 	r, s := fixture(t, "0")
 	p, err := r.Prepare(context.Background(), s)

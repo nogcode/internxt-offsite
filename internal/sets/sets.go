@@ -68,6 +68,8 @@ type Runner struct {
 	// Copy is "" for the remote. "disk" gives each set its own snapshot slot and
 	// stats, <set>.disk, and writes no restic exclude file.
 	Copy string
+	// DryRun checks and counts the live paths: no hooks, no snapshot, no stats recorded.
+	DryRun bool
 }
 
 // hookWait is how long a set waits for the other copy to finish its hooks.
@@ -91,6 +93,9 @@ type Prepared struct {
 // hook and deleted the snapshot, and the error concerns this set only.
 // A set with hooks first waits for the other copy to be done with them.
 func (r *Runner) Prepare(ctx context.Context, s config.Set) (*Prepared, error) {
+	if r.DryRun {
+		s.PreHook, s.PostHook, s.Snapshot = "", "", ""
+	}
 	p := &Prepared{set: s, cleanup: func() error { return nil }}
 	resolved, ms, err := r.plan(ctx, s)
 	if err != nil {
@@ -192,7 +197,7 @@ func (r *Runner) Finish(ctx context.Context, p *Prepared, backupErr error) error
 		errs = append(errs, r.post(ctx, p, backupErr))
 	}
 	errs = append(errs, p.cleanup())
-	if backupErr == nil {
+	if backupErr == nil && !r.DryRun {
 		errs = append(errs, state.Write(r.statsPath(p.set.Name), p.Stats))
 	}
 	return errors.Join(errs...)
