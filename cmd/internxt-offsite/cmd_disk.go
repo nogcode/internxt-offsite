@@ -48,7 +48,7 @@ func cmdDisk(c *config.Config, args []string) error {
 		return fmt.Errorf("disk: %w", err)
 	}
 	defer lock.Close()
-	return codeErr("disk", diskAction(ctx, c, os.Stdout, dev, *dryRun))
+	return codeErr("disk", diskAction(ctx, c, os.Stdout, dev, *dryRun, true))
 }
 
 // findAndLock finds the one disk with the label, then takes disk.lock without waiting.
@@ -67,6 +67,7 @@ type diskRun struct {
 	w       io.Writer
 	dev     disk.Device
 	dryRun  bool
+	byHand  bool // the disk command, not run-due
 	worst   int
 	fails   []string
 	stopped bool // rsync was interrupted: the action stops
@@ -74,9 +75,9 @@ type diskRun struct {
 
 // diskAction copies the disk sets and cloud accounts to dev, makes the day
 // snapshot, prunes, scrubs when due, and saves state/disk.json. It returns the exit code.
-func diskAction(ctx context.Context, c *config.Config, w io.Writer, dev disk.Device, dryRun bool) int {
+func diskAction(ctx context.Context, c *config.Config, w io.Writer, dev disk.Device, dryRun, byHand bool) int {
 	base := c.General.BaseDir
-	x := &diskRun{c: c, w: w, dev: dev, dryRun: dryRun}
+	x := &diskRun{c: c, w: w, dev: dev, dryRun: dryRun, byHand: byHand}
 	st, err := disk.ReadState(base)
 	if err != nil {
 		x.fail(exitcode.Fail, "disk state", err)
@@ -202,7 +203,7 @@ func (x *diskRun) copy(ctx context.Context, rec *disk.Record) {
 			x.fail(exitcode.Fail, "prune", err)
 		}
 	}
-	if rec.ScrubDue(time.Now()) {
+	if rec.ScrubDue(time.Now(), x.byHand) {
 		fmt.Fprintln(x.w, "START scrub: reading the whole disk to check it")
 		damaged, err := disk.Scrub(ctx, mp)
 		if err != nil { // a cancelled scrub records nothing
@@ -291,7 +292,7 @@ func tickDisk(ctx context.Context, c *config.Config, w io.Writer, now time.Time)
 		return fmt.Errorf("disk: %w", err)
 	}
 	defer lock.Close()
-	return codeErr("disk", diskAction(ctx, c, w, dev, false))
+	return codeErr("disk", diskAction(ctx, c, w, dev, false, false))
 }
 
 func cmdEject(c *config.Config, args []string) error {

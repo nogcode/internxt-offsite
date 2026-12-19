@@ -698,7 +698,8 @@ last copy started:
 6. `snap/<date>`, a read-only snapshot of `data`, once a day, also after failures.
 7. Prune, only when everything was clean: the snapshots `retention` does not keep, at most 10 per
    run, never fewer than 3 left.
-8. Scrub (`btrfs scrub`, the whole disk) every 30 days per disk; every 7 while it finds damage.
+8. Scrub (`btrfs scrub`, the whole disk) every 30 days per disk; while it finds damage, every 7, and
+   at once in a `disk` by hand.
 9. Unmounts if it mounted, saves `state/disk.json` and pings `disk`; after a clean copy to a disk other
    than the last clean one, also `rotation`.
 
@@ -754,8 +755,8 @@ never plug the stored disk into the NAS: mount it `ro` on another machine.
 
 - **Damage found by the scrub.** `dmesg` names the files. Delete them from `data/`, and the read-only
   snapshots that hold them (`btrfs subvolume delete /mnt/offline/snap/<date>`); the next copy rewrites
-  the files. Every copy to that disk fails until a scrub ends clean, and the next scrub runs 7 days
-  after the last one.
+  the files. Every copy to that disk fails until a scrub ends clean: `disk` by hand scrubs at once,
+  `run-due` 7 days after the last scrub.
 
 ### 15.6 Move from an earlier rotation script, and back
 

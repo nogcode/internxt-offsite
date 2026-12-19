@@ -20,7 +20,8 @@ const (
 
 // ErrDamaged is the failure of every copy to a disk whose last scrub found uncorrectable errors.
 var ErrDamaged = errors.New("the last scrub of this disk found uncorrectable errors: dmesg names the damaged files; " +
-	"delete them from data/ and from the snapshots holding them, and the next copy rewrites them; copies fail until a scrub ends clean")
+	"delete them from data/ and from the snapshots holding them, and the next copy rewrites them; " +
+	"copies fail until a scrub ends clean, and the disk command scrubs again at once")
 
 // Snapshot makes snap/<date of now>, a read-only snapshot of data, unless it exists.
 func Snapshot(ctx context.Context, mp string, now time.Time) error {

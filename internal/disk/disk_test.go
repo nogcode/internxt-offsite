@@ -136,6 +136,17 @@ func TestRsync(t *testing.T) {
 	}
 }
 
+func TestScrubDue(t *testing.T) {
+	now := time.Now()
+	r := Record{LastScrub: now.Add(-time.Hour), Damaged: true}
+	if r.ScrubDue(now, false) || !r.ScrubDue(now, true) {
+		t.Error("a damaged disk is scrubbed again at once by hand, and not by run-due")
+	}
+	if r.Damaged = false; r.ScrubDue(now, true) {
+		t.Error("a clean disk scrubbed an hour ago is scrubbed again")
+	}
+}
+
 func TestMassChange(t *testing.T) {
 	for _, c := range []struct {
 		s    Stats

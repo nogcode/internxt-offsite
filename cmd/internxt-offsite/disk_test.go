@@ -82,7 +82,7 @@ func TestDiskCopy(t *testing.T) {
 	copyTo := func(dryRun bool, want int) {
 		t.Helper()
 		out.Reset()
-		if code := diskAction(ctx, c, &out, testDev, dryRun); code != want || strings.Contains(out.String(), "unmount") {
+		if code := diskAction(ctx, c, &out, testDev, dryRun, false); code != want || strings.Contains(out.String(), "unmount") {
 			t.Fatalf("exit %d, want %d:\n%s", code, want, out.String())
 		}
 	}
@@ -152,7 +152,7 @@ func TestDiskCopySignal(t *testing.T) {
 		}
 	}()
 	var out bytes.Buffer
-	code := diskAction(ctx, c, &out, testDev, false)
+	code := diskAction(ctx, c, &out, testDev, false, false)
 	st, err := disk.ReadState(c.General.BaseDir)
 	_, merr := os.Stat(filepath.Join(fakes, "mounted"))
 	if code != exitcode.Fail || merr == nil || err != nil || st.LastFinish.IsZero() || st.LastResult != code ||
