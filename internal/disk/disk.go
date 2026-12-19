@@ -104,10 +104,10 @@ func Find(ctx context.Context, label string) (Device, error) {
 }
 
 // Mount mounts dev at mp unless something is mounted there, then checks that
-// mp shows dev's Btrfs filesystem. mounted says this call mounted it: the
-// caller unmounts then, also when err is not nil. Nothing is written on the
-// disk before the check passes; then create makes the data subvolume if it
-// is missing.
+// mp shows dev's Btrfs filesystem. mounted says dev is mounted at mp, by this
+// call or from before: the caller unmounts then, also when err is not nil.
+// Nothing is written on the disk before the check passes; then create makes
+// the data subvolume if it is missing.
 func Mount(ctx context.Context, dev Device, mp string, create bool) (mounted bool, err error) {
 	cur, err := mountedAt(ctx, mp)
 	if err != nil {
@@ -128,6 +128,7 @@ func Mount(ctx context.Context, dev Device, mp string, create bool) (mounted boo
 	if cur != "btrfs "+dev.UUID {
 		return mounted, fmt.Errorf("%s shows %q, not the Btrfs filesystem %s of %s: nothing was written", mp, cur, dev.UUID, dev.Path)
 	}
+	mounted = true // found mounted too: a failed unmount would leave the disk mounted for good
 	data := filepath.Join(mp, "data")
 	if _, err := os.Stat(data); create && errors.Is(err, fs.ErrNotExist) {
 		_, err = run(ctx, false, "btrfs", "subvolume", "create", data)

@@ -700,8 +700,8 @@ last copy started:
    run, never fewer than 3 left.
 8. Scrub (`btrfs scrub`, the whole disk) every 30 days per disk; while it finds damage, every 7, and
    at once in a `disk` by hand.
-9. Unmounts if it mounted, saves `state/disk.json` and pings `disk`; after a clean copy to a disk other
-   than the last clean one, also `rotation`.
+9. Unmounts, also a disk it found mounted there, saves `state/disk.json` and pings `disk`; after a
+   clean copy to a disk other than the last clean one, also `rotation`.
 
 - A failed set or account does not stop the others. rsync, rclone and the scrub run under
   `nice -n 10 ionice -c 2 -n 7`. Ctrl-C or SIGTERM: post hooks run, no snapshot, scrub cancelled, unmounted.
@@ -752,6 +752,8 @@ never plug the stored disk into the NAS: mount it `ro` on another machine.
   $BASE/bin/internxt-offsite rclone sync <name>:<folder> /mnt/offline/data/cloud/<name>/<folder> --exclude '<each cloud_exclude>'
   umount /mnt/offline
   ```
+
+  Do it between copies: a copy that ends meanwhile unmounts the disk.
 
 - **Damage found by the scrub.** `dmesg` names the files. Delete them from `data/`, and the read-only
   snapshots that hold them (`btrfs subvolume delete /mnt/offline/snap/<date>`); the next copy rewrites

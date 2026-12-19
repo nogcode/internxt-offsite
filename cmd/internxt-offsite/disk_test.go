@@ -122,9 +122,14 @@ func TestDiskCopy(t *testing.T) {
 		t.Fatalf("%d snapshots after a failure, want 5", snaps())
 	}
 
-	// a clean run copies nothing new and prunes down to 3
+	// a clean run copies nothing new, prunes down to 3 and unmounts a disk a failed unmount left mounted
 	d.Sets = d.Sets[:1]
+	mounted := filepath.Join(strings.SplitN(os.Getenv("PATH"), ":", 2)[0], "mounted")
+	mustDo(t, os.WriteFile(mounted, nil, 0o600))
 	copyTo(false, exitcode.OK)
+	if _, err := os.Stat(mounted); err == nil {
+		t.Fatal("a disk found mounted was left mounted")
+	}
 	st, err := disk.ReadState(base)
 	if !strings.Contains(out.String(), "1 files, 0 written, 0 deleted") || snaps() != 3 ||
 		err != nil || st.LastResult != 0 || st.Disks["u1"].LastCopy.IsZero() || st.Disks["u1"].LastScrub.IsZero() {
