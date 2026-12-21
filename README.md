@@ -53,7 +53,6 @@ The user guide (section 2) has what each screen does, and the manual way (`insta
 | `examples/` | Example config |
 | `docs/` | User guide, DR runbook and manual tests |
 | `test/integration/` | Integration tests against a local rclone remote |
-| `scripts/dev-tools.sh` | Installs the pinned restic 0.19.1 and rclone 1.76.0 into `.tools/bin` |
 
 ## Build and test
 

@@ -24,8 +24,7 @@ import (
 	"github.com/nogcode/internxt-offsite/internal/hooks"
 )
 
-// toolSums are the sha256 of the release archives of wantVersions; scripts/dev-tools.sh
-// holds the only other copy and TestPinsMatchDevTools keeps them equal.
+// toolSums are the sha256 of the release archives of wantVersions.
 var toolSums = map[string]map[string]string{
 	"restic": {
 		"amd64": "f415415624dcc452f2a02b8c33641791a8c6d6d3b65bbb3543fcf9a25151585c",
