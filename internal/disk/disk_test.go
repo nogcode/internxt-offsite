@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 )
@@ -27,7 +26,7 @@ func must(t *testing.T, err error) {
 	}
 }
 
-func TestFind(t *testing.T) {
+func TestFindWantsExactlyOneDiskWithTheLabel(t *testing.T) {
 	const dev = `{"name":"/dev/sdb1","label":"offline","uuid":"u1","type":"part","pkname":"/dev/sdb"}`
 	fake(t, "lsblk", `echo '{"blockdevices":[{"name":"/dev/sdb","label":null,"type":"disk"},`+dev+`,`+dev+`]}'`)
 	d, err := Find(context.Background(), "offline")
@@ -43,8 +42,7 @@ func TestFind(t *testing.T) {
 	}
 }
 
-// TestKeep is the retention table of the script this replaces.
-func TestKeep(t *testing.T) {
+func TestKeepCountsDaysWeeksAndMonths(t *testing.T) {
 	end := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
 	names := []string{"junk", "2026-13-99"}
 	for i := range 400 {
@@ -68,7 +66,7 @@ func TestKeep(t *testing.T) {
 	}
 }
 
-func TestSnapshotPrune(t *testing.T) {
+func TestPruneDeletesFewAndOnlySnapshots(t *testing.T) {
 	btrfs, err := exec.LookPath("btrfs")
 	if err != nil {
 		t.Skip("no btrfs binary")
@@ -86,31 +84,35 @@ func TestSnapshotPrune(t *testing.T) {
 			_ = exec.Command(btrfs, "property", "set", m, "ro", "false").Run()
 		}
 	})
-	day := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
-	must(t, Snapshot(ctx, mp, day))
-	must(t, Snapshot(ctx, mp, day))
-	out, err := exec.Command(btrfs, "property", "get", "-ts", filepath.Join(snap, "2026-12-01"), "ro").Output()
-	if ms, _ := filepath.Glob(filepath.Join(snap, "*")); len(ms) != 1 || strings.TrimSpace(string(out)) != "ro=true" {
-		t.Fatalf("snapshots %v, %s %v", ms, out, err)
+	day := func(i int) time.Time { return time.Date(2026, 12, 1+i, 12, 0, 0, 0, time.UTC) }
+	must(t, Snapshot(ctx, mp, day(0)))
+	must(t, Snapshot(ctx, mp, day(0))) // the day's snapshot stays as it is
+	if err := os.WriteFile(filepath.Join(snap, "2026-12-01", "f"), nil, 0o600); err == nil {
+		t.Fatal("the snapshot is writable")
 	}
-	for i := 1; i < 14; i++ {
-		must(t, Snapshot(ctx, mp, day.AddDate(0, 0, i)))
+	const weekly = "2026-12-06" // a Sunday: the third week's snapshot
+	var unkept []string
+	for i := range maxPrune + minSnapshots + 1 {
+		must(t, Snapshot(ctx, mp, day(i)))
+		if d := day(i).Format(time.DateOnly); d != weekly {
+			unkept = append(unkept, d)
+		}
 	}
 	if d, err := Prune(ctx, mp, 0, 0, 0); err == nil || d != nil {
-		t.Fatalf("empty keep list: deleted %v, %v", d, err)
+		t.Fatalf("a retention that keeps nothing: deleted %v, %v", d, err)
 	}
-	must(t, os.Mkdir(filepath.Join(snap, "2026-11-30"), 0o700)) // not a snapshot: left alone
-	d, err := Prune(ctx, mp, 1, 0, 0)
-	if err == nil || len(d) != maxPrune || d[0] != "2026-12-01" || d[9] != "2026-12-10" {
-		t.Fatalf("first prune deleted %v, %v", d, err)
+	foreign := filepath.Join(snap, "2026-11-30") // not a snapshot: left alone
+	must(t, os.Mkdir(foreign, 0o700))
+	if d, err := Prune(ctx, mp, 1, 3, 0); err == nil || !slices.Equal(d, unkept[:maxPrune]) {
+		t.Fatalf("first prune deleted %v, %v; want the %d oldest not kept and an error for %s", d, err, maxPrune, foreign)
 	}
-	must(t, os.Remove(filepath.Join(snap, "2026-11-30")))
-	if d, err := Prune(ctx, mp, 1, 0, 0); err != nil || !slices.Equal(d, []string{"2026-12-11"}) {
+	must(t, os.Remove(foreign))
+	if d, err := Prune(ctx, mp, 1, 0, 0); err != nil || !slices.Equal(d, []string{weekly}) {
 		t.Fatalf("second prune deleted %v, %v; want only down to %d", d, err, minSnapshots)
 	}
 }
 
-func TestRsync(t *testing.T) {
+func TestRsyncMirrorsTheSource(t *testing.T) {
 	ctx, src, dst := context.Background(), t.TempDir(), filepath.Join(t.TempDir(), "nas", "srv")
 	for _, f := range []string{"a", "b", "x.log"} {
 		must(t, os.WriteFile(filepath.Join(src, f), []byte(f), 0o600))
@@ -128,39 +130,64 @@ func TestRsync(t *testing.T) {
 	if got, _ := os.ReadDir(dst); len(got) != 1 || got[0].Name() != "a" {
 		t.Errorf("on the disk: %v", got)
 	}
-	fake(t, "rsync", "exit 24") // files vanished while copying
-	must(t, func() error { _, err := Rsync(ctx, src, dst, nil, false); return err }())
-	fake(t, "rsync", "echo boom >&2; exit 23")
-	if _, err := Rsync(ctx, src, dst, nil, false); err == nil || !strings.Contains(err.Error(), "boom") {
-		t.Errorf("exit 23: %v", err)
+}
+
+func TestRsyncExitCodes(t *testing.T) {
+	src := t.TempDir()
+	for _, tt := range []struct {
+		script          string
+		ok, interrupted bool
+	}{
+		{"exit 24", true, false}, // files vanished while copying
+		{"exit 23", false, false},
+		{"exit 20", false, true}, // a signal
+	} {
+		fake(t, "rsync", tt.script)
+		_, err := Rsync(context.Background(), src, filepath.Join(t.TempDir(), "dst"), nil, false)
+		if (err == nil) != tt.ok || errors.Is(err, ErrInterrupted) != tt.interrupted {
+			t.Errorf("%s: err = %v, want ok %v, interrupted %v", tt.script, err, tt.ok, tt.interrupted)
+		}
 	}
 }
 
 func TestScrubDue(t *testing.T) {
-	now := time.Now()
-	r := Record{LastScrub: now.Add(-time.Hour), Damaged: true}
-	if r.ScrubDue(now, false) || !r.ScrubDue(now, true) {
-		t.Error("a damaged disk is scrubbed again at once by hand, and not by run-due")
-	}
-	if r.Damaged = false; r.ScrubDue(now, true) {
-		t.Error("a clean disk scrubbed an hour ago is scrubbed again")
+	now := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+	const day = 24 * time.Hour
+	for _, tt := range []struct {
+		name            string
+		ago             time.Duration
+		damaged, byHand bool
+		due             bool
+	}{
+		{"clean, just scrubbed", time.Hour, false, true, false},
+		{"clean, long ago", 60 * day, false, false, true},
+		{"clean, some days ago", 10 * day, false, false, false},
+		{"damaged, some days ago", 10 * day, true, false, true},
+		{"damaged, just scrubbed", time.Hour, true, false, false},
+		{"damaged, just scrubbed, by hand", time.Hour, true, true, true}, // how a repaired disk gets its clean scrub
+	} {
+		if got := (Record{LastScrub: now.Add(-tt.ago), Damaged: tt.damaged}).ScrubDue(now, tt.byHand); got != tt.due {
+			t.Errorf("%s: due %v, want %v", tt.name, got, tt.due)
+		}
 	}
 }
 
 func TestMassChange(t *testing.T) {
-	for _, c := range []struct {
+	const n = 1000
+	for _, tt := range []struct {
+		name string
 		s    Stats
 		mass bool
 	}{
-		{Stats{Files: 1000, Created: 1000, Transferred: 1000}, false}, // first copy
-		{Stats{Files: 1000, Transferred: 250}, false},                 // a quarter exactly
-		{Stats{Files: 1000, Transferred: 251}, true},
-		{Stats{Files: 600, Deleted: 400}, true},
-		{Stats{Files: 10, Deleted: 99}, false},                      // under 100
-		{Stats{Files: 1000, Created: 300, Transferred: 300}, false}, // only new files
+		{"first copy", Stats{Files: n, Created: n, Transferred: n}, false},
+		{"only new files", Stats{Files: n, Created: 300, Transferred: 300}, false},
+		{"rewritten at the limit", Stats{Files: n, Transferred: n / massShare}, false},
+		{"rewritten over the limit", Stats{Files: n, Transferred: n/massShare + 1}, true},
+		{"deleted over the limit", Stats{Files: n - 400, Deleted: 400}, true},
+		{"too few to count", Stats{Deleted: massMin - 1}, false},
 	} {
-		if err := c.s.MassChange(); (err != nil) != c.mass {
-			t.Errorf("%+v: %v, want mass change %v", c.s, err, c.mass)
+		if err := tt.s.MassChange(); (err != nil) != tt.mass {
+			t.Errorf("%s: %v, want mass change %v", tt.name, err, tt.mass)
 		}
 	}
 }
