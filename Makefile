@@ -32,8 +32,9 @@ lint\:write:
 vuln:
 	go run $(GOVULNCHECK) ./...
 
+# restic and rclone in .tools/bin, pinned and checked by the tool's own install
 tools:
-	scripts/dev-tools.sh
+	go run ./cmd/internxt-offsite install --base-dir "$(CURDIR)/.tools" >/dev/null
 
 integration:
 	PATH="$(CURDIR)/.tools/bin:$(PATH)" IXO_LIVE= go test -tags integration -count=1 -timeout 10m ./test/integration/... ./internal/verify/ ./internal/transport/
