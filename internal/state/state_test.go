@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestReadWrite(t *testing.T) {
+func TestStateIsPrivateAndCorruptFilesAreErrors(t *testing.T) {
 	type S struct{ Files int64 }
 	p := filepath.Join(t.TempDir(), "state", "x.json")
 
