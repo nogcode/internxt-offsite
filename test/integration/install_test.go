@@ -3,27 +3,85 @@
 package integration
 
 import (
+	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/robfig/cron/v3"
+
+	"github.com/nogcode/internxt-offsite/internal/exitcode"
 )
 
-// TestInstallDoctor: install, then config, secrets, init, doctor exits 0.
-// The pinned restic and rclone are pre-placed by runSetup, so install downloads nothing.
-func TestInstallDoctor(t *testing.T) {
+// The pinned restic and rclone are in place, so install must download nothing; then init and doctor.
+func TestInstallThenDoctor(t *testing.T) {
 	t.Parallel()
-	x, base, _, _ := runSetup(t)
+	x := newThreeSets(t)
+	x.env = append(x.env, "HTTPS_PROXY=http://127.0.0.1:1") // any download fails
+	built, cfg, restic := readFile(t, x.bin), readFile(t, x.path("etc/config.toml")), readFile(t, x.path("bin/restic"))
 
-	code, out := x.run("install", "--base-dir", base)
-	runExpect(t, "install", code, out, 0, "OK    bin/restic: 0.19.1 already installed", "OK    bin/rclone: 1.76.0 already installed",
-		"OK    bin/internxt-offsite: installed", "OK    etc/config.toml: exists, kept")
-	// the installed binary is the one the scheduler runs
-	x.bin = filepath.Join(base, "bin", "internxt-offsite")
-	for _, r := range []string{"crit", "main"} {
-		code, out = x.run("init", r)
-		runExpect(t, "init "+r, code, out, 0, "created at")
+	for range 2 { // again over itself changes nothing
+		x.expect(exitcode.OK, "install", "--base-dir", x.base)
+		if readFile(t, x.path("bin/internxt-offsite")) != built || readFile(t, x.path("bin/restic")) != restic {
+			t.Fatal("install left other binaries than this one and the pinned restic")
+		}
+		if readFile(t, x.path("etc/config.toml")) != cfg {
+			t.Fatal("install changed an existing config")
+		}
 	}
-	code, out = x.run("doctor")
-	runExpect(t, "doctor", code, out, 0, "OK    secrets:", "OK    rclone conf: mode 0600, [inxt] type = alias", "OK    login: Internxt answers", "OK    repo crit: 0 snapshots", "OK    repo main: 0 snapshots")
-	code, out = x.run("install", "--base-dir", base)
-	runExpect(t, "install again", code, out, 0, "OK    bin/internxt-offsite: unchanged")
+
+	x.bin = x.path("bin/internxt-offsite") // the one the scheduler runs
+	x.expect(exitcode.OK, "init", "crit")
+	x.expect(exitcode.Fail, "doctor") // repo main is missing
+	x.expect(exitcode.OK, "init", "main")
+	x.expect(exitcode.OK, "doctor")
+
+	repo := filepath.Join(x.remote, "offsite", "restic-crit", "config")
+	before := readFile(t, repo)
+	x.expect(exitcode.Fail, "init", "crit")
+	if readFile(t, repo) != before || len(x.ids("crit", "keys")) != 1 {
+		t.Fatal("a second init changed the repo")
+	}
+}
+
+// Setup over a prepared base creates the repos and a crontab line, and that line backs up as cron runs it.
+func TestSetupSchedulesTheFirstBackup(t *testing.T) {
+	t.Parallel()
+	x := newThreeSets(t)
+	dir := t.TempDir()
+	runWrite(t, filepath.Join(dir, "crontab"), `#!/bin/sh
+d=$(dirname "$0")
+[ "$1" = -l ] && { cat "$d/table" 2>/dev/null || { echo "no crontab for root" >&2; exit 1; }; exit 0; }
+cat > "$d/table"
+`, 0o755)
+	x.env = append(x.env, "PATH="+dir+":"+os.Getenv("PATH"))
+	setup := func(answers string) string {
+		t.Helper()
+		cmd := x.cmd("setup")
+		cmd.Stdin = strings.NewReader(answers)
+		x.expectCmd(exitcode.OK, cmd)
+		return readFile(t, filepath.Join(dir, "table"))
+	}
+
+	table := setup(x.base + "\n" + // install folder
+		"\n" + // keep the folders
+		"\n" + "j\n") // no API key: skip alerts, yes
+	if len(x.ids("crit", "keys")) != 1 || len(x.ids("main", "keys")) != 1 {
+		t.Fatal("setup did not create both repos")
+	}
+	f := strings.SplitN(table, " ", 6)
+	if _, err := cron.ParseStandard(strings.Join(f[:min(5, len(f))], " ")); err != nil || len(f) != 6 || strings.Count(table, "\n") != 1 {
+		t.Fatalf("crontab = %q (%v), want one line", table, err)
+	}
+	x.onlyRunDue()
+	tick := exec.Command("/bin/sh", "-c", f[5]) //nolint:gosec // the line setup wrote
+	tick.Env = x.env
+	x.expectCmd(exitcode.Partial, tick) // the set empty fails
+	x.wantSets("crit ok", "main ok", "empty fail")
+
+	x.bin = x.path("bin/internxt-offsite") // again, from the installed binary: nothing to do but keep
+	if again := setup("\n" + "\n" + "j\n"); again != table {
+		t.Fatalf("crontab after a second setup = %q, want %q", again, table)
+	}
 }
