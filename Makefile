@@ -2,10 +2,11 @@ LDFLAGS := -s -w
 GOBUILD := CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)"
 GOLANGCI_LINT := github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.9.0
+GREMLINS := github.com/go-gremlins/gremlins/cmd/gremlins@v0.10.0
 ACTIONLINT := github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 ZIZMOR := ghcr.io/zizmorcore/zizmor:1.33.1@sha256:ecd3ffe6158de1322e05a044ed43749bee12b1dccb7e1a7859bc6ac4b2a1c516
 
-.PHONY: build build-arm64 test test-umask lint lint\:write vuln tools integration live
+.PHONY: build build-arm64 test test-umask mutation lint lint\:write vuln tools integration live
 
 build: build-arm64
 	$(GOBUILD) -o bin/internxt-offsite ./cmd/internxt-offsite
@@ -19,6 +20,17 @@ test:
 # fixtures and t.TempDir inherit the umask: the suite must pass under a loose and a strict one
 test-umask:
 	for u in 002 077; do (umask $$u && go test -race -count=1 ./...) || exit 1; done
+
+# breaks the code on purpose and lists the breaks no unit test notices: in what the branch changed, or in
+# PKG="./internal/sets ./cmd/...". A broken copy of this tool may delete or upload anything, so it runs
+# with no network, the disk read-only and no rclone config. A report, not a gate: a survivor that only
+# changes a constant or a message needs no test.
+mutation:
+	GOBIN="$(CURDIR)/.tools/bin" go install $(GREMLINS)
+	bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --tmpfs "$(HOME)/.config" \
+		--bind "$$(go env GOCACHE)" "$$(go env GOCACHE)" --unshare-net --die-with-parent \
+		env -u GOTMPDIR TMPDIR=/tmp XDG_CACHE_HOME=/tmp GOCACHE="$$(go env GOCACHE)" PATH="$$(go env GOROOT)/bin:$(PATH)" \
+		.tools/bin/gremlins unleash --schemata --retry-timed-out --output-statuses lc $(or $(PKG),--diff origin/main)
 
 lint:
 	go run $(GOLANGCI_LINT) run
