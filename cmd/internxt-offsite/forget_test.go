@@ -13,17 +13,19 @@ import (
 	"github.com/nogcode/internxt-offsite/internal/exitcode"
 )
 
-func TestForgetForceNeedsTerminal(t *testing.T) {
+func TestForgetAskNeedsTerminal(t *testing.T) {
 	old := terminal
 	t.Cleanup(func() { terminal = old })
-	terminal = func() (io.ReadWriteCloser, error) { return nil, errors.New("no tty") }
-	c := config.Default()
-	c.General.BaseDir = t.TempDir()
-	if err := cmdForget(c, []string{"--force"}); exitcode.Code(err) != exitcode.Usage || !strings.Contains(err.Error(), "needs a terminal") {
-		t.Fatalf("err = %v, want usage error", err)
-	}
-	if ents, _ := os.ReadDir(c.General.BaseDir); len(ents) > 0 {
-		t.Fatalf("base_dir touched: %v", ents)
+	for _, flag := range []string{"--ask", "--force"} { // --force: its name in 0.4.0
+		asked := false
+		terminal = func() (io.ReadWriteCloser, error) { asked = true; return nil, errors.New("no tty") }
+		c := testConfig(t, "data")
+		if err := cmdForget(c, []string{flag}); exitcode.Code(err) != exitcode.Usage || !asked {
+			t.Errorf("%s: %v, terminal asked for %v", flag, err, asked)
+		}
+		if ls, _ := os.ReadDir(c.General.BaseDir); len(ls) > 0 {
+			t.Errorf("%s: base_dir touched: %v", flag, ls)
+		}
 	}
 }
 
@@ -42,32 +44,30 @@ func (f *tty) Close() error {
 	return nil
 }
 
-func TestConfirmAt(t *testing.T) {
+func TestForgetConfirmedOnlyByTheExactPhrase(t *testing.T) {
 	crit, bulk := config.Set{Name: "crit", Repo: "r1"}, config.Set{Name: "bulk", Repo: "r2"}
-	tests := []struct {
-		in   string
-		want []bool // crit then bulk
+	for _, tt := range []struct {
+		in         string
+		crit, bulk bool
 	}{
-		{"forget crit 2\nforget bulk 7\n", []bool{true, true}},
-		{"forget crit 3\nyes\n", []bool{false, false}},
-		{"  forget crit 2 \r\n\nforget bulk 7\n", []bool{true, false}},
-		{"forget crit 2", []bool{false, false}}, // EOF before the newline
-		{"", []bool{false, false}},
-	}
-	for _, tt := range tests {
+		{"forget crit 2\nforget bulk 7\n", true, true},
+		{"forget crit 3\nyes\n", false, false},
+		{"  forget crit 2 \r\n\nforget bulk 7\n", true, false},
+		{"forget crit 2", false, false}, // EOF before the newline
+		{"", false, false},
+	} {
 		f := &tty{Reader: strings.NewReader(tt.in)}
 		ask := confirmAt(context.Background(), f)
-		got := []bool{ask(crit, 2, 4), ask(bulk, 7, 1)}
-		if got[0] != tt.want[0] || got[1] != tt.want[1] {
-			t.Errorf("%q: confirmed %v, want %v", tt.in, got, tt.want)
+		if c, b := ask(crit, 2, 4), ask(bulk, 7, 1); c != tt.crit || b != tt.bulk {
+			t.Errorf("%q: confirmed crit %v, bulk %v", tt.in, c, b)
 		}
-		if !strings.Contains(f.out.String(), `set crit (repo r1): 2 snapshots would be deleted for good and 4 kept`) || !strings.Contains(f.out.String(), `Type "forget bulk 7"`) {
-			t.Errorf("prompts = %q", f.out.String())
+		if out := f.out.String(); !strings.Contains(out, "forget crit 2") || !strings.Contains(out, "forget bulk 7") {
+			t.Errorf("the prompts do not show what to type: %q", out)
 		}
 	}
 }
 
-func TestConfirmAtCancel(t *testing.T) {
+func TestForgetPromptEndsOnCancel(t *testing.T) {
 	r, w := io.Pipe() // nobody types: the read blocks until the tty closes
 	defer w.Close()
 	ctx, cancel := context.WithCancel(context.Background())

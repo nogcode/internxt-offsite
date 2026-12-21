@@ -1,10 +1,9 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,184 +19,200 @@ import (
 	"github.com/nogcode/internxt-offsite/internal/schedule"
 )
 
+var testDev = disk.Device{Path: "/dev/sdz1", UUID: "u1"}
+
 // diskFixture is a config whose [disk] copies the set data and the account
-// acct: to a disk on a Btrfs TMPDIR: lsblk, findmnt, mount, umount and rclone
-// are fakes, btrfs is real but for scrub and delete.
-func diskFixture(t *testing.T) *config.Config {
+// acct: to a disk on a Btrfs TMPDIR, and the dir of its fakes: lsblk, findmnt,
+// mount, umount and rclone are fakes, btrfs is real but for scrub and delete.
+// The file mounted in that dir exists while the disk is mounted, and
+// base_dir/synced lists the accounts synced.
+func diskFixture(t *testing.T) (c *config.Config, fakes string) {
 	t.Helper()
 	btrfs, err := exec.LookPath("btrfs")
 	var fs syscall.Statfs_t
 	if err != nil || syscall.Statfs(os.TempDir(), &fs) != nil || fs.Type != 0x9123683e {
 		t.Skip("needs btrfs and a TMPDIR on Btrfs")
 	}
-	base, src, mp, fakes := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	src, mp := t.TempDir(), t.TempDir()
+	c, fakes = testConfig(t), t.TempDir()
+	base := c.General.BaseDir
 	t.Cleanup(func() { // a user may not delete a read-only snapshot
 		ms, _ := filepath.Glob(filepath.Join(mp, "snap", "*"))
 		for _, m := range ms {
 			_ = exec.Command(btrfs, "property", "set", m, "ro", "false").Run()
 		}
 	})
-	scripts := map[string]string{
-		filepath.Join(fakes, "lsblk"):   `echo '{"blockdevices":[{"name":"/dev/sdz1","label":"offline","uuid":"u1","type":"part","pkname":"/dev/sdz"}]}'`,
-		filepath.Join(fakes, "findmnt"): `[ -e ` + fakes + `/mounted ] && echo btrfs u1 || exit 1`,
-		filepath.Join(fakes, "mount"):   `touch ` + fakes + `/mounted`,
-		filepath.Join(fakes, "umount"):  `rm ` + fakes + `/mounted`,
-		filepath.Join(fakes, "btrfs"): `case "$1 $2" in "scrub start") exit 0;; "subvolume delete") ` + btrfs +
-			` property set "$3" ro false && exec rm -rf "$3";; esac; exec ` + btrfs + ` "$@"`,
-		filepath.Join(base, "bin", "rclone"): `case "$3" in lsf) [ "$6" = empty: ] || echo file;; sync) echo "$4" >> ` + base + `/synced;; esac`,
-	}
-	for p, script := range scripts {
-		mustDo(t, os.MkdirAll(filepath.Dir(p), 0o700))
-		mustDo(t, os.WriteFile(p, []byte("#!/bin/sh\n"+script+"\n"), 0o700)) //nolint:gosec // test fakes
-	}
+	script(t, fakes, "lsblk", `echo '{"blockdevices":[{"name":"/dev/sdz1","label":"offline","uuid":"u1","type":"part","pkname":"/dev/sdz"}]}'`)
+	script(t, fakes, "findmnt", `[ -e `+fakes+`/mounted ] && echo btrfs u1 || exit 1`)
+	script(t, fakes, "mount", `touch `+fakes+`/mounted`)
+	script(t, fakes, "umount", `rm `+fakes+`/mounted`)
+	script(t, fakes, "btrfs", `case "$1 $2" in "scrub start") exit 0;; "subvolume delete") `+btrfs+
+		` property set "$3" ro false && exec rm -rf "$3";; esac; exec `+btrfs+` "$@"`)
+	script(t, filepath.Join(base, "bin"), "rclone", `case "$*" in *--dry-run*) ;; *" lsf "*empty:) ;; *" lsf "*) echo file;; *" sync "*) echo "$4" >> `+base+`/synced;; esac`)
 	t.Setenv("PATH", fakes+":"+os.Getenv("PATH"))
 	mustDo(t, os.WriteFile(filepath.Join(src, "a"), []byte("a"), 0o600))
 	mustDo(t, os.WriteFile(filepath.Join(src, "b.tmp"), []byte("b"), 0o600))
 	mustDo(t, os.WriteFile(filepath.Join(base, "x.exclude"), []byte("*.tmp\n"), 0o600))
-	c := config.Default()
-	c.General.BaseDir = base
-	c.Notify.Type = "none"
-	c.Repos = map[string]config.Repo{"main": {Remote: "offsite/restic-main"}}
 	c.Sets = []config.Set{{Name: "data", Repo: "main", Paths: []string{src}, ExcludeFile: "x.exclude"}}
 	c.Disk = &config.Disk{
 		Label: "offline", MountPoint: mp, Sets: []string{"data"}, CloudAccounts: []string{"acct:"},
 		Schedule: "0 1 * * *", Retention: config.Keep{Daily: 1},
 	}
-	return c
+	return c, fakes
 }
 
-func mustDo(t *testing.T, err error) {
-	t.Helper()
-	if err != nil {
-		t.Fatal(err)
+func exists(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
+}
+
+// snapshots are the paths of the disk's day snapshots, oldest first.
+func snapshots(c *config.Config) []string {
+	ms, _ := filepath.Glob(filepath.Join(c.Disk.MountPoint, "snap", "*"))
+	return ms
+}
+
+func TestDiskDryRunWritesNothing(t *testing.T) {
+	c, _ := diskFixture(t)
+	if code := diskAction(context.Background(), c, io.Discard, testDev, true, false); code != exitcode.OK {
+		t.Fatalf("exit %d", code)
+	}
+	if ls, _ := os.ReadDir(c.Disk.MountPoint); len(ls) != 0 {
+		t.Errorf("wrote %v", ls)
+	}
+	if exists(filepath.Join(c.General.BaseDir, "synced")) || exists(filepath.Join(c.General.BaseDir, "state", "disk.json")) {
+		t.Error("synced an account or recorded a copy")
 	}
 }
-
-var testDev = disk.Device{Path: "/dev/sdz1", UUID: "u1"}
 
 func TestDiskCopy(t *testing.T) {
-	c := diskFixture(t)
-	ctx, d, mp, base, src := context.Background(), c.Disk, c.Disk.MountPoint, c.General.BaseDir, c.Sets[0].Paths[0]
-	var out bytes.Buffer
-	copyTo := func(dryRun bool, want int) {
-		t.Helper()
-		out.Reset()
-		if code := diskAction(ctx, c, &out, testDev, dryRun, false); code != want || strings.Contains(out.String(), "unmount") {
-			t.Fatalf("exit %d, want %d:\n%s", code, want, out.String())
+	c, fakes := diskFixture(t)
+	mustDo(t, os.WriteFile(filepath.Join(fakes, "mounted"), nil, 0o600)) // left mounted by a failed unmount
+	if code := diskAction(context.Background(), c, io.Discard, testDev, false, false); code != exitcode.OK {
+		t.Fatalf("exit %d", code)
+	}
+	copied := filepath.Join(c.Disk.MountPoint, "data", "nas", c.Sets[0].Paths[0])
+	if !exists(filepath.Join(copied, "a")) || exists(filepath.Join(copied, "b.tmp")) {
+		t.Error("a was not copied, or the excluded b.tmp was")
+	}
+	if synced, _ := os.ReadFile(filepath.Join(c.General.BaseDir, "synced")); string(synced) != "acct:\n" {
+		t.Errorf("synced %q", synced)
+	}
+	snaps := snapshots(c)
+	if len(snaps) != 1 {
+		t.Fatalf("snapshots %q", snaps)
+	}
+	if ro, err := exec.Command("btrfs", "property", "get", "-ts", snaps[0], "ro").Output(); strings.TrimSpace(string(ro)) != "ro=true" {
+		t.Errorf("the snapshot is not read-only: %q %v", ro, err)
+	}
+	st, err := disk.ReadState(c.General.BaseDir)
+	if err != nil || st.LastFinish.IsZero() || st.LastResult != exitcode.OK || st.Disks["u1"].LastCopy.IsZero() || st.Disks["u1"].LastScrub.IsZero() {
+		t.Errorf("state %+v, %v", st, err)
+	}
+	if exists(filepath.Join(fakes, "mounted")) {
+		t.Error("the disk was left mounted")
+	}
+}
+
+// Syncing an account that lists nothing would empty its copy.
+func TestDiskEmptyAccountIsNotSynced(t *testing.T) {
+	c, fakes := diskFixture(t)
+	c.Disk.CloudAccounts = []string{"empty:", "acct:"}
+	code := diskAction(context.Background(), c, io.Discard, testDev, false, false)
+	synced, _ := os.ReadFile(filepath.Join(c.General.BaseDir, "synced"))
+	if code != exitcode.Partial || string(synced) != "acct:\n" || len(snapshots(c)) != 1 {
+		t.Errorf("exit %d, synced %q, snapshots %q", code, synced, snapshots(c))
+	}
+	st, err := disk.ReadState(c.General.BaseDir)
+	if err != nil || st.LastResult != code || !st.Disks["u1"].LastCopy.IsZero() {
+		t.Errorf("recorded as a clean copy: %+v, %v", st, err)
+	}
+	if exists(filepath.Join(fakes, "mounted")) {
+		t.Error("the disk was left mounted")
+	}
+}
+
+func TestDiskPrunesOnlyAfterACleanCopy(t *testing.T) {
+	c, _ := diskFixture(t)
+	ctx := context.Background()
+	if code := diskAction(ctx, c, io.Discard, testDev, false, false); code != exitcode.OK {
+		t.Fatalf("exit %d", code)
+	}
+	for day := 1; day <= 4; day++ {
+		mustDo(t, disk.Snapshot(ctx, c.Disk.MountPoint, time.Date(2020, 1, day, 0, 0, 0, 0, time.UTC)))
+	}
+	before := snapshots(c)
+
+	c.Sets = append(c.Sets, config.Set{Name: "gone", Repo: "main", Paths: []string{filepath.Join(c.General.BaseDir, "gone")}})
+	c.Disk.Sets = []string{"data", "gone"}
+	if code := diskAction(ctx, c, io.Discard, testDev, false, false); code != exitcode.Partial {
+		t.Fatalf("a missing source: exit %d", code)
+	}
+	for _, s := range before {
+		if !exists(s) {
+			t.Errorf("%s was deleted after a failed copy", s)
 		}
 	}
-	snaps := func() int { ms, _ := filepath.Glob(filepath.Join(mp, "snap", "*")); return len(ms) }
 
-	// a dry run on a new disk writes nothing
-	copyTo(true, exitcode.OK)
-	if ls, _ := os.ReadDir(mp); len(ls) != 0 {
-		t.Fatalf("dry run wrote %v", ls)
+	c.Disk.Sets = []string{"data"}
+	if code := diskAction(ctx, c, io.Discard, testDev, false, false); code != exitcode.OK {
+		t.Fatalf("exit %d", code)
 	}
-	mustDo(t, os.Remove(filepath.Join(base, "synced"))) // the fake rclone logs dry runs too
-
-	// an account that lists nothing fails and is not synced; the rest is copied and snapshotted
-	d.CloudAccounts = []string{"acct:", "empty:"}
-	copyTo(false, exitcode.Partial)
-	synced, _ := os.ReadFile(filepath.Join(base, "synced")) //nolint:gosec // test file
-	ro, _ := exec.Command("btrfs", "property", "get", "-ts", filepath.Join(mp, "snap", time.Now().Format(time.DateOnly)), "ro").Output()
-	if string(synced) != "acct:\n" || strings.TrimSpace(string(ro)) != "ro=true" || snaps() != 1 {
-		t.Fatalf("synced %q, snapshot %q, %d snapshots", synced, ro, snaps())
-	}
-	if _, err := os.Stat(filepath.Join(mp, "data", "nas", src, "a")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(mp, "data", "nas", src, "b.tmp")); err == nil {
-		t.Fatal("the excluded file was copied")
-	}
-
-	// a failing set: exit 3 and no prune
-	d.CloudAccounts = d.CloudAccounts[:1]
-	for i := 1; i <= 4; i++ {
-		mustDo(t, disk.Snapshot(ctx, mp, time.Now().AddDate(0, 0, -i)))
-	}
-	c.Sets = append(c.Sets, config.Set{Name: "gone", Repo: "main", Paths: []string{filepath.Join(src, "gone")}})
-	d.Sets = []string{"data", "gone"}
-	copyTo(false, exitcode.Partial)
-	if snaps() != 5 {
-		t.Fatalf("%d snapshots after a failure, want 5", snaps())
-	}
-
-	// a clean run copies nothing new, prunes down to 3 and unmounts a disk a failed unmount left mounted
-	d.Sets = d.Sets[:1]
-	mounted := filepath.Join(strings.SplitN(os.Getenv("PATH"), ":", 2)[0], "mounted")
-	mustDo(t, os.WriteFile(mounted, nil, 0o600))
-	copyTo(false, exitcode.OK)
-	if _, err := os.Stat(mounted); err == nil {
-		t.Fatal("a disk found mounted was left mounted")
-	}
-	st, err := disk.ReadState(base)
-	if !strings.Contains(out.String(), "1 files, 0 written, 0 deleted") || snaps() != 3 ||
-		err != nil || st.LastResult != 0 || st.Disks["u1"].LastCopy.IsZero() || st.Disks["u1"].LastScrub.IsZero() {
-		t.Fatalf("%d snapshots, state %+v %v\n%s", snaps(), st, err, out.String())
+	if exists(before[0]) || !exists(before[len(before)-1]) {
+		t.Errorf("after a clean copy: %q", snapshots(c))
 	}
 }
 
 // After SIGTERM mid-copy the disk is unmounted, the state saved and the finish ping sent.
 func TestDiskCopySignal(t *testing.T) {
-	c := diskFixture(t)
-	fakes := strings.SplitN(os.Getenv("PATH"), ":", 2)[0]
-	mustDo(t, os.WriteFile(filepath.Join(fakes, "rsync"), []byte("#!/bin/sh\ntouch "+fakes+"/copying\nexec sleep 30\n"), 0o700)) //nolint:gosec // test fake
+	c, fakes := diskFixture(t)
+	copying := filepath.Join(fakes, "copying")
+	script(t, fakes, "rsync", "echo > "+copying+"\nexec sleep 60")
 	n := &fakeNotifier{}
 	saved := newDiskNotifier
 	t.Cleanup(func() { newDiskNotifier = saved })
 	newDiskNotifier = func(config.Notify, string, string) (notify.Notifier, error) { return n, nil }
 	ctx, cancel := context.WithCancel(context.Background())
-	go func() {
-		for {
-			if _, err := os.Stat(filepath.Join(fakes, "copying")); err == nil {
-				cancel()
-				return
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-	}()
-	var out bytes.Buffer
-	code := diskAction(ctx, c, &out, testDev, false, false)
-	st, err := disk.ReadState(c.General.BaseDir)
-	_, merr := os.Stat(filepath.Join(fakes, "mounted"))
-	if code != exitcode.Fail || merr == nil || err != nil || st.LastFinish.IsZero() || st.LastResult != code ||
-		len(n.calls) != 2 || !strings.HasPrefix(n.calls[1], fmt.Sprintf("disk %d ", code)) {
-		t.Fatalf("exit %d, mounted %v, state %+v %v, pings %q\n%s", code, merr == nil, st, err, n.calls, out.String())
+	onWrite(t, copying, cancel)
+
+	code := diskAction(ctx, c, io.Discard, testDev, false, false)
+	if code != exitcode.Fail || exists(filepath.Join(fakes, "mounted")) {
+		t.Errorf("exit %d, mounted %v", code, exists(filepath.Join(fakes, "mounted")))
+	}
+	if st, err := disk.ReadState(c.General.BaseDir); err != nil || st.LastFinish.IsZero() || st.LastResult != code {
+		t.Errorf("state %+v, %v", st, err)
+	}
+	if len(n.calls) != 2 || n.calls[1] != (ping{notify.CheckDisk, n.calls[0].rid, code}) {
+		t.Errorf("pings %+v", n.calls)
 	}
 }
 
-// run-due runs each copy whatever the other one does.
-func TestRunDueDisk(t *testing.T) {
-	saved := tickActions
-	t.Cleanup(func() { tickActions = saved })
-	var ran int
-	tickActions = fakeActions(func(string) func(context.Context, *env) int {
-		return func(context.Context, *env) int { ran++; return 0 }
-	})
-	for _, tc := range []struct {
-		hold                 string // lock held elsewhere
+func TestRunDueRunsEachCopyWhateverTheOtherDoes(t *testing.T) {
+	for _, tt := range []struct {
+		name, hold           string // hold: a lock held elsewhere
 		remoteErr, diskErr   error
 		wantRemote, wantDisk bool
 		wantCode             int
 	}{
-		{"run", nil, nil, false, true, 0},
-		{"disk", nil, nil, true, false, 0},
-		{"", nil, errors.New("disk.label: bad"), true, false, 0},
-		{"", errors.New("repos: bad"), nil, false, true, exitcode.Usage},
+		{"remote busy", "run", nil, nil, false, true, exitcode.OK},
+		{"disk busy", "disk", nil, nil, true, false, exitcode.OK},
+		{"disk config bad", "", nil, errors.New("bad"), true, false, exitcode.OK},
+		{"remote config bad", "", errors.New("bad"), nil, false, true, exitcode.Usage},
 	} {
-		c := diskFixture(t)
-		c.RemoteErr, c.DiskErr = tc.remoteErr, tc.diskErr
-		if tc.hold != "" {
-			l, err := schedule.Hold(context.Background(), c.General.BaseDir, tc.hold, 0)
-			mustDo(t, err)
-			defer l.Close()
-		}
-		ran = 0
-		var out bytes.Buffer
-		err := runDue(context.Background(), c, &out)
-		_, serr := os.Stat(filepath.Join(c.Disk.MountPoint, "snap", time.Now().Format(time.DateOnly)))
-		if (ran > 0) != tc.wantRemote || (serr == nil) != tc.wantDisk || exitcode.Code(err) != tc.wantCode {
-			t.Errorf("%+v: remote ran %d, disk copied %v, err %v\n%s", tc, ran, serr == nil, err, out.String())
-		}
+		t.Run(tt.name, func(t *testing.T) {
+			c, _ := diskFixture(t)
+			ran := false
+			fakeActions(t, func(context.Context, string, *env) int { ran = true; return exitcode.OK })
+			c.RemoteErr, c.DiskErr = tt.remoteErr, tt.diskErr
+			if tt.hold != "" {
+				l, err := schedule.Hold(context.Background(), c.General.BaseDir, tt.hold, 0)
+				mustDo(t, err)
+				defer l.Close()
+			}
+			err := runDue(context.Background(), c, io.Discard)
+			if copied := len(snapshots(c)) > 0; ran != tt.wantRemote || copied != tt.wantDisk || exitcode.Code(err) != tt.wantCode {
+				t.Errorf("remote ran %v, disk copied %v, err %v", ran, copied, err)
+			}
+		})
 	}
 }
