@@ -116,14 +116,10 @@ func tree(t *testing.T, base string) map[string]string {
 func TestInstallLaysOutBaseAndKeepsOperatorFiles(t *testing.T) {
 	hits := fakeReleases(t)
 	base := filepath.Join(t.TempDir(), "base")
-	for d, mode := range map[string]fs.FileMode{base: 0o700, filepath.Join(base, "logs"): 0o755} { // an older install's modes
-		if err := os.Mkdir(d, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Chmod(d, mode); err != nil { // bypass umask
-			t.Fatal(err)
-		}
-	}
+	// an older install's modes; Chmod, to bypass the umask
+	mustDo(t, os.MkdirAll(filepath.Join(base, "logs"), 0o700))
+	mustDo(t, os.Chmod(base, 0o700))
+	mustDo(t, os.Chmod(filepath.Join(base, "logs"), 0o755))
 	ctx := context.Background()
 	if err := install(ctx, base, runtime.GOARCH, io.Discard); err != nil {
 		t.Fatal(err)
