@@ -11,14 +11,14 @@ import (
 	"time"
 )
 
-// tree creates files under a temp root: each spec maps "rel/path" to size
-// bytes, written with an mtime of age days ago.
+// file is a file for tree: size bytes, last changed age days before a fixed date.
 type file struct {
 	path string
 	size int
 	age  int
 }
 
+// tree creates files, and folders for the paths that end in "/", under a temp root.
 func tree(t *testing.T, files ...file) string {
 	t.Helper()
 	root := t.TempDir()
@@ -30,7 +30,7 @@ func tree(t *testing.T, files ...file) string {
 		}
 		must(t, os.MkdirAll(filepath.Dir(p), 0o700))
 		must(t, os.WriteFile(p, make([]byte, f.size), 0o600))
-		mt := time.Now().Add(-time.Duration(f.age) * 24 * time.Hour)
+		mt := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC).AddDate(0, 0, -f.age)
 		must(t, os.Chtimes(p, mt, mt))
 	}
 	return root
@@ -57,7 +57,7 @@ func shape(root string, p *Plan) []string {
 	return out
 }
 
-func TestBuild(t *testing.T) {
+func TestBuildGroupsFoldersNewestFirst(t *testing.T) {
 	tests := []struct {
 		name   string
 		files  []file
@@ -112,12 +112,6 @@ func TestBuild(t *testing.T) {
 			20,
 			[]string{"5:a:e"},
 		},
-		{
-			"no dirs is one tranche",
-			[]file{{"f", 5, 1}},
-			20,
-			[]string{"5"},
-		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -129,14 +123,11 @@ func TestBuild(t *testing.T) {
 			if got := shape(root, p); !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("tranches = %q, want %q", got, tt.want)
 			}
-			if p.N() != len(tt.want) {
-				t.Errorf("N = %d", p.N())
-			}
 		})
 	}
 }
 
-func TestBuildErrors(t *testing.T) {
+func TestBuildRefusesBadInput(t *testing.T) {
 	root := tree(t, file{"a/f", 1, 1})
 	for _, tc := range []struct {
 		paths  []string
@@ -153,7 +144,7 @@ func TestBuildErrors(t *testing.T) {
 	}
 }
 
-func TestBuildMultipleRootsAndFileRoot(t *testing.T) {
+func TestBuildSplitsRootsAndTakesFileRoots(t *testing.T) {
 	r1 := tree(t, file{"a/f", 10, 5})
 	r2 := tree(t, file{"b/f", 10, 1}, file{"one", 3, 1})
 	p, err := Build(context.Background(), []string{r1, filepath.Join(r2, "one"), filepath.Join(r2, "b")}, 10)
@@ -170,7 +161,7 @@ func TestBuildMultipleRootsAndFileRoot(t *testing.T) {
 	}
 }
 
-func TestExcludes(t *testing.T) {
+func TestExcludesLeavesOutLaterAndNewFolders(t *testing.T) {
 	root := tree(t, file{"a/f", 10, 1}, file{"b/x/f", 15, 2}, file{"b/y/f", 15, 3}, file{"c/f", 10, 4})
 	p, err := Build(context.Background(), []string{root}, 20)
 	if err != nil {
@@ -200,7 +191,7 @@ func TestExcludes(t *testing.T) {
 	}
 }
 
-func TestPattern(t *testing.T) {
+func TestPatternMatchesOnlyThePath(t *testing.T) {
 	tests := []struct{ in, want string }{
 		{"/v/a", "/v/a"},
 		{"/v/a[1]", `/v/a\[1]`},

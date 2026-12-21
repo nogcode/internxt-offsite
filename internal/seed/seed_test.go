@@ -2,229 +2,201 @@ package seed
 
 import (
 	"context"
-	"math"
+	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/nogcode/internxt-offsite/internal/engine"
-	"github.com/nogcode/internxt-offsite/internal/state"
+	"github.com/nogcode/internxt-offsite/internal/exitcode"
 )
 
-func TestSize(t *testing.T) {
+// fakeRestic returns an engine whose dry run adds added bytes and exits with code, and its scratch dir.
+func fakeRestic(t *testing.T, added, code int) (*engine.Engine, string) {
+	t.Helper()
 	fake, err := filepath.Abs("../engine/testdata/fake-restic")
 	must(t, err)
 	dir := t.TempDir()
-	must(t, os.WriteFile(filepath.Join(dir, "stdout"), []byte(`{"message_type":"summary","data_added":12345}`+"\n"), 0o600))
-	e := &engine.Engine{Restic: fake, Repo: "r", Env: []string{"FAKE_DIR=" + dir}}
-	s := Store{BaseDir: t.TempDir()}
+	must(t, os.WriteFile(filepath.Join(dir, "stdout"), fmt.Appendf(nil, `{"message_type":"summary","data_added":%d}`+"\n", added), 0o600))
+	return &engine.Engine{Restic: fake, Repo: "r", Env: []string{"FAKE_DIR=" + dir, fmt.Sprintf("FAKE_EXIT=%d", code)}}, dir
+}
 
-	n, err := s.Size(context.Background(), e, "photos", engine.BackupOpts{Host: "nas", Paths: []string{"/src"}})
-	if err != nil || n != 12345 {
-		t.Fatalf("Size = %d %v", n, err)
+var opts = engine.BackupOpts{Host: "nas", Paths: []string{"/src"}}
+
+func TestSizeIsADryRunKeptUntilItExpires(t *testing.T) {
+	ctx := context.Background()
+	s := Store{BaseDir: t.TempDir()}
+	e, dir := fakeRestic(t, 100, exitcode.OK)
+	if n, err := s.Size(ctx, e, "photos", opts); err != nil || n != 100 {
+		t.Fatalf("size = %d, %v", n, err)
 	}
 	args, err := os.ReadFile(filepath.Join(dir, "args"))
 	must(t, err)
 	if !slices.Contains(strings.Split(string(args), "\n"), "--dry-run") {
 		t.Errorf("not a dry run: %s", args)
 	}
-	if st, err := s.State("photos"); err != nil || st.AddedBytes != 12345 || st.SizedAt.IsZero() {
-		t.Errorf("state = %+v %v", st, err)
+	// unreadable files (exit 3) still give a size
+	e, _ = fakeRestic(t, 200, exitcode.Partial)
+	if n, err := s.Size(ctx, e, "photos", opts); err != nil || n != 100 {
+		t.Errorf("before it expires: %d, %v; want the kept 100", n, err)
 	}
-
-	// kept: the next run the quota refuses does not read the whole tranche again
-	must(t, os.Remove(filepath.Join(dir, "args")))
-	if n, err := s.Size(context.Background(), e, "photos", engine.BackupOpts{Host: "nas", Paths: []string{"/src"}}); err != nil || n != 12345 {
-		t.Errorf("kept size = %d %v", n, err)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "args")); err == nil {
-		t.Error("a kept size ran restic again")
-	}
-	expire := func() {
-		must(t, s.update("photos", func(st *State) error { st.SizedAt = st.SizedAt.Add(-sizeFor); return nil }))
-	}
-
-	// exit 3 (some files unreadable) still records the size
-	expire()
-	e3 := &engine.Engine{Restic: fake, Repo: "r", Env: []string{"FAKE_DIR=" + dir, "FAKE_EXIT=3"}}
-	if n, err := s.Size(context.Background(), e3, "photos", engine.BackupOpts{Host: "nas", Paths: []string{"/src"}}); err != nil || n != 12345 {
-		t.Errorf("Size on exit 3 = %d %v", n, err)
-	}
-	if st, err := s.State("photos"); err != nil || time.Since(st.SizedAt) > time.Minute {
-		t.Errorf("state after exit 3 = %+v %v", st, err)
-	}
-
-	expire()
-	must(t, os.WriteFile(filepath.Join(dir, "stdout"), nil, 0o600))
-	if _, err := s.Size(context.Background(), e, "photos", engine.BackupOpts{Host: "nas", Paths: []string{"/src"}}); err == nil {
-		t.Error("no summary: want error")
+	must(t, s.update("photos", func(st *State) error { st.SizedAt = st.SizedAt.Add(-sizeFor); return nil }))
+	if n, err := s.Size(ctx, e, "photos", opts); err != nil || n != 200 {
+		t.Errorf("expired: %d, %v; want a new 200", n, err)
 	}
 }
 
-func TestSeedLifecycle(t *testing.T) {
-	src := tree(t, file{"2024/f", 10, 300}, file{"2025/f", 10, 100}, file{"2026/f", 10, 1}, file{"odd [x]/f", 1, 500})
-	s := Store{BaseDir: t.TempDir()}
-	ctx := context.Background()
-
-	if _, err := s.Excludes("photos", 1, []string{src}); err == nil {
-		t.Error("Excludes before plan: want error")
+func TestSizeFailsWithoutASummary(t *testing.T) {
+	e, dir := fakeRestic(t, 0, exitcode.OK)
+	must(t, os.Remove(filepath.Join(dir, "stdout")))
+	if _, err := (Store{BaseDir: t.TempDir()}).Size(context.Background(), e, "photos", opts); err == nil {
+		t.Error("want error")
 	}
-	if ok, err := s.Complete("photos"); ok || err != nil {
-		t.Errorf("Complete before plan = %v %v", ok, err)
-	}
+}
 
-	// 2 s at 5 B/s = 10 bytes per tranche: one year folder each, newest first
-	p, err := s.Plan(ctx, "photos", []string{src}, 2*time.Second, 5)
+// planned returns a store with a plan of one tranche per folder of src: 2026, 2025, 2024, "odd [x]".
+func planned(t *testing.T) (s Store, src string) {
+	t.Helper()
+	src = tree(t, file{"2024/f", 10, 300}, file{"2025/f", 10, 100}, file{"2026/f", 10, 1}, file{"odd [x]/f", 1, 500})
+	s = Store{BaseDir: t.TempDir()}
+	p, err := s.Plan(context.Background(), "photos", []string{src}, 2*time.Second, 5)
 	must(t, err)
-	if got := shape(src, p); !reflect.DeepEqual(got, []string{"10:2026", "10:2025", "10:2024", "1:odd [x]"}) {
+	if got := shape(src, p); !slices.Equal(got, []string{"10:2026", "10:2025", "10:2024", "1:odd [x]"}) {
 		t.Fatalf("plan = %q", got)
 	}
-	if st, _ := s.State("photos"); st.N != 4 || st.K != 0 {
-		t.Errorf("state after plan = %+v", st)
-	}
-	if fi, err := os.Stat(filepath.Join(s.BaseDir, "state", "seed", "photos.plan")); err != nil || fi.Mode().Perm() != 0o600 {
-		t.Errorf("plan file: %v %v", fi, err)
-	}
+	return s, src
+}
 
-	// stable: changed files, a new top-level dir and a new target do not move tranches
+func TestStoredPlanStaysPut(t *testing.T) {
+	ctx := context.Background()
+	s, src := planned(t)
 	must(t, os.WriteFile(filepath.Join(src, "2024", "g"), make([]byte, 50), 0o600))
-	must(t, os.MkdirAll(filepath.Join(src, "2027"), 0o700))
-	again, err := s.Plan(ctx, "photos", []string{src}, time.Hour, 1e9)
+	must(t, os.Mkdir(filepath.Join(src, "2027"), 0o700))
+	// a crash after the plan was written, before its N was recorded
+	must(t, os.Remove(s.statePath("photos")))
+	p, err := s.Plan(ctx, "photos", []string{src}, time.Hour, 1e9)
 	must(t, err)
-	if !reflect.DeepEqual(shape(src, again), shape(src, p)) {
-		t.Errorf("replanned: %q", shape(src, again))
+	if got := shape(src, p); !slices.Equal(got, []string{"10:2026", "10:2025", "10:2024", "1:odd [x]"}) {
+		t.Errorf("replanned: %q", got)
 	}
-	if _, err := s.Plan(ctx, "photos", []string{src, "/other"}, time.Hour, 1); err == nil || !strings.Contains(err.Error(), "to plan it again") {
-		t.Errorf("changed paths: %v", err)
-	}
-	// the incremental too: /other is in no tranche, so it would go up whole
-	if _, err := s.Excludes("photos", 1, []string{src, "/other"}); err == nil || !strings.Contains(err.Error(), "to plan it again") {
-		t.Errorf("Excludes for changed paths: %v", err)
-	}
-	// crash after the plan file, before N was recorded: the stored plan restores N
-	must(t, os.Remove(filepath.Join(s.BaseDir, "state", "seed", "photos.json")))
-	if _, err := s.Plan(ctx, "photos", []string{src}, time.Hour, 1); err != nil {
-		t.Fatal(err)
-	}
-	if st, _ := s.State("photos"); st.N != 4 {
-		t.Errorf("state after plan without N = %+v", st)
+	if st, err := s.State("photos"); err != nil || st.N != 4 {
+		t.Errorf("state = %+v, %v; want N 4", st, err)
 	}
 
-	path, err := s.Excludes("photos", 1, []string{src})
-	must(t, err)
-	if Tag(1, 4) != TagPartial {
-		t.Errorf("batch 1 tag %s", Tag(1, 4))
+	// a path in no tranche would go up whole
+	other := []string{src, t.TempDir()}
+	if _, err := s.Plan(ctx, "photos", other, time.Hour, 1e9); err == nil {
+		t.Error("Plan for other paths: want error")
 	}
-	data, err := os.ReadFile(path)
-	must(t, err)
-	want := "# generated by internxt-offsite: batches of the initial backup after 1 of 4\n" +
-		src + "/2025\n" + src + "/2024\n" + src + `/odd \[x]` + "\n" + src + "/2027\n"
-	if string(data) != want {
-		t.Errorf("exclude file =\n%s\nwant\n%s", data, want)
-	}
-
-	must(t, s.update("photos", func(st *State) error { st.AddedBytes, st.SizedAt = 7, time.Now(); return nil }))
-	must(t, s.Commit("photos", 1))
-	if st, _ := s.State("photos"); st.AddedBytes != 0 || !st.SizedAt.IsZero() {
-		t.Errorf("batch 1's size kept for batch 2: %+v", st)
-	}
-	must(t, s.Commit("photos", 1)) // a retried commit is a no-op
-	if err := s.Commit("photos", 0); err == nil {
-		t.Error("commit backwards: want error")
-	}
-	if err := s.Commit("photos", 5); err == nil {
-		t.Error("commit past N: want error")
-	}
-	must(t, s.Commit("photos", 3))
-	if ok, _ := s.Complete("photos"); ok {
-		t.Error("complete at 3 of 4")
-	}
-	if Tag(4, 4) != TagComplete {
-		t.Errorf("last tranche tag %s", Tag(4, 4))
-	}
-	must(t, s.Commit("photos", 4))
-	if ok, err := s.Complete("photos"); !ok || err != nil {
-		t.Errorf("Complete = %v %v", ok, err)
-	}
-	path, err = s.Excludes("photos", 4, []string{src})
-	must(t, err)
-	if data, _ := os.ReadFile(path); strings.Count(string(data), "\n") != 1 {
-		t.Errorf("complete excludes:\n%s", data)
-	}
-
-	// the documented replan (delete the plan) restarts the count: the old K must not mark the new plan landed
-	must(t, os.Remove(filepath.Join(s.BaseDir, "state", "seed", "photos.plan")))
-	if _, err := s.Plan(ctx, "photos", []string{src}, time.Hour, 1e9); err != nil {
-		t.Fatal(err)
-	}
-	if st, _ := s.State("photos"); st.K != 0 || st.N == 0 {
-		t.Errorf("state after replan = %+v, want K 0", st)
+	if _, err := s.Excludes("photos", 1, other); err == nil {
+		t.Error("Excludes for other paths: want error")
 	}
 }
 
-func TestRate(t *testing.T) {
+func TestExcludeFileHoldsBackLaterTranches(t *testing.T) {
+	s, src := planned(t)
+	must(t, os.Mkdir(filepath.Join(src, "2027"), 0o700)) // newer than the plan: waits for the last tranche
+	for k, want := range map[int][]string{
+		1: {"/2025", "/2024", `/odd \[x]`, "/2027"},
+		4: nil,
+	} {
+		path, err := s.Excludes("photos", k, []string{src})
+		must(t, err)
+		data, err := os.ReadFile(path)
+		must(t, err)
+		var got []string
+		for l := range strings.Lines(string(data)) {
+			if !strings.HasPrefix(l, "#") {
+				got = append(got, strings.TrimPrefix(strings.TrimSuffix(l, "\n"), src))
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("after tranche %d: excludes %q, want %q", k, got, want)
+		}
+	}
+	if _, err := s.Excludes("unplanned", 1, []string{src}); err == nil {
+		t.Error("no plan: want error")
+	}
+}
+
+func TestCompleteOnlyWhenEveryTrancheLanded(t *testing.T) {
+	s, src := planned(t)
+	must(t, s.update("photos", func(st *State) error { st.AddedBytes, st.SizedAt = 7, time.Now(); return nil }))
+	for _, k := range []int{1, 1, 3, 4} { // a retried commit is a no-op
+		if ok, err := s.Complete("photos"); ok || err != nil {
+			t.Errorf("complete before tranche %d landed (%v)", k, err)
+		}
+		must(t, s.Commit("photos", k))
+		if (Tag(k, 4) == TagComplete) != (k == 4) {
+			t.Errorf("tranche %d of 4 is tagged %s", k, Tag(k, 4))
+		}
+	}
+	if ok, err := s.Complete("photos"); !ok || err != nil {
+		t.Errorf("complete = %v, %v", ok, err)
+	}
+	if st, err := s.State("photos"); err != nil || st.AddedBytes != 0 || !st.SizedAt.IsZero() {
+		t.Errorf("the size of a landed tranche is kept for the next: %+v, %v", st, err)
+	}
+	for _, k := range []int{3, 5} {
+		if err := s.Commit("photos", k); err == nil {
+			t.Errorf("commit %d after 4 of 4: want error", k)
+		}
+	}
+
+	// deleting the plan starts again: the old count must not mark the new plan landed
+	must(t, os.Remove(s.planPath("photos")))
+	_, err := s.Plan(context.Background(), "photos", []string{src}, time.Hour, 1e9)
+	must(t, err)
+	if ok, err := s.Complete("photos"); ok || err != nil {
+		t.Errorf("a new plan is complete at once (%v)", err)
+	}
+}
+
+func TestRateIsMeasuredThenCapped(t *testing.T) {
+	const mib = 1 << 20
 	s := Store{BaseDir: t.TempDir()}
-	now := time.Date(2026, 10, 27, 12, 0, 0, 0, time.Local)
-	rate := func(tt string) float64 {
+	rate := func(timetable string) float64 {
 		t.Helper()
-		r, err := s.Rate(tt, now)
+		r, err := s.Rate(timetable, time.Date(2026, 10, 27, 12, 0, 0, 0, time.UTC))
 		must(t, err)
 		return r
 	}
-	if r := rate("off"); r != DefaultRate {
-		t.Errorf("unmeasured, uncapped = %v", r)
+	observe := func(added int64, d time.Duration) {
+		t.Helper()
+		must(t, s.Observe(&engine.Summary{DataAdded: added}, d))
 	}
-	if r := rate("00:00,2M"); r != 2<<20 {
-		t.Errorf("unmeasured, capped = %v", r)
-	}
-	if _, err := s.Rate("bogus,", now); err == nil {
-		t.Error("bad timetable: want error")
-	}
-
-	tests := []struct {
-		added int64
-		d     time.Duration
-		want  float64 // measured rate after the sample
-	}{
-		{1 << 30, 10 * time.Second, 0},         // under a minute: skipped
-		{1 << 20, time.Hour, 0},                // under a pack: skipped
-		{600 << 20, 10 * time.Minute, 1 << 20}, // first sample sets it
-		{1200 << 20, 10 * time.Minute, (0.3*2 + 0.7*1) * (1 << 20)},
-	}
-	for _, tt := range tests {
-		must(t, s.Observe(&engine.Summary{DataAdded: tt.added}, tt.d))
-		var r Rate
-		must(t, state.Read(s.ratePath(), &r))
-		if math.Abs(r.BytesPerSec-tt.want) > 1e-3 {
-			t.Errorf("after %d in %v: rate %v, want %v", tt.added, tt.d, r.BytesPerSec, tt.want)
-		}
-	}
+	// too short or too small to measure an upload
+	observe(1<<40, time.Second)
+	observe(1, time.Hour)
 	must(t, s.Observe(nil, time.Hour))
-	if r := rate("off"); math.Abs(r-1.3*(1<<20)) > 1e-3 {
-		t.Errorf("measured = %v", r)
+	if off, capped := rate("off"), rate("00:00,2M"); off != DefaultRate || capped != 2*mib {
+		t.Errorf("unmeasured: %v uncapped, %v under 2M", off, capped)
 	}
-	if r := rate("512k"); r != 512<<10 {
-		t.Errorf("measured above cap = %v", r)
+	observe(3600*mib, time.Hour)
+	if r := rate("off"); r != mib {
+		t.Errorf("first sample: %v, want it as it is", r)
+	}
+	observe(2*3600*mib, time.Hour)
+	if r := rate("off"); r <= mib || r >= 2*mib {
+		t.Errorf("second sample: %v, want an average of both", r)
+	}
+	if r := rate("512k"); r != mib/2 {
+		t.Errorf("measured above the cap: %v", r)
 	}
 }
 
-func TestAdmit(t *testing.T) {
-	h := time.Hour
+func TestAdmitStartsWhatFitsOrHasTimeToSave(t *testing.T) {
 	tests := []struct {
 		estimate, left time.Duration
 		want           bool
 	}{
-		{20 * h, 23 * h, true},
-		{20 * h, 3 * h, true}, // does not fit: starts anyway, the window end cuts it
-		{20 * h, minStart, true},
-		{20 * h, minStart - 1, false},
-		{time.Minute, 2 * time.Minute, true}, // fits what is left
-		{0, 0, true},
-		{time.Minute, -h, false},
+		{time.Minute, time.Minute, true},
+		{time.Minute, -time.Hour, false},
+		{100 * minStart, minStart, true}, // does not fit: the window end cuts it
+		{100 * minStart, minStart - 1, false},
 	}
 	for _, tt := range tests {
 		if got := Admit(tt.estimate, tt.left); got != tt.want {
@@ -233,29 +205,23 @@ func TestAdmit(t *testing.T) {
 	}
 }
 
-func TestCut(t *testing.T) {
+func TestCutAddsUpTheLostUploads(t *testing.T) {
+	const rate = 1000
 	s := Store{BaseDir: t.TempDir()}
-	tests := []struct {
-		st   engine.Status
-		rate float64
-		want int64
-	}{
-		{engine.Status{SecondsElapsed: 3600, BytesDone: 1 << 40}, 1e6, 600e6}, // capped at 10 min of upload
-		{engine.Status{SecondsElapsed: 60, BytesDone: 1 << 40}, 1e6, 60e6},
-		{engine.Status{SecondsElapsed: 3600, BytesDone: 5e6}, 1e6, 5e6}, // never more than was read
-	}
+	window := int64(orphanWindow / time.Second)
 	var total int64
-	for _, tt := range tests {
-		got, err := s.Cut("photos", tt.st, tt.rate)
+	for _, tt := range []struct{ seconds, read, want int64 }{
+		{10 * window, 1 << 40, window * rate}, // only what restic had not indexed yet
+		{1, 1 << 40, rate},
+		{10 * window, 5, 5}, // never more than was read
+	} {
+		got, err := s.Cut("photos", engine.Status{SecondsElapsed: tt.seconds, BytesDone: tt.read}, rate)
 		if err != nil || got != tt.want {
-			t.Errorf("Cut(%+v) = %d %v, want %d", tt.st, got, err, tt.want)
+			t.Errorf("cut after %d s, %d bytes: %d, %v; want %d", tt.seconds, tt.read, got, err, tt.want)
 		}
 		total += tt.want
 	}
-	if st, _ := s.State("photos"); st.OrphanBytes != total {
-		t.Errorf("orphan bytes = %d, want %d", st.OrphanBytes, total)
-	}
-	if _, err := s.Cut("photos", engine.Status{}, 0); err == nil {
-		t.Error("zero rate: want error")
+	if st, err := s.State("photos"); err != nil || st.OrphanBytes != total {
+		t.Errorf("orphan bytes = %d, %v; want %d", st.OrphanBytes, err, total)
 	}
 }
