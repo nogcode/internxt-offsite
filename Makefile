@@ -5,9 +5,13 @@ GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.9.0
 GREMLINS := github.com/go-gremlins/gremlins/cmd/gremlins@v0.10.0
 ACTIONLINT := github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 ZIZMOR := ghcr.io/zizmorcore/zizmor:1.33.1@sha256:ecd3ffe6158de1322e05a044ed43749bee12b1dccb7e1a7859bc6ac4b2a1c516
-MUTATION_TMP := $(HOME)/.cache/internxt-offsite-mutation# not /tmp: the snapshot and disk tests skip off Btrfs
+TEST_TMP := $(HOME)/.cache/internxt-offsite-tests# not /tmp: the snapshot and disk tests skip off Btrfs
+# empty in CI, where the machine is thrown away
+SANDBOX = bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --tmpfs "$(HOME)/.config" --unshare-net --die-with-parent \
+	--bind "$(TEST_TMP)" "$(TEST_TMP)" --bind "$$(go env GOCACHE)" "$$(go env GOCACHE)" \
+	env -u GOTMPDIR TMPDIR="$(TEST_TMP)" XDG_CACHE_HOME="$(TEST_TMP)" GOCACHE="$$(go env GOCACHE)" PATH="$$(go env GOROOT)/bin:$(PATH)"
 
-.PHONY: build build-arm64 test test-umask mutation lint lint\:write vuln tools integration live
+.PHONY: build build-arm64 test test-umask mutation btrfs-tmp lint lint\:write vuln tools integration live
 
 build: build-arm64
 	$(GOBUILD) -o bin/internxt-offsite ./cmd/internxt-offsite
@@ -22,17 +26,23 @@ test:
 test-umask:
 	for u in 002 077; do (umask $$u && go test -race -count=1 ./...) || exit 1; done
 
-# breaks the code on purpose and lists the breaks no unit test notices: in what the branch changed, or in
-# PKG="./internal/sets ./cmd/...". A broken copy of this tool may delete or upload anything, so it runs
-# with no network, the disk read-only and no rclone config. A report, not a gate: a survivor that only
-# changes a constant or a message needs no test.
+# breaks the code on purpose and lists the breaks no unit test notices: in what the branch changed, or with
+# ARGS="./internal/sets", ARGS="--mutant <id>". A broken copy of this tool may delete or upload anything,
+# so it runs with no network, the disk read-only and no rclone config. A report, not a gate: see AGENTS.md.
 mutation:
 	GOBIN="$(CURDIR)/.tools/bin" go install $(GREMLINS)
-	mkdir -p "$(MUTATION_TMP)"
-	bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --tmpfs "$(HOME)/.config" --unshare-net --die-with-parent \
-		--bind "$(MUTATION_TMP)" "$(MUTATION_TMP)" --bind "$$(go env GOCACHE)" "$$(go env GOCACHE)" \
-		env -u GOTMPDIR TMPDIR="$(MUTATION_TMP)" XDG_CACHE_HOME="$(MUTATION_TMP)" GOCACHE="$$(go env GOCACHE)" PATH="$$(go env GOROOT)/bin:$(PATH)" \
-		.tools/bin/gremlins unleash --cross-package --schemata --retry-timed-out --test-memory-limit 2G --output-statuses lc $(or $(PKG),--diff origin/main)
+	mkdir -p "$(TEST_TMP)"
+	$(SANDBOX) .tools/bin/gremlins unleash --cross-package --schemata --retry-timed-out --test-memory-limit 2G \
+		--output-statuses lc $(or $(ARGS),--diff origin/main)
+
+# for CI, whose disk is ext4: mounts a Btrfs image to use as TMPDIR
+btrfs-tmp:
+	sudo apt-get install -y btrfs-progs >/dev/null
+	mkdir -p "$(TEST_TMP)"
+	truncate -s 8G "$(TEST_TMP).img"
+	mkfs.btrfs -q "$(TEST_TMP).img"
+	sudo mount -o loop "$(TEST_TMP).img" "$(TEST_TMP)"
+	sudo chown "$$(id -u)" "$(TEST_TMP)"
 
 lint:
 	go run $(GOLANGCI_LINT) run

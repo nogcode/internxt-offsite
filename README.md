@@ -60,7 +60,7 @@ The user guide (section 2) has what each screen does, and the manual way (`insta
 make build         # bin/internxt-offsite (and the linux/arm64 build)
 make test          # unit tests, with -race
 make test-umask    # the same under umask 002 and 077
-make mutation      # Gremlins: which breaks in the code no unit test notices (Linux, needs bwrap)
+make mutation      # Gremlins on what the branch changed: breaks no unit test notices (Linux, needs bwrap)
 make tools         # pinned restic and rclone into .tools/bin
 make integration   # about 3 min, never cached; needs make tools
 make live          # optional: IXO_LIVE=1 against the real account, see below
@@ -75,6 +75,10 @@ rclone upgrade, never in CI.
 `make test-umask`, `make vuln`, `make lint`, `make integration` (after `make tools`), gitleaks
 and `make build` (both binaries kept 14 days as a run artifact). Actions are pinned by SHA;
 Dependabot bumps them and the Go modules weekly, 7 days after each upstream release.
+
+`.github/workflows/mutation.yml` runs Gremlins on all the code every Monday and opens an issue only when
+something got worse since the last run: a break in the code that no test notices, or a test that catches
+nothing. It never fails a build. [AGENTS.md](AGENTS.md) has the rules for tests and what to do with the issue.
 
 `make lint` runs golangci-lint, which also fails on Go files not formatted with gofumpt and
 goimports, and checks the workflows with actionlint and zizmor, both at a pinned version (zizmor

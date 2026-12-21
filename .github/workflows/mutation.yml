@@ -1,0 +1,84 @@
+name: mutation
+
+# Every week Gremlins breaks the code on purpose and one issue gets what became worse since the last
+# run: breaks no test notices, and tests that catch nothing. Not a gate: AGENTS.md says what to do with it.
+on:
+  schedule:
+    - cron: '23 3 * * 1'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: mutation
+  cancel-in-progress: false
+
+jobs:
+  # runs broken code, so its token cannot write
+  mutants:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: read # the state the last run saved
+    outputs:
+      worse: ${{ steps.report.outputs.worse }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: make tools btrfs-tmp
+      - name: Break the code
+        run: |
+          export TMPDIR="$HOME/.cache/internxt-offsite-tests" PATH="$PWD/.tools/bin:$PATH"
+          mkdir out
+          go test -list Test -json ./internal/... ./cmd/... > out/tests.json
+          make mutation SANDBOX= ARGS="--silent -o out/gremlins.json ./internal/... ./cmd/..."
+      - name: Compare with the last run
+        id: report
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          last=$(gh run list --workflow mutation.yml --branch main --status success --limit 1 --json databaseId --jq '.[].databaseId')
+          [ -z "$last" ] || gh run download "$last" --name mutation --dir last || echo "::warning::no saved state: this run starts a new one"
+          [ -e last/state.json ] || { mkdir -p last; : > last/state.json; }
+          jq -f .github/mutation.jq --slurpfile tests out/tests.json --slurpfile last last/state.json out/gremlins.json > out/result.json
+          jq .state out/result.json > out/state.json
+          jq -r .new out/result.json > out/new.md
+          jq -r '.summary, "", .new' out/result.json >> "$GITHUB_STEP_SUMMARY"
+          jq -r '"worse=\(.new != "")"' out/result.json >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation
+          path: out/
+          if-no-files-found: error
+
+  issue:
+    needs: mutants
+    if: needs.mutants.outputs.worse == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read # the report
+      issues: write
+    steps:
+      - name: Open the issue, or add to the open one
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ github.run_id }}
+        run: |
+          gh run download "$RUN" --name mutation --dir out
+          {
+            head -c 60000 out/new.md # GitHub cuts nothing: it refuses a text over 65536
+            printf '\n\n[Full report](%s/%s/actions/runs/%s). How to handle each: the Tests section of AGENTS.md.\n' "$GITHUB_SERVER_URL" "$GH_REPO" "$RUN"
+          } > body.md
+          open=$(gh issue list --app github-actions --search 'in:title "Weekly mutation report"' --json number --jq '.[0].number // empty')
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --body-file body.md
+          else
+            gh issue create --title 'Weekly mutation report' --body-file body.md
+          fi
