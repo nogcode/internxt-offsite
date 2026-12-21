@@ -60,6 +60,7 @@ The user guide (section 2) has what each screen does, and the manual way (`insta
 make build         # bin/internxt-offsite (and the linux/arm64 build)
 make test          # unit tests, with -race
 make test-umask    # the same under umask 002 and 077
+make mutation      # Gremlins: which breaks in the code no unit test notices (Linux, needs bwrap)
 make tools         # pinned restic and rclone into .tools/bin
 make integration   # about 3 min, never cached; needs make tools
 make live          # optional: IXO_LIVE=1 against the real account, see below
