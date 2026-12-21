@@ -1,0 +1,25 @@
+# For coding agents (and people)
+
+Build, test and lint commands: [README](README.md#build-and-test). Commit one step at a time; do not push or tag unless asked.
+
+## Tests
+
+- Test what the program does, in real use where it is cheap: exit codes, typed errors, files, reports, what
+  restic, rclone or a server receive. Never our own sentences (they may be translated), a copy of a constant,
+  or the text of a shipped file.
+- Real thing first, then a fake, a mock last. No sleeps and no real clock: use `testing/synctest`. No order from a map.
+- Few tests. Extend a table or a scenario before you write a new test. No test only to raise coverage or a mutation score.
+- Never weaken or delete a test to make it pass. If a new test fails on correct-looking code, report the bug.
+- Tests that protect data or secrets stay: append-only, the deletion check, prune and forget, the disk copy,
+  restore, untrusted files, secrets in output.
+
+## The weekly mutation report
+
+`.github/workflows/mutation.yml` opens an issue when something got worse. For each line of it:
+
+1. **A break no test notices.** Read the code. If the break would lose data, leak a secret, hide a failure or
+   stop a backup, extend the closest test, then prove it: `make mutation ARGS="--mutant <id>"` must end in KILLED.
+   Leave it alone if it changes nothing a user can see, only a constant or a message, or if `make integration` covers it.
+2. **A test to look at.** Break by hand what the test claims to protect. If it fails, keep it. If it still
+   passes, fix it, or delete it when another test covers the same behaviour.
+3. Change only tests. Close the issue with one line for each thing left alone and why.
