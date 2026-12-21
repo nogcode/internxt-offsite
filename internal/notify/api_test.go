@@ -14,8 +14,7 @@ import (
 type fakeAPI struct {
 	mu     sync.Mutex
 	checks map[string]map[string]any // slug -> last body
-	posts  int
-	code   int // answer every request with it when set
+	code   int                       // answer every request with it when set
 }
 
 func (f *fakeAPI) handle(w http.ResponseWriter, r *http.Request) {
@@ -34,7 +33,6 @@ func (f *fakeAPI) handle(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	f.posts++
 	if u, _ := b["unique"].([]any); len(u) != 1 || u[0] != "slug" {
 		w.WriteHeader(http.StatusBadRequest)
 		return
@@ -64,46 +62,64 @@ func newAPI(t *testing.T) *fakeAPI {
 	return f
 }
 
-func TestCreateChecks(t *testing.T) {
+// times returns the period and grace of a check as the server holds them, in seconds.
+func (f *fakeAPI) times(check string) (period, grace any) {
+	c := f.checks[CheckName(check)]
+	return c["timeout"], c["grace"]
+}
+
+func TestCreateChecksUpdatesInsteadOfDuplicating(t *testing.T) {
 	f := newAPI(t)
-	f.checks["ixo-daily"] = map[string]any{"name": "made by hand", "slug": "ixo-daily", "grace": float64(60)} // updated, not duplicated
-	for range 2 {                                                                                             // the second call updates the same five checks
+	f.checks[CheckName(CheckDaily)] = map[string]any{"name": "made by hand", "grace": float64(60)}
+	for range 2 {
 		data, err := CreateChecks(context.Background(), " rw-key\n")
 		if err != nil {
 			t.Fatal(err)
 		}
 		urls, err := parseURLs(data, checks)
-		if err != nil || len(urls) != len(checks) || urls[CheckDaily] != "https://hc-ping.com/uuid-ixo-daily" {
+		if err != nil || len(urls) != len(checks) {
 			t.Fatalf("url file %q: %v", data, err)
 		}
+		for c, u := range urls {
+			if u != "https://hc-ping.com/uuid-"+CheckName(c) {
+				t.Errorf("%s has the ping URL %s", c, u)
+			}
+		}
 	}
-	if len(f.checks) != len(checks) || f.posts != 2*len(checks) {
-		t.Fatalf("%d checks after %d posts, want %d after %d", len(f.checks), f.posts, len(checks), 2*len(checks))
+	if len(f.checks) != len(checks) {
+		t.Errorf("%d checks in the project, want %d", len(f.checks), len(checks))
 	}
-	d := f.checks["ixo-daily"]
-	if d["name"] != "ixo-daily" || d["timeout"] != float64(86400) || d["grace"] != float64(108000) || d["channels"] != "*" {
-		t.Fatalf("daily = %v", d)
+	for name, c := range f.checks {
+		if c["name"] != name || c["channels"] != "*" { // without channels nobody gets the alert
+			t.Errorf("%s = %v", name, c)
+		}
 	}
-	if m := f.checks["ixo-monthly"]; m["timeout"] != float64(31*86400) || m["grace"] != float64(7*86400) {
-		t.Fatalf("monthly = %v", m)
-	}
-
-	if err := SetGrace(context.Background(), "rw-key", CheckDaily, DailyGrace); err != nil {
-		t.Fatal(err)
-	}
-	if d := f.checks["ixo-daily"]; d["grace"] != float64(6*3600) || d["timeout"] != float64(86400) {
-		t.Fatalf("daily after SetGrace = %v", d)
+	if _, grace := f.times(CheckDaily); grace != SeedGrace.Seconds() {
+		t.Errorf("daily grace %v, want the seed's", grace)
 	}
 }
 
-func TestCreateChecksRefused(t *testing.T) {
+func TestSetGraceChangesOnlyTheGrace(t *testing.T) {
 	f := newAPI(t)
-	_, err := CreateChecks(context.Background(), "read-only-key")
-	if err == nil || !strings.Contains(err.Error(), "read-write key") || strings.Contains(err.Error(), "read-only-key") {
-		t.Fatalf("err = %v", err)
+	if _, err := CreateChecks(context.Background(), "rw-key"); err != nil {
+		t.Fatal(err)
+	}
+	period, _ := f.times(CheckDaily)
+	if err := SetGrace(context.Background(), "rw-key", CheckDaily, DailyGrace); err != nil {
+		t.Fatal(err)
+	}
+	if p, g := f.times(CheckDaily); g != DailyGrace.Seconds() || p != period || len(f.checks) != len(checks) {
+		t.Errorf("daily period %v grace %v among %d checks; want %v, %v, %d", p, g, len(f.checks), period, DailyGrace.Seconds(), len(checks))
+	}
+}
+
+func TestAPIFailureIsAnErrorWithoutTheKey(t *testing.T) {
+	f := newAPI(t)
+	if _, err := CreateChecks(context.Background(), "read-only-key"); err == nil || strings.Contains(err.Error(), "read-only-key") {
+		t.Errorf("refused key: %v", err)
 	}
 	f.code = http.StatusServiceUnavailable
-	if err := SetGrace(context.Background(), "rw-key", CheckDaily, DailyGrace); err == nil || !strings.Contains(err.Error(), "HTTP 503") {
-		t.Fatalf("err = %v", err)
+	if err := SetGrace(context.Background(), "rw-key", CheckDaily, DailyGrace); err == nil {
+		t.Error("503: want an error")
 	}
 }

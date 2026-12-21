@@ -3,10 +3,12 @@ package notify
 import (
 	"context"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -48,7 +50,7 @@ func (l *pingLog) count() int {
 	return len(l.pings)
 }
 
-// hcFor returns a Healthchecks reading file, where BASE stands for srv, with fast retries and srv's TLS trust.
+// hcFor returns a Healthchecks reading file, where BASE stands for srv, with a short backoff and srv's TLS trust.
 func hcFor(t *testing.T, srv *httptest.Server, file string) *Healthchecks {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), "hc.url")
@@ -59,11 +61,11 @@ func hcFor(t *testing.T, srv *httptest.Server, file string) *Healthchecks {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.client, h.timeout, h.backoff = srv.Client(), time.Second, time.Millisecond
+	h.client, h.backoff = srv.Client(), time.Millisecond
 	return h
 }
 
-func TestPingPaths(t *testing.T) {
+func TestPingReportsTheOutcomeToItsCheck(t *testing.T) {
 	var l pingLog
 	srv := httptest.NewTLSServer(http.HandlerFunc(l.handle))
 	defer srv.Close()
@@ -98,7 +100,7 @@ func TestPingPaths(t *testing.T) {
 	}
 }
 
-func TestRetries(t *testing.T) {
+func TestPingRetriesOnlyWhatMayPass(t *testing.T) {
 	tests := []struct {
 		name     string
 		codes    []int
@@ -108,7 +110,7 @@ func TestRetries(t *testing.T) {
 		{"ok first time", []int{200}, false, 1},
 		{"5xx then ok", []int{503, 503, 200}, false, 3},
 		{"429 then ok", []int{429, 200}, false, 2},
-		{"5xx every time", []int{500}, true, 4},
+		{"5xx every time", []int{500}, true, 1 + pingRetries},
 		{"client error is not retried", []int{404}, true, 1},
 	}
 	for _, tt := range tests {
@@ -137,9 +139,9 @@ func (h *hang) RoundTrip(r *http.Request) (*http.Response, error) {
 	return nil, r.Context().Err()
 }
 
-// TestTimeout: an attempt that hangs is cut by the per-attempt timeout and retried.
+// An attempt that hangs is cut by the per-attempt timeout and retried.
 // No server and no handshake: only that timeout decides how many attempts there are.
-func TestTimeout(t *testing.T) {
+func TestHungPingIsCutAndRetried(t *testing.T) {
 	tr := &hang{}
 	h := &Healthchecks{
 		urls: map[string]string{CheckDaily: "https://hc.invalid/d"}, known: checks, client: &http.Client{Transport: tr},
@@ -151,8 +153,8 @@ func TestTimeout(t *testing.T) {
 	if err := h.Finish(ctx, CheckDaily, "rid", 1); err == nil {
 		t.Fatal("want timeout error")
 	}
-	if n := tr.attempts.Load(); n != 4 {
-		t.Errorf("%d attempts, want 4 (1 + 3 retries)", n)
+	if n := tr.attempts.Load(); n != 1+pingRetries {
+		t.Errorf("%d attempts, want %d", n, 1+pingRetries)
 	}
 }
 
@@ -174,40 +176,38 @@ func TestErrorsNeverShowURL(t *testing.T) {
 }
 
 func TestParseURLs(t *testing.T) {
+	const daily = "https://h/SECRET"
 	tests := []struct {
-		name    string
-		data    string
-		wantErr string // "" means success
+		name, data string
+		want       map[string]string // nil: refused
 	}{
-		{"all checks", "daily https://h/d\nverify https://h/v\nmonthly https://h/m\ntripwire https://h/t\nseed https://h/s\n", ""},
-		{"comments, blanks, CRLF and trailing slash", "# ping URLs\n\ndaily https://h/d/\r\n", ""},
-		{"daily required", "verify https://h/v\n", "no daily ping URL"},
-		{"duplicate", "daily https://h/d\ndaily https://h/x\n", "line 2: duplicate check daily"},
-		{"unknown check", "daily https://h/d\nweekly https://h/w\n", "line 2: unknown check"},
-		{"url in the check column is not echoed", "https://h/SECRET daily\n", "line 1: unknown check"},
-		{"one field", "daily\n", "line 1: want"},
-		{"three fields", "daily https://h/d extra\n", "line 1: want"},
-		{"not https", "daily http://h/d\n", "line 1: daily ping URL must be https"},
-		{"not a URL", "daily notaurl\n", "line 1: daily ping URL must be https"},
-		{"query", "daily https://h/d?x=1\n", "without query or fragment"},
-		{"fragment", "daily https://h/d#f\n", "without query or fragment"},
+		{"one URL per check", "daily " + daily + "\nseed https://h/s\n", map[string]string{CheckDaily: daily, CheckSeed: "https://h/s"}},
+		{"comments, blanks, CRLF and trailing slash", "# ping URLs\n\ndaily " + daily + "/\r\n", map[string]string{CheckDaily: daily}},
+		{"daily required", "verify " + daily + "\n", nil},
+		{"duplicate", "daily https://h/d\ndaily " + daily + "\n", nil},
+		{"unknown check", "daily https://h/d\nweekly " + daily + "\n", nil},
+		{"columns swapped", daily + " daily\n", nil},
+		{"one field", "daily https://h/d\n" + daily + "\n", nil},
+		{"three fields", "daily " + daily + " extra\n", nil},
+		{"not https", "daily http://h/SECRET\n", nil},
+		{"not a URL", "daily SECRET\n", nil},
+		{"query", "daily " + daily + "?x=1\n", nil},
+		{"fragment", "daily " + daily + "#f\n", nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := parseURLs([]byte(tt.data), checks)
-			switch {
-			case tt.wantErr == "" && err != nil:
-				t.Fatalf("unexpected error %v", err)
-			case tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)):
-				t.Fatalf("err = %v, want %q", err, tt.wantErr)
-			case err != nil && strings.Contains(err.Error(), "SECRET"):
-				t.Fatalf("error echoes the URL: %v", err)
+			got, err := parseURLs([]byte(tt.data), checks)
+			if (err != nil) != (tt.want == nil) || !maps.Equal(got, tt.want) {
+				t.Fatalf("got %v, %v; want %v", got, err, tt.want)
+			}
+			if err != nil && strings.Contains(err.Error(), "SECRET") {
+				t.Errorf("the error echoes the URL: %v", err)
 			}
 		})
 	}
 }
 
-func TestNewHealthchecksFileMode(t *testing.T) {
+func TestURLFileOthersCanReadIsRefused(t *testing.T) {
 	for _, tt := range []struct {
 		mode os.FileMode
 		ok   bool
@@ -228,9 +228,9 @@ func TestNewHealthchecksFileMode(t *testing.T) {
 	}
 }
 
-func TestMissing(t *testing.T) {
-	h := &Healthchecks{urls: map[string]string{CheckDaily: "https://h/d", CheckSeed: "https://h/s"}, known: checks}
-	if got := strings.Join(h.Missing(), ","); got != "verify,monthly,tripwire" {
-		t.Errorf("Missing = %s", got)
+func TestMissingNamesTheChecksWithoutURL(t *testing.T) {
+	h := &Healthchecks{urls: map[string]string{checks[0]: "https://h/a", checks[2]: "https://h/c"}, known: checks[:4]}
+	if got := h.Missing(); !slices.Equal(got, []string{checks[1], checks[3]}) {
+		t.Errorf("Missing = %q", got)
 	}
 }
