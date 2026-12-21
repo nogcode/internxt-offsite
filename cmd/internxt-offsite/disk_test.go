@@ -25,7 +25,7 @@ var testDev = disk.Device{Path: "/dev/sdz1", UUID: "u1"}
 // acct: to a disk on a Btrfs TMPDIR, and the dir of its fakes: lsblk, findmnt,
 // mount, umount and rclone are fakes, btrfs is real but for scrub and delete.
 // The file mounted in that dir exists while the disk is mounted, and
-// base_dir/synced lists the accounts synced.
+// base_dir/synced lists the accounts synced with a limit on deletes.
 func diskFixture(t *testing.T) (c *config.Config, fakes string) {
 	t.Helper()
 	btrfs, err := exec.LookPath("btrfs")
@@ -48,7 +48,7 @@ func diskFixture(t *testing.T) (c *config.Config, fakes string) {
 	script(t, fakes, "umount", `rm `+fakes+`/mounted`)
 	script(t, fakes, "btrfs", `case "$1 $2" in "scrub start") exit 0;; "subvolume delete") `+btrfs+
 		` property set "$3" ro false && exec rm -rf "$3";; esac; exec `+btrfs+` "$@"`)
-	script(t, filepath.Join(base, "bin"), "rclone", `case "$*" in *--dry-run*) ;; *" lsf "*empty:) ;; *" lsf "*) echo file;; *" sync "*) echo "$4" >> `+base+`/synced;; esac`)
+	script(t, filepath.Join(base, "bin"), "rclone", `case "$*" in *--dry-run*) ;; *" lsf "*empty:) ;; *" lsf "*) echo file;; *" sync "*" --max-delete "*) echo "$4" >> `+base+`/synced;; esac`)
 	t.Setenv("PATH", fakes+":"+os.Getenv("PATH"))
 	mustDo(t, os.WriteFile(filepath.Join(src, "a"), []byte("a"), 0o600))
 	mustDo(t, os.WriteFile(filepath.Join(src, "b.tmp"), []byte("b"), 0o600))
