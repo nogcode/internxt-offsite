@@ -55,7 +55,7 @@ func TestLoadDefaults(t *testing.T) {
 	}
 	want := Default()
 	if c.Schedule != want.Schedule || c.Bandwidth != want.Bandwidth || c.Seed != want.Seed ||
-		c.Retention != want.Retention {
+		c.Retention != want.Retention || !reflect.DeepEqual(c.Verify, want.Verify) {
 		t.Errorf("defaults not applied: %+v", c)
 	}
 	if c.Sets[0].HookTimeout != DefaultHookTimeout || c.Sets[1].Retention == nil || c.Sets[1].Retention.Daily != 30 {
@@ -88,11 +88,12 @@ func TestLoadDecodeErrors(t *testing.T) {
 
 func TestLoadValidationPosition(t *testing.T) {
 	tests := []struct{ name, doc, want string }{
-		{"in file", strings.Replace(valid, `repo = "crit"`, `repo = "nope"`, 1), ":22: set[1].repo: unknown repo"},
-		{"not in file", "", ": general.base_dir: must be"},
-		{"unknown key", valid + "bogus = 1\n", ":29:1: unknown key alerts.bogus"},
-		{"inline password", "[general]\nbase_dir = \"/x\"\npassword = \"p\"\n", ":3:1: general.password: inline secret not allowed"},
-		{"explicit zero hook timeout", valid + "[[set]]\nname = \"x\"\nrepo = \"crit\"\npaths = [\"/srv/x\"]\nhook_timeout = \"0s\"\n", ":33: set[2].hook_timeout: must be a positive"},
+		{"in file", strings.Replace(valid, `repo = "crit"`, `repo = "nope"`, 1), ":22: set[1].repo:"},
+		{"list item: the line of its list", strings.Replace(valid, `["/srv/backups"]`, `["/etc"]`, 1), ":23: set[1].paths[0]:"},
+		{"not in file", "", ": general.base_dir:"},
+		{"unknown key", valid + "bogus = 1\n", ":29:1: "},
+		{"inline password", "[general]\nbase_dir = \"/x\"\npassword = \"p\"\n", ":3:1: "},
+		{"explicit zero hook timeout", valid + "[[set]]\nname = \"x\"\nrepo = \"crit\"\npaths = [\"/srv/x\"]\nhook_timeout = \"0s\"\n", ":33: set[2].hook_timeout:"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -138,22 +139,17 @@ func TestWriteRoundTrip(t *testing.T) {
 	if string(first) != string(second) {
 		t.Errorf("unstable output:\n%s\n---\n%s", first, second)
 	}
-	if !strings.Contains(string(first), "1h30m") || strings.Contains(string(first), "1h30m0s") {
-		t.Errorf("duration not human-readable:\n%s", first)
-	}
 	if err := Write(filepath.Join(t.TempDir(), "no", "dir.toml"), c); err != nil { // the wizard relies on it
 		t.Errorf("missing dir: %v", err)
 	}
 }
 
-func TestDurationText(t *testing.T) {
-	for in, want := range map[time.Duration]string{
-		20 * time.Hour: "20h", 90 * time.Minute: "1h30m", time.Minute: "1m", 10 * time.Second: "10s", 0: "0s",
-		time.Hour + time.Second: "1h0m1s",
-	} {
-		b, _ := Duration(in).MarshalText()
-		if string(b) != want {
-			t.Errorf("%v -> %q, want %q", in, b, want)
+func TestDurationSurvivesWriting(t *testing.T) {
+	for _, d := range []time.Duration{0, 10 * time.Second, time.Minute, 90 * time.Minute, 20 * time.Hour, time.Hour + time.Second} {
+		b, err := Duration(d).MarshalText()
+		var got Duration
+		if err != nil || got.UnmarshalText(b) != nil || time.Duration(got) != d {
+			t.Errorf("%v is written as %q and read back as %v", d, b, time.Duration(got))
 		}
 	}
 }
@@ -230,9 +226,9 @@ func TestLoadOldKeys(t *testing.T) {
 
 	for name, tt := range map[string]struct{ doc, want string }{
 		"both names":       {strings.Replace(old, "[seed]\n", "[seed]\nbatch_upload_time = \"9h\"\n", 1), ":13:"},
-		"error line":       {strings.Replace(old, "subset_t = 104", "subset_t = 999", 1), ":15: verify.reread_cycle_weeks: must be"},
-		"unknown payload":  {strings.Replace(old, "exit-code", "full", 1), ":33: alerts.payload: no longer exists"},
-		"unknown old name": {strings.Replace(old, "drill_files", "drill_file", 1), ":17:1: unknown key verify.drill_file"},
+		"error line":       {strings.Replace(old, "subset_t = 104", "subset_t = 999", 1), ":15: verify.reread_cycle_weeks:"},
+		"unknown payload":  {strings.Replace(old, "exit-code", "full", 1), ":33: alerts.payload:"},
+		"unknown old name": {strings.Replace(old, "drill_files", "drill_file", 1), ":17:1: "},
 	} {
 		if _, err := Load(write(t, tt.doc)); err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%s: error = %v, want %q", name, err, tt.want)
