@@ -183,6 +183,8 @@ func TestMassChange(t *testing.T) {
 		{"only new files", Stats{Files: n, Created: 300, Transferred: 300}, false},
 		{"rewritten at the limit", Stats{Files: n, Transferred: n / massShare}, false},
 		{"rewritten over the limit", Stats{Files: n, Transferred: n/massShare + 1}, true},
+		{"rewritten over the limit among new files", Stats{Files: 2 * n, Created: n, Transferred: n + n/massShare + 1}, true},
+		{"deleted at the limit", Stats{Files: n - n/massShare, Deleted: n / massShare}, false},
 		{"deleted over the limit", Stats{Files: n - 400, Deleted: 400}, true},
 		{"too few to count", Stats{Deleted: massMin - 1}, false},
 	} {
