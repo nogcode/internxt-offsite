@@ -146,6 +146,10 @@ func TestValidateNamesTheKeyInError(t *testing.T) {
 		{"recipients ok", func(c *Config) { c.Escrow.Recipients = []string{"age1qexample", "age1yubikey1qexample"} }, ""},
 		{"url with password", func(c *Config) { c.Sets[0].PreHook = "https://u:p@registry/x" }, "set[0].pre_hook"},
 		{"secret in repo", func(c *Config) { c.Repos["crit"] = Repo{Remote: "hc-ping.com"} }, "repos.crit.remote"},
+		{"smallest limits", func(c *Config) {
+			c.Bandwidth.Connections = 1
+			c.Verify = Verify{SeedLagWeeks: 1, SubsetT: 1, DrillFiles: 1, DrillBytes: 1}
+		}, ""},
 		{"zero lag", func(c *Config) { c.Verify.SeedLagWeeks = 0 }, "verify.max_unverified_weeks"},
 		{"cycle 1", func(c *Config) { c.Verify.SubsetT = 1 }, ""},
 		{"cycle 256", func(c *Config) { c.Verify.SubsetT = 256 }, ""},
