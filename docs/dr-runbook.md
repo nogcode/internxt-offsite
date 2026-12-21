@@ -110,6 +110,7 @@ grep '^repo ' "$K/versions.txt"                  # repo <name> = rclone:inxt:<re
 rs -r rclone:inxt:<remote> snapshots --host nas  # Tags = set (--tag <set> filters); Paths = snapshot path
 ```
 
+- A set that now goes only to the disk (no `repo` in the config) still has its old snapshots here, under its tag (guide, 13.1).
 - Tag `seed-partial`: that set never finished its initial backup and the restore will be incomplete.
 - If 429s appear, change `rclone.connections=4` to `2`.
 - If the NAS holds the exclusive lock (check after the daily backup, Sunday `verify`, `forget`/`prune`),

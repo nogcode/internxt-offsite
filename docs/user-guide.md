@@ -404,7 +404,7 @@ seed https://hc-ping.com/<uuid>
 
 | Reason | What to do |
 |---|---|
-| `repo R: snapshot ... does not match this config: ...` (future date, `host "x"`, `unknown tag`, `paths ... are not set X's`) | if you renamed, removed or changed that set, acknowledge (ack); otherwise, incident until explained |
+| `repo R: snapshot ... does not match this config: ...` (future date, `host "x"`, `unknown tag`, `paths ... are not set X's`) | if you renamed, removed or changed that set, or deleted its `repo` (13.1), acknowledge (ack); otherwise, incident until explained |
 | `repo R: N of M recorded snapshots of set "X" are missing and this tool did not delete them` | investigate; if it was your own action, acknowledge (ack) |
 | `repo R: packs fell from A to B and this tool did not delete them` (more than 2 %) | investigate |
 | `used space fell from A to B GiB and no prune of this tool explains it` (more than 2 % and 50 GiB) | slow signal: `rclone about` takes hours to reflect a delete; it does not count until 72 h after the tool's own last `forget`/`prune` |
@@ -615,11 +615,55 @@ On the NAS, `restore` is an interactive browser of the copies; run it at a termi
   chosen alone; restore the folder that holds it.
 - It holds the run lock while it is open, so a `run-due` in that time skips: close it when done.
 - Each screen is a read from the remote (a restic start): about 10 s on a small repo.
-- Only the sets of the config are listed.
+- Only the sets of the config that have a `repo` are listed; for one that lost it, 13.1.
 
 Loss of the NAS, or a restore on another machine: restic and rclone directly following
 `docs/dr-runbook.md` (and the kit's `RUNBOOK.txt`), with `--exclude-xattr 'security.*' --verify`.
 The kit, one YubiKey, the Internxt credentials and any Linux are enough.
+
+### 13.1 A set that no longer has `repo`
+
+Deleting `repo` from a `[[set]]` (so that it goes only to the disk, section 15) deletes nothing in the
+remote: its snapshots stay there and can be restored. What changes:
+
+- `restore` and `restore-test` leave the set out, and `forget` no longer rotates its snapshots: they stay,
+  and take up quota, until you delete them.
+- The next backup finds them with an `unknown tag` and blocks `forget` and `prune` in every repo
+  (exit 13); backups go on. Acknowledge it (8.2).
+- Keep its `[repos.<name>]`, even with no set left in it: `verify` and the recovery kit cover only the
+  repos of the config.
+
+To restore it with the browser, use a copy of the config that has the `repo` line back. The real config
+does not change, so the set is not backed up to the remote again:
+
+```sh
+cp $BASE/etc/config.toml $BASE/etc/restore.toml     # in the copy, put repo = "<name>" back in the set
+$BASE/bin/internxt-offsite -c $BASE/etc/restore.toml restore
+rm $BASE/etc/restore.toml
+```
+
+Or with restic directly, on the NAS, as root and in one shell. `<remote>` is the `remote` of its
+`[repos.<name>]`. It is append-only: nothing here can delete a snapshot.
+
+```sh
+umask 077
+export RCLONE_CONFIG=$BASE/secrets/rclone.conf RESTIC_PASSWORD_FILE=$BASE/secrets/restic.pw
+export RESTIC_CACHE_DIR=$BASE/cache TMPDIR=$BASE/tmp
+A="serve restic --stdio --append-only --timeout 15m --contimeout 1m --low-level-retries 10 --tpslimit 3 --tpslimit-burst 3"
+rs() { "$BASE/bin/restic" -r "rclone:inxt:<remote>" --retry-lock 3h -o "rclone.program=$BASE/bin/rclone" \
+  -o rclone.connections=4 -o "rclone.args=$A" "$@"; }
+
+rs snapshots --tag <set>                 # ID, date and Paths of each version
+rs ls <id> "<path>"                      # <path>: one of Paths, or a folder below it
+rs restore "<id>:<path>" --target "$BASE/restore/<set>" --exclude-xattr 'security.*' --verify
+```
+
+- In a Btrfs set, Paths is `<vol>/.offsite-snap/<set>/<n>`, not the live path.
+- `--target` gets the contents of `<path>`. Use a new folder, never the live data. It must exit with 0;
+  if it stops, the same command resumes.
+- `repo already locked, waiting`: a task of the tool is running; let it wait, never `unlock`.
+
+Without the NAS: `docs/dr-runbook.md`, sections 3 to 6, with `--tag <set>`.
 
 ## 14. Portability requirements (before the initial backup)
 
@@ -663,7 +707,7 @@ retention = { daily = 30, weekly = 12, monthly = 6 }
 |---|---|
 | `label` | required: the label every rotated disk carries |
 | `mount_point` | absolute, not `/`, not overlapping `base_dir` or a set path |
-| `sets` | the `[[set]]`s copied to the disk. A `[[set]]` without `repo` goes only to the disk and must be listed here; the remote copy skips it |
+| `sets` | the `[[set]]`s copied to the disk. A `[[set]]` without `repo` goes only to the disk and must be listed here; the remote copy skips it. Before you delete the `repo` of a set already in the remote: 13.1 |
 | `cloud_accounts` | `name:` or `name:folder`, remotes of `secrets/rclone-cloud.conf` |
 | `cloud_exclude` | rclone `--exclude` patterns, for every account |
 | `schedule` | cron, 5 fields; empty: only `disk` by hand |
