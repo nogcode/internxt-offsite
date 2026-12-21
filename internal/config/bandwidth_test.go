@@ -21,8 +21,8 @@ func TestUploadRate(t *testing.T) {
 		{"10M:100k", at(12, 0), 10 << 20},
 		{"00:00,25M", at(3, 0), 25 << 20},
 		{"08:00,1M 23:00,off", at(8, 0), 1 << 20},
-		{"08:00,1M 23:00,off", at(22, 59), 1 << 20},
-		{"08:00,1M 23:00,off", at(23, 30), 0},
+		{"08:00,1M 23:20,off", at(23, 19), 1 << 20},
+		{"08:00,1M 23:20,off", at(23, 20), 0},
 		{"08:00,1M 23:00,off", at(7, 59), 0}, // before the first entry: yesterday's last one
 		{"23:00,2M 08:00,1M", at(9, 0), 1 << 20},
 		// 2026-10-27 is a Tuesday; days as rclone reads them
