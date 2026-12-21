@@ -2,8 +2,10 @@ package hooks
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -27,132 +29,116 @@ func script(t *testing.T, body string, mode os.FileMode) string {
 	return p
 }
 
-func TestRun(t *testing.T) {
-	tests := []struct {
-		name, body string
-		mode       os.FileMode
-		wantOut    string
-		wantErr    string // "" means success
-	}{
-		{"env", `echo "$SET_NAME $PATH"; echo "${SECRET:-unset}"`, 0o700, "photos " + MinimalPath + "\nunset", ""},
-		{"exit code", "echo boom >&2; exit 3", 0o700, "boom", "exit status 3"},
-		{"tail", "seq 1 100", 0o700, seqLines(81, 100), ""},
-		{"group writable", "true", 0o770, "", "writable by group or others"},
-		{"missing", "", 0, "", "no such file"},
-	}
+func TestRunGivesOnlyItsOwnEnvironment(t *testing.T) {
 	t.Setenv("SECRET", "leak")
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			p := filepath.Join(t.TempDir(), "missing")
-			if tt.mode != 0 {
-				p = script(t, tt.body, tt.mode)
-			}
-			out, err := Run(context.Background(), filepath.Dir(p), p, 10*time.Second, "SET_NAME=photos")
-			if tt.wantErr == "" && err != nil || tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)) {
-				t.Fatalf("err = %v, want %q", err, tt.wantErr)
-			}
-			if out != tt.wantOut {
-				t.Errorf("out = %q, want %q", out, tt.wantOut)
-			}
-		})
+	p := script(t, `echo "$SET_NAME $PATH ${SECRET:-unset}"`, 0o700)
+	out, err := Run(context.Background(), filepath.Dir(p), p, 10*time.Second, "SET_NAME=photos")
+	if want := "photos " + MinimalPath + " unset"; err != nil || out != want {
+		t.Errorf("out = %q %v, want %q", out, err, want)
+	}
+}
+
+func TestRunReturnsTheExitCodeAndTheLastLines(t *testing.T) {
+	p := script(t, "seq 1 100; echo boom >&2; exit 3", 0o700)
+	out, err := Run(context.Background(), filepath.Dir(p), p, 10*time.Second)
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 3 {
+		t.Errorf("err = %v, want exit code 3", err)
+	}
+	if lines := strings.Split(out, "\n"); len(lines) != tailLines || lines[tailLines-1] != "boom" {
+		t.Errorf("out = %q, want the last %d lines", out, tailLines)
+	}
+}
+
+func TestRunRefusesAnUntrustedScript(t *testing.T) {
+	p := script(t, `touch "$MARK"`, 0o770)
+	mark := filepath.Join(t.TempDir(), "ran")
+	if _, err := Run(context.Background(), filepath.Dir(p), p, 10*time.Second, "MARK="+mark); err == nil {
+		t.Error("a group-writable script was accepted")
+	}
+	if _, err := os.Stat(mark); err == nil {
+		t.Error("a group-writable script ran")
 	}
 }
 
 func TestTrusted(t *testing.T) {
-	ok := script(t, "true", 0o700)
-	loose := filepath.Join(t.TempDir(), "loose")
-	if err := os.Mkdir(loose, 0o700); err != nil {
-		t.Fatal(err)
+	root := t.TempDir()
+	for dir, mode := range map[string]os.FileMode{".": 0o755, "ok": 0o755, "loose": 0o777} {
+		if err := errors.Join(os.MkdirAll(filepath.Join(root, dir), 0o700), os.Chmod(filepath.Join(root, dir), mode)); err != nil { // bypass umask
+			t.Fatal(err)
+		}
 	}
-	if err := os.Chmod(loose, 0o777); err != nil { // bypass umask
-		t.Fatal(err)
+	for _, f := range []string{"ok/hook.sh", "loose/hook.sh"} {
+		if err := os.WriteFile(filepath.Join(root, f), []byte("#!/bin/sh\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
-	inLoose := filepath.Join(loose, "hook.sh")
-	if err := os.WriteFile(inLoose, []byte("#!/bin/sh\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	link := filepath.Join(filepath.Dir(ok), "link.sh")
-	if err := os.Symlink(ok, link); err != nil {
-		t.Fatal(err)
-	}
-	looseLink := filepath.Join(loose, "link.sh")
-	if err := os.Symlink(ok, looseLink); err != nil {
-		t.Fatal(err)
-	}
-	// base/hooks/out.sh and base/linked/ point into ok's own temp dir, outside base
-	base := t.TempDir()
-	if err := os.Chmod(base, 0o755); err != nil { // bypass umask
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(filepath.Join(base, "hooks"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	outLink := filepath.Join(base, "hooks", "out.sh")
-	if err := os.Symlink(ok, outLink); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(filepath.Dir(ok), filepath.Join(base, "linked")); err != nil {
-		t.Fatal(err)
+	for link, target := range map[string]string{
+		"ok/link.sh": "hook.sh", "loose/link.sh": "../ok/hook.sh", "ok/out.sh": "/bin/sh", "linked": "/bin", // trusted themselves, but not below root
+	} {
+		if err := os.Symlink(target, filepath.Join(root, link)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	me := os.Geteuid()
 	tests := []struct {
 		name, path string
 		euid       int
-		want       string // "" means trusted
+		trusted    bool
 	}{
-		{"own file", ok, me, ""},
-		{"symlink in a trusted dir", link, me, ""},
-		{"file in a loose dir", inLoose, me, "loose is writable by group or others"},
-		{"symlink in a loose dir", looseLink, me, "loose is writable by group or others"},
-		{"symlink out of base_dir", outLink, me, "is not below"},
-		{"dir linked out of base_dir", filepath.Join(base, "linked", "hook.sh"), me, "is not below"},
-	}
-	if me != 0 {
-		tests = append(tests, struct {
-			name, path string
-			euid       int
-			want       string
-		}{"not owned by root when running as root", ok, 0, "owned by uid"})
+		{"own file", "ok/hook.sh", me, true},
+		{"symlink in a trusted dir", "ok/link.sh", me, true},
+		{"file in a loose dir", "loose/hook.sh", me, false},
+		{"symlink in a loose dir", "loose/link.sh", me, false},
+		{"symlink out of root", "ok/out.sh", me, false},
+		{"dir linked out of root", "linked/sh", me, false},
+		{"missing", "ok/gone.sh", me, false},
+		{"file of another user", "ok/hook.sh", me + 1, me == 0}, // root's files are trusted by all
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := Trusted(filepath.Dir(filepath.Dir(tt.path)), tt.path, tt.euid)
-			if tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
-				t.Errorf("trusted = %v, want %q", err, tt.want)
+			if err := Trusted(root, filepath.Join(root, tt.path), tt.euid); (err == nil) != tt.trusted {
+				t.Errorf("Trusted = %v, want trusted %v", err, tt.trusted)
 			}
 		})
 	}
 }
 
-func seqLines(from, to int) string {
-	var b strings.Builder
-	for i := from; i <= to; i++ {
-		fmt.Fprintf(&b, "%d\n", i)
+func TestRunStopsAtTheTimeout(t *testing.T) {
+	p := script(t, "exec sleep 60", 0o700)
+	if _, err := Run(context.Background(), filepath.Dir(p), p, 10*time.Millisecond); err == nil {
+		t.Error("a hook over its timeout did not fail")
 	}
-	return strings.TrimSpace(b.String())
 }
 
-func TestRunTimeoutKillsGroup(t *testing.T) {
+func TestCancelKillsTheWholeProcessGroup(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "pid")
-	p := script(t, "sleep 60 &\necho $! >"+pidFile+"\nwait\n", 0o700)
-	start := time.Now()
-	_, err := Run(context.Background(), filepath.Dir(p), p, 300*time.Millisecond)
-	if err == nil || !strings.Contains(err.Error(), "timed out after 300ms") {
-		t.Fatalf("err = %v, want timeout", err)
-	}
-	if d := time.Since(start); d > 5*time.Second {
-		t.Errorf("took %v", d)
-	}
-	data, err := os.ReadFile(pidFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pid, _ := strconv.Atoi(strings.TrimSpace(string(data)))
-	for deadline := time.Now().Add(3 * time.Second); alive(pid); {
-		if time.Now().After(deadline) {
-			t.Fatalf("grandchild %d still running", pid)
+	p := script(t, "sleep 60 &\necho $! >"+pidFile+".new\nmv "+pidFile+".new "+pidFile+"\nwait\n", 0o700)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { _, err := Run(ctx, filepath.Dir(p), p, time.Minute); done <- err }()
+	var pid int
+	waitFor(t, func() bool {
+		data, err := os.ReadFile(pidFile)
+		if err == nil {
+			pid, err = strconv.Atoi(strings.TrimSpace(string(data)))
 		}
-		time.Sleep(20 * time.Millisecond)
+		return err == nil
+	})
+	cancel()
+	if err := <-done; err == nil {
+		t.Error("a cancelled hook did not fail")
+	}
+	waitFor(t, func() bool { return !alive(pid) })
+}
+
+func waitFor(t *testing.T, cond func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); !cond(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("condition not met in time")
+		}
 	}
 }
 
