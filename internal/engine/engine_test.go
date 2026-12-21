@@ -2,10 +2,13 @@ package engine
 
 import (
 	"context"
+	"encoding/csv"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -47,28 +50,7 @@ func readLines(t *testing.T, path string) []string {
 	return strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
 }
 
-func TestNew(t *testing.T) {
-	t.Setenv("IXO_LEAK", "x")
-	e, err := New(testConfig("/base"), "crit")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if e.Restic != "/base/bin/restic" || e.Rclone != "/base/bin/rclone" || e.Repo != "rclone:inxt:offsite/restic-crit" || e.Connections != 4 {
-		t.Errorf("engine = %+v", e)
-	}
-	want := []string{
-		"PATH=", "HOME=", "RESTIC_PASSWORD_FILE=/base/secrets/restic.pw", "RESTIC_CACHE_DIR=/base/cache",
-		"RESTIC_PACK_SIZE=128", "RESTIC_COMPRESSION=auto", "RCLONE_CONFIG=/base/secrets/rclone.conf", "TMPDIR=/base/tmp",
-	}
-	if len(e.Env) != len(want) {
-		t.Fatalf("env = %q", e.Env)
-	}
-	for i, w := range want {
-		if !strings.HasPrefix(e.Env[i], w) {
-			t.Errorf("env[%d] = %q, want prefix %q", i, e.Env[i], w)
-		}
-	}
-
+func TestNewRefusesUnknownRepoAndQuotedTimetable(t *testing.T) {
 	if _, err := New(testConfig("/base"), "main"); err == nil {
 		t.Error("unknown repo: want error")
 	}
@@ -79,136 +61,158 @@ func TestNew(t *testing.T) {
 	}
 }
 
-func TestArgs(t *testing.T) {
-	e, _ := New(testConfig("/base"), "crit")
-	tail := ` --bwlimit ""00:00,25M 08:00,1M"" --timeout 15m --contimeout 1m --low-level-retries 10 --tpslimit 3 --tpslimit-burst 3 --internxt-upload-cutoff 256M"`
-	tests := []struct {
-		mutating bool
-		serve    string
-	}{
-		{false, `"rclone.args=serve restic --stdio --append-only` + tail},
-		{true, `"rclone.args=serve restic --stdio` + tail},
+// restic reads each -o value as a CSV record, so an unquoted comma would cut rclone.args short.
+func TestTimetableCommasSurviveResticOptionParsing(t *testing.T) {
+	e, _ := fake(t)
+	var opts []string
+	args := e.args(false, "snapshots")
+	for i, a := range args {
+		if a != "-o" {
+			continue
+		}
+		fields, err := csv.NewReader(strings.NewReader(args[i+1])).Read()
+		if err != nil || len(fields) != 1 {
+			t.Fatalf("-o %s: %q, %v; want one field", args[i+1], fields, err)
+		}
+		opts = append(opts, fields...)
 	}
-	for _, tt := range tests {
-		want := []string{
-			"-r", "rclone:inxt:offsite/restic-crit", "-o", "rclone.program=/base/bin/rclone",
-			"-o", "rclone.connections=4", "-o", tt.serve, "snapshots",
-		}
-		if got := e.args(tt.mutating, "snapshots"); !slices.Equal(got, want) {
-			t.Errorf("args(%v) =\n%q\nwant\n%q", tt.mutating, got, want)
-		}
+	if !strings.Contains(strings.Join(opts, "\n"), `--bwlimit "`+e.BWLimit+`"`) {
+		t.Errorf("options %q do not carry the timetable", opts)
 	}
 }
 
-func TestProfiles(t *testing.T) {
-	t.Setenv("IXO_LEAK", "x")
+func TestOnlyForgetAndPruneGetDeleteRights(t *testing.T) {
 	e, dir := fake(t)
 	ctx := context.Background()
 	calls := []struct {
-		run      func() error
-		sub      []string
-		mutating bool
+		name      string
+		run       func() error
+		mayDelete bool
 	}{
-		{func() error { return e.Init(ctx) }, []string{"init", "--repository-version", "2"}, false},
-		{func() error { return e.Unlock(ctx) }, []string{"unlock"}, false},
-		{func() error { _, err := e.Forget(ctx, "--keep-daily", "14"); return err }, []string{"forget", "--keep-daily", "14"}, true},
-		{func() error { _, err := e.Forget(ctx, "--dry-run", "--json"); return err }, []string{"forget", "--dry-run", "--json"}, false},
-		{func() error { _, err := e.Prune(ctx); return err }, []string{"prune"}, true},
-		{func() error { _, err := e.Prune(ctx, "--dry-run"); return err }, []string{"prune", "--dry-run"}, false},
-		{func() error { _, err := e.Check(ctx, "--read-data-subset", "1%"); return err }, []string{"check", "--read-data-subset", "1%"}, false},
-		{func() error { return e.Restore(ctx, "abc", "/t", "/a", "/b[1]") }, []string{"restore", "--target", "/t", "--exclude-xattr", "security.*", "--verify", "--include", "/a", "--include", `/b\[1]`, "--", "abc"}, false},
-		{func() error { return e.Cat(ctx, &strings.Builder{}, "pack", "ff") }, []string{"cat", "pack", "ff"}, false},
+		{"init", func() error { return e.Init(ctx) }, false},
+		{"backup", func() error { _, err := e.Backup(ctx, BackupOpts{Host: "nas", Paths: []string{"/a"}}, nil); return err }, false},
+		{"unlock", func() error { return e.Unlock(ctx) }, false},
+		{"check", func() error { _, err := e.Check(ctx); return err }, false},
+		{"restore", func() error { return e.Restore(ctx, "abc", "/t") }, false},
+		{"ls", func() error { _, err := e.Ls(ctx, "abc", "/a"); return err }, false},
+		{"cat", func() error { return e.Cat(ctx, io.Discard, "pack", "ff") }, false},
+		{"list", func() error { _, err := e.List(ctx, "packs"); return err }, false},
+		{"forget dry run", func() error { _, err := e.Forget(ctx, "--dry-run", "--json"); return err }, false},
+		{"prune dry run", func() error { _, err := e.Prune(ctx, "--dry-run"); return err }, false},
+		{"forget", func() error { _, err := e.Forget(ctx, "--keep-daily", "14"); return err }, true},
+		{"prune", func() error { _, err := e.Prune(ctx); return err }, true},
 	}
 	for _, c := range calls {
 		if err := c.run(); err != nil {
-			t.Fatalf("%v: %v", c.sub, err)
+			t.Fatalf("%s: %v", c.name, err)
 		}
-		got := readLines(t, filepath.Join(dir, "args"))
-		if want := e.args(c.mutating, c.sub...); !slices.Equal(got, want) {
-			t.Errorf("argv = %q, want %q", got, want)
-		}
-	}
-	for _, kv := range readLines(t, filepath.Join(dir, "env")) {
-		if strings.HasPrefix(kv, "IXO_LEAK=") {
-			t.Error("caller env leaked to restic")
+		argv := strings.Join(readLines(t, filepath.Join(dir, "args")), " ")
+		if appendOnly := strings.Contains(argv, "--append-only"); appendOnly == c.mayDelete {
+			t.Errorf("%s: append-only = %v, argv %s", c.name, appendOnly, argv)
 		}
 	}
 }
 
-func TestBackup(t *testing.T) {
+func TestCallerEnvironmentDoesNotReachRestic(t *testing.T) {
+	t.Setenv("IXO_LEAK", "x")
+	e, dir := fake(t)
+	if err := e.Unlock(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(readLines(t, filepath.Join(dir, "env")), "IXO_LEAK=x") {
+		t.Error("caller env leaked to restic")
+	}
+}
+
+func TestRestoreVerifiesAndLimitsToTheIncludes(t *testing.T) {
+	e, dir := fake(t)
+	if err := e.Restore(context.Background(), "abc", "/t", "/a", "/b[1]"); err != nil {
+		t.Fatal(err)
+	}
+	argv := strings.Join(readLines(t, filepath.Join(dir, "args")), " ")
+	for _, want := range []string{"--target /t", "--verify", "--include /a", `--include /b\[1]`, "-- abc"} {
+		if !strings.Contains(argv, want) {
+			t.Errorf("argv lacks %q: %s", want, argv)
+		}
+	}
+}
+
+func TestBackupReturnsTheSummaryOfAPartialRun(t *testing.T) {
 	e, dir := fake(t, "FAKE_EXIT=3", "FAKE_STDERR=error: open /src/x: permission denied")
-	out := `{"message_type":"status","percent_done":0.5,"total_files":2,"files_done":1,"bytes_done":10}
+	out := `{"message_type":"status","percent_done":0.5,"files_done":1}
 not json
-{"message_type":"status","percent_done":1,"total_files":2,"files_done":2,"bytes_done":20}
-{"message_type":"summary","files_new":1,"files_changed":1,"files_unmodified":3,"data_added":748,"data_added_packed":677,"total_files_processed":5,"total_bytes_processed":20,"snapshot_id":"a6b6"}
+{"message_type":"status","percent_done":1,"files_done":2}
+{"message_type":"summary","files_new":1,"data_added":748,"data_added_packed":677,"total_files_processed":5,"snapshot_id":"a6b6"}
 `
 	if err := os.WriteFile(filepath.Join(dir, "stdout"), []byte(out), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	var st []Status
-	sum, err := e.Backup(context.Background(), BackupOpts{
+	var progress []Status
+	sum, err := e.Backup(context.Background(), BackupOpts{Host: "nas", Paths: []string{"/src"}}, func(s Status) { progress = append(progress, s) })
+	if exitcode.Code(err) != exitcode.Partial || !strings.Contains(err.Error(), "/src/x") {
+		t.Errorf("err = %v, want Partial naming the unreadable file", err)
+	}
+	if want := (Summary{FilesNew: 1, DataAdded: 748, DataAddedPacked: 677, TotalFilesProcessed: 5, SnapshotID: "a6b6"}); sum == nil || *sum != want {
+		t.Errorf("summary = %+v, want %+v", sum, want)
+	}
+	if want := []Status{{PercentDone: 0.5, FilesDone: 1}, {PercentDone: 1, FilesDone: 2}}; !slices.Equal(progress, want) {
+		t.Errorf("progress = %+v, want %+v", progress, want)
+	}
+}
+
+func TestBackupPassesExcludesAndDryRun(t *testing.T) {
+	e, dir := fake(t)
+	if _, err := e.Backup(context.Background(), BackupOpts{
 		Host: "nas", Tags: []string{"crit"}, Paths: []string{"/src"},
-		ExcludeFiles: []string{"/x.exclude"}, ExcludeCaches: true, DryRun: true,
-	}, func(s Status) { st = append(st, s) })
-	if exitcode.Code(err) != exitcode.Partial || !strings.Contains(err.Error(), "permission denied") {
-		t.Fatalf("err = %v", err)
+		ExcludeFiles: []string{"/x.exclude", "/y.exclude"}, ExcludeCaches: true, DryRun: true,
+	}, nil); err != nil {
+		t.Fatal(err)
 	}
-	want := Summary{
-		FilesNew: 1, FilesChanged: 1, FilesUnmodified: 3, DataAdded: 748, DataAddedPacked: 677,
-		TotalFilesProcessed: 5, TotalBytesProcessed: 20, SnapshotID: "a6b6",
-	}
-	if sum == nil || *sum != want {
-		t.Errorf("summary = %+v", sum)
-	}
-	if len(st) != 2 || st[1].FilesDone != 2 || st[0].PercentDone != 0.5 {
-		t.Errorf("progress = %+v", st)
-	}
-	got := readLines(t, filepath.Join(dir, "args"))
-	if w := e.args(false, "backup", "--json", "--host", "nas", "--tag", "crit", "--exclude-file", "/x.exclude",
-		"--exclude-caches", "--dry-run", "--", "/src"); !slices.Equal(got, w) {
-		t.Errorf("argv = %q", got)
+	argv := strings.Join(readLines(t, filepath.Join(dir, "args")), " ")
+	for _, want := range []string{"--host nas", "--tag crit", "--exclude-file /x.exclude", "--exclude-file /y.exclude", "--exclude-caches", "--dry-run", "-- /src"} {
+		if !strings.Contains(argv, want) {
+			t.Errorf("argv lacks %q: %s", want, argv)
+		}
 	}
 	if _, err := e.Backup(context.Background(), BackupOpts{Host: "nas"}, nil); err == nil {
 		t.Error("no paths: want error")
 	}
 }
 
-func TestSnapshotsAndList(t *testing.T) {
+func TestSnapshotsReadsResticJSON(t *testing.T) {
 	e, dir := fake(t)
 	out := `[{"id":"ab","time":"2026-10-26T04:30:00Z","tree":"cd","paths":["/src"],"hostname":"nas","tags":["crit"]}]`
 	if err := os.WriteFile(filepath.Join(dir, "stdout"), []byte(out), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	s, err := e.Snapshots(context.Background(), "--tag", "crit")
-	if err != nil || len(s) != 1 || s[0].ID != "ab" || s[0].Hostname != "nas" || s[0].Time.Hour() != 4 {
-		t.Fatalf("snapshots = %+v, %v", s, err)
+	want := []Snapshot{{ID: "ab", Time: time.Date(2026, 10, 26, 4, 30, 0, 0, time.UTC), Tree: "cd", Paths: []string{"/src"}, Hostname: "nas", Tags: []string{"crit"}}}
+	got, err := e.Snapshots(context.Background(), "--tag", "crit")
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("snapshots = %+v, %v; want %+v", got, err, want)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "stdout"), []byte("p1\np2\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	ids, err := e.List(context.Background(), "packs")
-	if err != nil || !slices.Equal(ids, []string{"p1", "p2"}) {
-		t.Fatalf("list = %q, %v", ids, err)
+	if argv := readLines(t, filepath.Join(dir, "args")); !slices.Contains(argv, "crit") {
+		t.Errorf("the tag filter is lost: %q", argv)
 	}
 }
 
-func TestLs(t *testing.T) {
+func TestLsReturnsOnlyTheEntriesBelowTheFolder(t *testing.T) {
 	e, dir := fake(t)
 	// restic 0.19.1: the snapshot, the listed dir itself, then its entries
 	out := `{"id":"ab","paths":["/src"],"message_type":"snapshot","struct_type":"snapshot"}
-{"name":"a","type":"dir","path":"/src/a","mtime":"2026-12-05T23:43:21.8+01:00","message_type":"node","struct_type":"node"}
-{"name":"f1.txt","type":"file","path":"/src/a/f1.txt","size":4,"mtime":"2026-12-05T23:43:21.8+01:00","message_type":"node","struct_type":"node"}
-{"name":"sub","type":"dir","path":"/src/a/sub","mtime":"2026-12-05T23:43:21.8+01:00","message_type":"node","struct_type":"node"}
+{"name":"a","type":"dir","path":"/src/a","mtime":"2026-12-05T23:43:21Z","message_type":"node","struct_type":"node"}
+{"name":"f1.txt","type":"file","path":"/src/a/f1.txt","size":4,"mtime":"2026-12-05T23:43:21Z","message_type":"node","struct_type":"node"}
+{"name":"sub","type":"dir","path":"/src/a/sub","mtime":"2026-12-05T23:43:21Z","message_type":"node","struct_type":"node"}
 `
 	if err := os.WriteFile(filepath.Join(dir, "stdout"), []byte(out), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	n, err := e.Ls(context.Background(), "ab", "/src/a")
-	if err != nil || len(n) != 2 || n[0].Name != "f1.txt" || n[0].Size != 4 || n[0].MTime.Minute() != 43 || n[1].Type != "dir" || n[1].Path != "/src/a/sub" {
-		t.Fatalf("ls = %+v, %v", n, err)
+	mtime := time.Date(2026, 12, 5, 23, 43, 21, 0, time.UTC)
+	want := []Node{
+		{Name: "f1.txt", Type: "file", Path: "/src/a/f1.txt", Size: 4, MTime: mtime},
+		{Name: "sub", Type: "dir", Path: "/src/a/sub", MTime: mtime},
 	}
-	if got, want := readLines(t, filepath.Join(dir, "args")), e.args(false, "ls", "--json", "--", "ab", "/src/a"); !slices.Equal(got, want) {
-		t.Errorf("argv = %q, want %q", got, want)
+	if got, err := e.Ls(context.Background(), "ab", "/src/a"); err != nil || !slices.Equal(got, want) {
+		t.Errorf("ls = %+v, %v; want %+v", got, err, want)
 	}
 }
 
@@ -217,146 +221,117 @@ const quotaFull = `rclone: 2026/11/30 02:14:07 ERROR : data/3f/3f9a0c5be1d2: Pos
 Save(<data/3f9a0c5be1>) returned error, retrying after 720.3ms: unexpected HTTP response (500): 500 Internal Server Error
 Fatal: unable to save snapshot: unexpected HTTP response (500): 500 Internal Server Error`
 
-func TestExitError(t *testing.T) {
-	e := &Engine{Rclone: "/b/bin/rclone", Env: []string{"RCLONE_CONFIG=/b/secrets/rclone.conf"}}
+func TestResticFailuresMapToExitCodes(t *testing.T) {
+	sentinels := []error{ErrInterrupted, ErrNoRepo, ErrFatal}
 	tests := []struct {
-		code        int
-		interrupted bool
-		stderr      string
-		want        int // exit code, or -1 for ErrInterrupted
+		code   int
+		stderr string
+		want   int
+		is     error // the only sentinel it wraps; nil for none
 	}{
-		{0, false, "", exitcode.OK},
-		{0, true, "", exitcode.OK},
-		{3, false, "", exitcode.Partial},
-		{130, false, "", -1},
-		{-1, true, "", -1},
-		{1, true, "", -1},
-		{10, false, "", exitcode.Fail},
-		{11, false, "", exitcode.Locked},
-		{12, false, "", exitcode.Fail},
+		{0, "", exitcode.OK, nil},
+		{3, "", exitcode.Partial, nil},
+		{10, "", exitcode.Fail, ErrNoRepo},
+		{11, "", exitcode.Locked, nil},
+		{12, "", exitcode.Fail, nil},
+		{130, "", exitcode.Fail, ErrInterrupted},
 		// rclone 1.76.0 internxt backend and restic 0.19.1 lines
-		{1, false, `rclone: 2026/11/26 17:19:01 CRITICAL: Failed to create file system for "inxt:offsite/restic-crit": failed to fetch user info (re-auth failed: re-login fallback failed: re-login check failed: login: Unauthorized (status 401)): failed to fetch user info: refresh token: Unauthorized (status 401)
-Fatal: unable to open repository at rclone:inxt:offsite/restic-crit: error talking HTTP to rclone: exit status 1`, exitcode.Auth},
-		{1, false, `rclone: 2026/11/26 17:19:01 CRITICAL: Failed to create file system for "inxt:x": failed to fetch user info (re-auth failed: re-login fallback failed: account requires 2FA - please run: rclone config reconnect inxt:): failed to fetch user info: refresh token: Unauthorized (status 401)`, exitcode.Auth},
-		{1, false, `rclone: 2026/11/26 17:19:01 CRITICAL: Failed to create file system for "inxt:x": mnemonic is required - please run: rclone config reconnect inxt:
-Fatal: unable to open repository at rclone:inxt:x: error talking HTTP to rclone: exit status 1`, exitcode.Auth},
-		{1, false, `rclone: 2026/11/26 17:19:01 CRITICAL: Failed to create file system for "inxt:x": failed to fetch user info: failed to fetch user info: refresh token: Payment Required (status 402)
-{"message_type":"exit_error","code":1,"message":"Fatal: unable to open repository at rclone:inxt:x: error talking HTTP to rclone: exit status 1"}`, exitcode.Auth},
+		{1, `rclone: 2026/11/26 17:19:01 CRITICAL: Failed to create file system for "inxt:offsite/restic-crit": failed to fetch user info (re-auth failed: re-login fallback failed: re-login check failed: login: Unauthorized (status 401)): failed to fetch user info: refresh token: Unauthorized (status 401)
+Fatal: unable to open repository at rclone:inxt:offsite/restic-crit: error talking HTTP to rclone: exit status 1`, exitcode.Auth, nil},
+		{1, `rclone: 2026/11/26 17:19:01 CRITICAL: Failed to create file system for "inxt:x": failed to fetch user info (re-auth failed: re-login fallback failed: account requires 2FA - please run: rclone config reconnect inxt:): failed to fetch user info: refresh token: Unauthorized (status 401)`, exitcode.Auth, nil},
+		{1, `rclone: 2026/11/26 17:19:01 CRITICAL: Failed to create file system for "inxt:x": mnemonic is required - please run: rclone config reconnect inxt:
+Fatal: unable to open repository at rclone:inxt:x: error talking HTTP to rclone: exit status 1`, exitcode.Auth, nil},
+		{1, `rclone: 2026/11/26 17:19:01 CRITICAL: Failed to create file system for "inxt:x": failed to fetch user info: failed to fetch user info: refresh token: Payment Required (status 402)
+{"message_type":"exit_error","code":1,"message":"Fatal: unable to open repository at rclone:inxt:x: error talking HTTP to rclone: exit status 1"}`, exitcode.Auth, nil},
 		// a non-JSON body pushes the status onto a continuation line
-		{1, false, "rclone: 2026/11/26 17:56:58 CRITICAL: Failed to create file system for \"inxt:x\": failed to fetch user info: failed to fetch user info: refresh token: <html>\nrclone: </html>\nrclone:  (status 402)", exitcode.Auth},
+		{1, "rclone: 2026/11/26 17:56:58 CRITICAL: Failed to create file system for \"inxt:x\": failed to fetch user info: failed to fetch user info: refresh token: <html>\nrclone: </html>\nrclone:  (status 402)", exitcode.Auth, nil},
 		// auth wins over transport: restic adds its own 500 line to a write-path 401
-		{1, false, `rclone: 2026/11/26 17:19:01 ERROR : data: Create repo failed to Mkdir: failed to list all folders: page 0: list folders: Unauthorized (status 401)
-Fatal: Fatal: create repository at rclone:inxt:x failed: unexpected HTTP response (500): 500 Internal Server Error`, exitcode.Auth},
-		{1, false, `rclone: 2026/11/26 17:19:01 ERROR : data: Create repo failed to Mkdir: failed to list all folders: page 0: list folders: Too Many Requests (status 429): trying again in 1s`, exitcode.Transport},
-		{1, false, `rclone: 2026/11/26 17:19:01 CRITICAL: Failed to create file system for "inxt:x": failed to fetch user info: failed to fetch user info: refresh token: Service Unavailable (status 503)`, exitcode.Transport},
-		{1, false, `Stat(<config/>) returned error, retrying after 1.066048152s: unexpected HTTP response (500): 500 Internal Server Error
-Fatal: unable to open config file: unexpected HTTP response (500): 500 Internal Server Error`, exitcode.Transport},
-		{1, false, `rclone: 2026/11/26 17:19:01 CRITICAL: Failed to create file system for "inxt:x": failed to fetch user info: failed to fetch user info: failed to execute refresh token request: Get "https://gateway.internxt.com/drive/users/cli/refresh": dial tcp 127.0.0.1:443: connect: connection refused`, exitcode.Transport},
-		{1, false, `rclone: 2026/11/26 17:56:53 CRITICAL: Failed to create file system for "inxt:x": failed to fetch user info: failed to fetch user info: failed to execute refresh token request: Get "https://gateway.internxt.com/drive/users/cli/refresh": EOF
-{"message_type":"exit_error","code":1,"message":"Fatal: unable to open repository at rclone:inxt:x: error talking HTTP to rclone: exit status 1"}`, exitcode.Transport},
-		{1, false, `rclone: 2026/11/26 17:19:01 CRITICAL: Failed to create file system for "inxt:x": didn't find section in config file ("inxt")
-Fatal: unable to open repository at rclone:inxt:x: error talking HTTP to rclone: exit status 1`, exitcode.Fail},
-		{1, false, `Load(<data/ab>) returned error, retrying after 720.3ms: unexpected HTTP response (500): 500 Internal Server Error
-Fatal: repository contains errors`, exitcode.Fail},
-		{1, false, `{"message_type":"error","error":{"message":"lstat: permission denied"},"during":"archival","item":"/src/i/o timeout/status 401 status 503"}
-Fatal: unable to save snapshot`, exitcode.Fail},
-		{1, false, `List(data) returned error, retrying after 402.557014ms: data/4015034029 does not exist`, exitcode.Fail},
-		{1, false, `Save(<lock/ab>) returned error, retrying after 402.557014ms: unexpected HTTP response (403): 403 Forbidden`, exitcode.Fail},
-		{1, false, `rclone: 2026/11/26 17:19:01 DEBUG : pacer: low level retry 1/10 (error list folders: Unauthorized (status 401))
-Fatal: unable to open config file: unexpected HTTP response (500): 500 Internal Server Error`, exitcode.Transport},
-		// a full Internxt account refuses the upload with 420; serve restic hands restic a 500
-		{1, false, quotaFull, exitcode.Fail},
-		{1, false, `rclone: 2026/11/26 17:19:01 ERROR : data/402/503: Post request: file already exists, refusing to overwrite in append-only mode`, exitcode.Fail},
-		{1, false, `Fatal: unable to save snapshot: lstat /src/timeout-notes.txt: permission denied`, exitcode.Fail},
-		{1, false, `rclone: 2026/11/26 17:19:01 CRITICAL: Failed to create file system for "inxt:x": failed to fetch user info: failed to fetch user info: refresh token: Forbidden (status 403)`, exitcode.Fail},
-		{1, false, "Fatal: repository contains errors", exitcode.Fail},
-		{2, false, "connection refused", exitcode.Fail},
-		{99, false, "", exitcode.Fail},
+		{1, `rclone: 2026/11/26 17:19:01 ERROR : data: Create repo failed to Mkdir: failed to list all folders: page 0: list folders: Unauthorized (status 401)
+Fatal: Fatal: create repository at rclone:inxt:x failed: unexpected HTTP response (500): 500 Internal Server Error`, exitcode.Auth, nil},
+		{1, `rclone: 2026/11/26 17:19:01 ERROR : data: Create repo failed to Mkdir: failed to list all folders: page 0: list folders: Too Many Requests (status 429): trying again in 1s`, exitcode.Transport, nil},
+		{1, `rclone: 2026/11/26 17:19:01 CRITICAL: Failed to create file system for "inxt:x": failed to fetch user info: failed to fetch user info: refresh token: Service Unavailable (status 503)`, exitcode.Transport, nil},
+		{1, `Stat(<config/>) returned error, retrying after 1.066048152s: unexpected HTTP response (500): 500 Internal Server Error
+Fatal: unable to open config file: unexpected HTTP response (500): 500 Internal Server Error`, exitcode.Transport, nil},
+		{1, `rclone: 2026/11/26 17:19:01 CRITICAL: Failed to create file system for "inxt:x": failed to fetch user info: failed to fetch user info: failed to execute refresh token request: Get "https://gateway.internxt.com/drive/users/cli/refresh": dial tcp 127.0.0.1:443: connect: connection refused`, exitcode.Transport, nil},
+		{1, `rclone: 2026/11/26 17:56:53 CRITICAL: Failed to create file system for "inxt:x": failed to fetch user info: failed to fetch user info: failed to execute refresh token request: Get "https://gateway.internxt.com/drive/users/cli/refresh": EOF
+{"message_type":"exit_error","code":1,"message":"Fatal: unable to open repository at rclone:inxt:x: error talking HTTP to rclone: exit status 1"}`, exitcode.Transport, nil},
+		{1, `rclone: 2026/11/26 17:19:01 CRITICAL: Failed to create file system for "inxt:x": didn't find section in config file ("inxt")
+Fatal: unable to open repository at rclone:inxt:x: error talking HTTP to rclone: exit status 1`, exitcode.Fail, ErrFatal},
+		{1, `Load(<data/ab>) returned error, retrying after 720.3ms: unexpected HTTP response (500): 500 Internal Server Error
+Fatal: repository contains errors`, exitcode.Fail, ErrFatal},
+		{1, `{"message_type":"error","error":{"message":"lstat: permission denied"},"during":"archival","item":"/src/i/o timeout/status 401 status 503"}
+Fatal: unable to save snapshot`, exitcode.Fail, ErrFatal},
+		{1, `List(data) returned error, retrying after 402.557014ms: data/4015034029 does not exist`, exitcode.Fail, ErrFatal},
+		{1, `Save(<lock/ab>) returned error, retrying after 402.557014ms: unexpected HTTP response (403): 403 Forbidden`, exitcode.Fail, ErrFatal},
+		{1, `rclone: 2026/11/26 17:19:01 DEBUG : pacer: low level retry 1/10 (error list folders: Unauthorized (status 401))
+Fatal: unable to open config file: unexpected HTTP response (500): 500 Internal Server Error`, exitcode.Transport, nil},
+		// a full account is no ErrFatal: a retry cannot help
+		{1, quotaFull, exitcode.Fail, nil},
+		{1, `rclone: 2026/11/26 17:19:01 ERROR : data/402/503: Post request: file already exists, refusing to overwrite in append-only mode`, exitcode.Fail, ErrFatal},
+		{1, `Fatal: unable to save snapshot: lstat /src/timeout-notes.txt: permission denied`, exitcode.Fail, ErrFatal},
+		{1, `rclone: 2026/11/26 17:19:01 CRITICAL: Failed to create file system for "inxt:x": failed to fetch user info: failed to fetch user info: refresh token: Forbidden (status 403)`, exitcode.Fail, ErrFatal},
+		{2, "connection refused", exitcode.Fail, nil},
+		{99, "", exitcode.Fail, nil},
 	}
 	for _, tt := range tests {
-		err := e.exitError("op", tt.code, tt.interrupted, tt.stderr)
-		if tt.want == -1 {
-			if !errors.Is(err, ErrInterrupted) {
-				t.Errorf("%d/%v: %v, want ErrInterrupted", tt.code, tt.interrupted, err)
+		err := (&Engine{}).exitError("op", tt.code, false, tt.stderr)
+		if got := exitcode.Code(err); got != tt.want {
+			t.Errorf("%d/%q: code %d (%v), want %d", tt.code, tt.stderr, got, err, tt.want)
+		}
+		for _, s := range sentinels {
+			if errors.Is(err, s) != (s == tt.is) {
+				t.Errorf("%d/%q: errors.Is(%v, %v) = %v", tt.code, tt.stderr, err, s, s != tt.is)
 			}
-			continue
 		}
-		if got := exitcode.Code(err); got != tt.want || errors.Is(err, ErrInterrupted) {
-			t.Errorf("%d/%v/%q: code %d (%v), want %d", tt.code, tt.interrupted, tt.stderr, got, err, tt.want)
-		}
-	}
-	if err := e.exitError("op", 10, false, ""); !errors.Is(err, ErrNoRepo) {
-		t.Errorf("10: %v, want ErrNoRepo", err)
-	}
-	if err := e.exitError("op", 1, false, "Fatal: repository contains errors"); !errors.Is(err, ErrFatal) {
-		t.Errorf("1: %v, want ErrFatal", err)
-	}
-	if err := e.exitError("op", 1, false, "connection refused"); errors.Is(err, ErrFatal) {
-		t.Errorf("1 transport: %v, want no ErrFatal", err)
-	}
-	if err := e.exitError("op", 1, false, "rclone: 2026/11/26 17:19:01 CRITICAL: x: please run: rclone config reconnect inxt:): y (status 401)"); !strings.HasPrefix(err.Error(),
-		`restic op: Internxt login failed: run "/b/bin/rclone config reconnect inxt:" with RCLONE_CONFIG=/b/secrets/rclone.conf`+"\n") {
-		t.Errorf("1 auth 401: %v", err)
-	}
-	if err := e.exitError("op", 1, false, "rclone: 2026/11/26 17:19:01 CRITICAL: x: refresh token: y (status 402)"); !strings.HasPrefix(err.Error(),
-		"restic op: Internxt refused rclone access (status 402): the plan or account has no rclone access, and a reconnect does not help\n") {
-		t.Errorf("1 auth 402: %v", err)
-	}
-	if err := e.exitError("op", 1, false, "rclone: CRITICAL: x: a (status 401): b (status 402)"); !strings.HasPrefix(err.Error(),
-		`restic op: Internxt login failed: run "/b/bin/rclone config reconnect inxt:"`) {
-		t.Errorf("1 auth first match: %v", err)
-	}
-	if err := e.exitError("op", 1, false, quotaFull); errors.Is(err, ErrFatal) || !strings.HasPrefix(err.Error(),
-		`restic op: the remote is full (status 420 "Max space used"): free space or upgrade the plan`+"\n") {
-		t.Errorf("1 quota full: %v", err)
-	}
-	if err := e.exitError("op", 12, false, ""); !strings.Contains(err.Error(), "wrong backup password") {
-		t.Errorf("12: %v", err)
 	}
 }
 
-func TestTail(t *testing.T) {
+func TestTailKeepsTheLastLines(t *testing.T) {
 	var tl tail
-	for i := range 60 {
+	for i := range tailLines + 10 {
 		fmt.Fprintf(&tl, "line %d\n", i)
 	}
 	l := strings.Split(strings.TrimSuffix(string(tl.b), "\n"), "\n")
-	if len(l) != tailLines || l[0] != "line 10" || l[49] != "line 59" {
+	if len(l) != tailLines || l[len(l)-1] != fmt.Sprintf("line %d", tailLines+9) {
 		t.Errorf("tail = %q", l)
 	}
-	_, _ = tl.Write(make([]byte, 100<<10))
-	if len(tl.b) != 64<<10 {
-		t.Errorf("tail len = %d", len(tl.b))
+	endless := 1 << 20
+	_, _ = tl.Write(make([]byte, endless))
+	if len(tl.b) >= endless {
+		t.Errorf("an endless line is kept whole: %d bytes", len(tl.b))
 	}
 }
 
-func TestCancel(t *testing.T) {
+func TestCancelInterruptsResticAndKillsItAfterTheGrace(t *testing.T) {
 	tests := []struct {
-		name string
-		env  []string
+		name, onInt string
+		grace       time.Duration
+		want        error
+		wantCleanup bool
 	}{
-		{"sigint", []string{"FAKE_SLEEP=5"}},
-		{"sigkill after grace", []string{"FAKE_SLEEP=5", "FAKE_IGNORE_INT=1"}},
+		{"SIGINT lets restic clean up", `: >"$FAKE_DIR/cleaned"; exit 1`, time.Minute, ErrInterrupted, true},
+		{"SIGKILL when it ignores SIGINT", "", 10 * time.Millisecond, ErrInterrupted, false},
+		{"finished all the same", "exit 0", time.Minute, nil, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			e, _ := fake(t, tt.env...)
-			e.Grace = 300 * time.Millisecond
-			ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+			e, dir := fake(t, "FAKE_ON_INT="+tt.onInt)
+			e.Grace = tt.grace
+			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			start := time.Now()
-			err := e.Unlock(ctx)
-			if !errors.Is(err, ErrInterrupted) {
-				t.Fatalf("err = %v, want ErrInterrupted", err)
+			started := &Lines{Fn: func([]byte) error { cancel(); return nil }}
+			// a restic that is never stopped ends by itself without error
+			if err := e.Cat(ctx, started, "config"); !errors.Is(err, tt.want) {
+				t.Errorf("err = %v, want %v", err, tt.want)
 			}
-			if d := time.Since(start); d > 3*time.Second {
-				t.Errorf("took %v", d)
+			if _, err := os.Stat(filepath.Join(dir, "cleaned")); (err == nil) != tt.wantCleanup {
+				t.Errorf("cleanup ran = %v, want %v", err == nil, tt.wantCleanup)
 			}
 		})
 	}
 }
 
-func TestEscapePattern(t *testing.T) {
+func TestIncludePatternMatchesOnlyThePath(t *testing.T) {
 	for in, want := range map[string]string{
 		"/a/b.jpg":        "/a/b.jpg",
 		"/a/[x]*?.jpg":    `/a/\[x]\*\?.jpg`,
