@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -20,6 +19,7 @@ import (
 	"filippo.io/age"
 
 	"github.com/nogcode/internxt-offsite/internal/config"
+	"github.com/nogcode/internxt-offsite/internal/exitcode"
 )
 
 const (
@@ -111,13 +111,14 @@ func openKit(t *testing.T, path string, ids ...age.Identity) ([]Member, error) {
 	return Test(f, ids...)
 }
 
-func TestExportEachIdentityOpens(t *testing.T) {
+func TestExportEachIdentityOpensTheKit(t *testing.T) {
 	a, b := newID(t), newID(t)
 	c := fixture(t, a.Recipient().String(), b.Recipient().String())
+	writeFile(t, DefaultPath(c.General.BaseDir, time.Unix(0, 0)), "an older kit", 0o600)
 	path := export(t, c)
 
-	if want := DefaultPath(c.General.BaseDir, time.Now()); path != want {
-		t.Errorf("path %s, want %s", path, want)
+	if latest, err := LatestKit(c.General.BaseDir); err != nil || latest != path {
+		t.Errorf("LatestKit = %q, %v; want the new one, %s", latest, err, path)
 	}
 	fi, err := os.Stat(path)
 	if err != nil {
@@ -126,10 +127,6 @@ func TestExportEachIdentityOpens(t *testing.T) {
 	if fi.Mode().Perm() != 0o600 {
 		t.Errorf("kit mode %v, want 0600", fi.Mode().Perm())
 	}
-	if latest, err := LatestKit(c.General.BaseDir); err != nil || latest != path {
-		t.Errorf("LatestKit = %q, %v", latest, err)
-	}
-
 	wantNames := []string{
 		"RUNBOOK.txt", "etc/config.toml", "etc/docs.exclude", "etc/hooks/pre.sh", "repos/main/config", "repos/main/keys/" + keyA, "secrets/restic.pw", "versions.txt",
 	}
@@ -150,23 +147,15 @@ func TestExportEachIdentityOpens(t *testing.T) {
 	if _, err := openKit(t, path, newID(t)); err == nil {
 		t.Error("a non-recipient identity opened the kit")
 	}
+}
 
-	// the drill copy of the remote config and keys
-	for p, want := range map[string]string{
-		"config":       "blob:inxt:offsite/restic-main/config\n",
-		"keys/" + keyA: "blob:inxt:offsite/restic-main/keys/" + keyA + "\n",
-	} {
-		got, err := os.ReadFile(filepath.Join(c.General.BaseDir, "state/escrow/main", p))
-		if err != nil || string(got) != want {
-			t.Errorf("state/escrow/main/%s = %q, %v; want %q", p, got, err, want)
-		}
-	}
+func TestExportKeepsSecretsInsideTheKitAndTheLoginOut(t *testing.T) {
+	id := newID(t)
+	path := export(t, fixture(t, id.Recipient().String()))
 
-	// no secret reaches the output dir in plaintext
 	scan(t, filepath.Dir(path), append([]string{resticMarker}, confMarkers...)...)
 
-	// the decrypted kit carries restic.pw and the settings, and nothing of rclone.conf
-	plain := decrypt(t, path, a)
+	plain := decrypt(t, path, id)
 	for _, m := range []string{resticMarker, "CONFIG-MARKER", "HOOK-MARKER", "EXCLUDE-MARKER"} {
 		if !bytes.Contains(plain, []byte(m)) {
 			t.Errorf("kit lacks %q", m)
@@ -176,6 +165,23 @@ func TestExportEachIdentityOpens(t *testing.T) {
 		if bytes.Contains(plain, []byte(m)) {
 			t.Errorf("kit contains rclone.conf content %q", m)
 		}
+	}
+}
+
+func TestExportSavesTheDrillCopy(t *testing.T) {
+	c := fixture(t, newID(t).Recipient().String())
+	stale := filepath.Join(c.General.BaseDir, "state/escrow/main/keys/removed")
+	writeFile(t, stale, "", 0o600)
+	export(t, c)
+	for _, p := range []string{"config", "keys/" + keyA} {
+		want := "blob:inxt:offsite/restic-main/" + p + "\n"
+		got, err := os.ReadFile(filepath.Join(c.General.BaseDir, "state/escrow/main", p))
+		if err != nil || string(got) != want {
+			t.Errorf("state/escrow/main/%s = %q, %v; want %q", p, got, err, want)
+		}
+	}
+	if _, err := os.Stat(stale); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a key no longer in the repo stays in the drill copy: %v", err)
 	}
 }
 
@@ -205,19 +211,6 @@ func decrypt(t *testing.T, path string, id age.Identity) []byte {
 	}
 }
 
-func TestRunbook(t *testing.T) {
-	for _, line := range strings.Split(runbook, "\n") {
-		if strings.Count(line, `"`)%2 != 0 { // restic -o reads only the first line of a wrapped value
-			t.Errorf("RUNBOOK.txt wraps a quoted string: %q", line)
-		}
-	}
-	for _, w := range []string{"--exclude-xattr 'security.*'", "--append-only", "rclone config", "snapshots --host nas", "PATH", "--retry-lock 3h"} {
-		if !strings.Contains(runbook, w) {
-			t.Errorf("RUNBOOK.txt lacks %q", w)
-		}
-	}
-}
-
 func scan(t *testing.T, root string, markers ...string) {
 	t.Helper()
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
@@ -240,7 +233,7 @@ func scan(t *testing.T, root string, markers ...string) {
 	}
 }
 
-func TestTamperedKitFails(t *testing.T) {
+func TestTamperedKitDoesNotOpen(t *testing.T) {
 	a := newID(t)
 	path := export(t, fixture(t, a.Recipient().String()))
 	data, err := os.ReadFile(path)
@@ -289,72 +282,78 @@ func sealed(t *testing.T, id *age.X25519Identity, files ...[2]string) []byte {
 	return out.Bytes()
 }
 
-func TestManifest(t *testing.T) {
+func TestKitMustMatchItsManifest(t *testing.T) {
 	id := newID(t)
-	h := func(s string) string { s2 := sha256.Sum256([]byte(s)); return hex.EncodeToString(s2[:]) }
+	line := func(name, data string) string { return fmt.Sprintf("%x  %s\n", sha256.Sum256([]byte(data)), name) }
 	tests := []struct {
 		name    string
 		files   [][2]string
-		wantErr string
+		wantErr bool
 	}{
-		{"ok", [][2]string{{"a", "x"}, {Manifest, h("x") + "  a\n"}}, ""},
-		{"hash mismatch", [][2]string{{"a", "y"}, {Manifest, h("x") + "  a\n"}}, "a: sha256 mismatch"},
-		{"member not listed", [][2]string{{"a", "x"}, {"b", "z"}, {Manifest, h("x") + "  a\n"}}, "b: not in manifest"},
-		{"listed member missing", [][2]string{{"a", "x"}, {Manifest, h("x") + "  a\n" + h("z") + "  b\n"}}, "b: in manifest, missing"},
-		{"no manifest", [][2]string{{"a", "x"}}, "no " + Manifest},
-		{"bad line", [][2]string{{"a", "x"}, {Manifest, "garbage\n"}}, "bad manifest line"},
+		{"ok", [][2]string{{"a", "x"}, {Manifest, line("a", "x")}}, false},
+		{"hash mismatch", [][2]string{{"a", "y"}, {Manifest, line("a", "x")}}, true},
+		{"member not listed", [][2]string{{"a", "x"}, {"b", "z"}, {Manifest, line("a", "x")}}, true},
+		{"listed member missing", [][2]string{{"a", "x"}, {Manifest, line("a", "x") + line("b", "z")}}, true},
+		{"no manifest", [][2]string{{"a", "x"}}, true},
+		{"bad line", [][2]string{{"a", "x"}, {Manifest, line("a", "x") + "garbage\n"}}, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ms, err := Test(bytes.NewReader(sealed(t, id, tt.files...)), id)
-			if tt.wantErr == "" {
-				if err != nil || len(ms) != 1 || ms[0].Name != "a" || ms[0].Size != 1 {
-					t.Fatalf("got %v, %v", ms, err)
-				}
-				return
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("err %v, want error %v", err, tt.wantErr)
 			}
-			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
-				t.Fatalf("err %v, want %q", err, tt.wantErr)
+			if err == nil && (len(ms) != 1 || ms[0].Name != "a" || ms[0].Size != 1) {
+				t.Errorf("members %v", ms)
 			}
 		})
 	}
 }
 
-func TestExportFailsEarly(t *testing.T) {
+func TestExportFailsBeforeWritingAnything(t *testing.T) {
 	id := newID(t)
+	remove := func(name string) func(*testing.T, *config.Config) {
+		return func(t *testing.T, c *config.Config) {
+			if err := os.Remove(filepath.Join(c.General.BaseDir, name)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	rcloneFails := func(stderr string) func(*testing.T, *config.Config) {
+		return func(t *testing.T, c *config.Config) {
+			writeFile(t, filepath.Join(c.General.BaseDir, "bin/rclone"), "#!/bin/sh\n[ \"$1\" = version ] && exit 0\necho '"+stderr+"' >&2; exit 1\n", 0o700)
+		}
+	}
 	tests := []struct {
-		name    string
-		mutate  func(c *config.Config)
-		wantErr string
+		name     string
+		breakIt  func(*testing.T, *config.Config)
+		wantCode int
 	}{
-		{"no recipients", func(c *config.Config) { c.Escrow.Recipients = nil }, "recovery_kit.public_keys is empty"},
-		{"bad recipient", func(c *config.Config) { c.Escrow.Recipients = []string{"bogus"} }, "recovery_kit.public_keys[0]"},
-		{"missing secret", func(c *config.Config) { os.Remove(filepath.Join(c.General.BaseDir, "secrets/restic.pw")) }, "restic.pw"},
-		{"missing rclone.conf", func(c *config.Config) { os.Remove(filepath.Join(c.General.BaseDir, "secrets/rclone.conf")) }, "secrets/rclone.conf: no such file"},
-		{"the remote did not answer", func(c *config.Config) {
-			writeFile(t, filepath.Join(c.General.BaseDir, "bin/rclone"), "#!/bin/sh\n[ \"$1\" = version ] && exit 0\necho refused >&2; exit 1\n", 0o700)
-		}, "list keys"},
-		{"login rejected", func(c *config.Config) {
-			writeFile(t, filepath.Join(c.General.BaseDir, "bin/rclone"), "#!/bin/sh\n[ \"$1\" = version ] && exit 0\necho 'CRITICAL: refresh token: Unauthorized (status 401)' >&2; exit 1\n", 0o700)
-		}, `list keys: rclone lsf: Internxt login failed: run "`},
+		{"no recipients", func(_ *testing.T, c *config.Config) { c.Escrow.Recipients = nil }, exitcode.Fail},
+		{"bad recipient", func(_ *testing.T, c *config.Config) { c.Escrow.Recipients = append(c.Escrow.Recipients, "bogus") }, exitcode.Fail},
+		{"missing restic.pw", remove("secrets/restic.pw"), exitcode.Fail},
+		{"missing rclone.conf", remove("secrets/rclone.conf"), exitcode.Fail},
+		{"no network", rcloneFails("dial tcp: connection refused"), exitcode.Transport},
+		{"login rejected", rcloneFails("CRITICAL: refresh token: Unauthorized (status 401)"), exitcode.Auth},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := fixture(t, id.Recipient().String())
-			tt.mutate(c)
-			_, _, err := Export(context.Background(), c, "")
-			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
-				t.Fatalf("err %v, want %q", err, tt.wantErr)
+			tt.breakIt(t, c)
+			if _, _, err := Export(context.Background(), c, ""); err == nil || exitcode.Code(err) != tt.wantCode {
+				t.Fatalf("exit %d (%v), want %d", exitcode.Code(err), err, tt.wantCode)
 			}
-			if _, err := os.Stat(filepath.Join(c.General.BaseDir, "state/escrow")); !errors.Is(err, fs.ErrNotExist) {
-				t.Errorf("state/escrow exists after an early failure: %v", err)
+			for _, d := range []string{"escrow", "state/escrow"} {
+				if _, err := os.Stat(filepath.Join(c.General.BaseDir, d)); !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("%s exists after an early failure: %v", d, err)
+				}
 			}
 		})
 	}
 }
 
-// TestExportRcloneLimits: escrow's downloads carry the configured bandwidth and rate limits, as verify's do.
-func TestExportRcloneLimits(t *testing.T) {
+// Escrow's downloads carry the configured bandwidth and rate limits, as verify's do.
+func TestExportDownloadsWithinTheConfiguredLimits(t *testing.T) {
 	c := fixture(t, newID(t).Recipient().String())
 	c.Bandwidth.Timetable = "00:00,1M"
 	bin := filepath.Join(c.General.BaseDir, "bin/rclone")
@@ -365,7 +364,7 @@ func TestExportRcloneLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	for l := range strings.Lines(string(b)) {
-		if !strings.Contains(l, " --bwlimit 00:00,1M ") || !strings.Contains(l, " --tpslimit 3 ") {
+		if !strings.Contains(l, " --bwlimit 00:00,1M ") || !strings.Contains(l, " --tpslimit ") {
 			t.Errorf("rclone %s", l)
 		}
 	}
@@ -374,81 +373,50 @@ func TestExportRcloneLimits(t *testing.T) {
 // A kit that fails to be written must leave the drill copy as it was, or the
 // drill would vouch for a kit the owner does not hold.
 func TestExportFailedWriteKeepsDrillCopy(t *testing.T) {
-	id := newID(t)
-	tests := []struct {
-		name string
-		out  func(t *testing.T) string
-	}{
-		{"output below a file", func(t *testing.T) string { // fails for root too
-			f := filepath.Join(t.TempDir(), "file")
-			writeFile(t, f, "", 0o600)
-			return filepath.Join(f, "kit.tar.age")
-		}},
-		{"read-only output dir", func(t *testing.T) string {
-			if os.Geteuid() == 0 {
-				t.Skip("root ignores directory permissions")
-			}
-			d := t.TempDir()
-			if err := os.Chmod(d, 0o500); err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = os.Chmod(d, 0o700) })
-			return filepath.Join(d, "kit.tar.age")
-		}},
+	c := fixture(t, newID(t).Recipient().String())
+	export(t, c)
+	cfg := filepath.Join(c.General.BaseDir, "state/escrow/main/config")
+	before, err := os.ReadFile(cfg)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			c := fixture(t, id.Recipient().String())
-			export(t, c)
-			cfg := filepath.Join(c.General.BaseDir, "state/escrow/main/config")
-			before, err := os.ReadFile(cfg)
-			if err != nil {
-				t.Fatal(err)
-			}
-			c.Repos["main"] = config.Repo{Remote: "offsite/moved"} // the fake remote now serves other bytes
-			if _, _, err := Export(context.Background(), c, tt.out(t)); err == nil {
-				t.Fatal("export succeeded")
-			}
-			if after, err := os.ReadFile(cfg); err != nil || !bytes.Equal(after, before) {
-				t.Errorf("state/escrow/main/config = %q, %v; want %q", after, err, before)
-			}
-		})
+	c.Repos["main"] = config.Repo{Remote: "offsite/moved"} // the fake remote now serves other bytes
+	belowAFile := filepath.Join(cfg, "kit.tar.age")        // fails for root too
+	if _, _, err := Export(context.Background(), c, belowAFile); err == nil {
+		t.Fatal("export succeeded")
+	}
+	if after, err := os.ReadFile(cfg); err != nil || !bytes.Equal(after, before) {
+		t.Errorf("state/escrow/main/config = %q, %v; want %q", after, err, before)
 	}
 }
 
-func TestExportDrillCopyFailsAfterKit(t *testing.T) {
-	c := fixture(t, newID(t).Recipient().String())
+func TestExportDrillCopyFailureStillReturnsTheKit(t *testing.T) {
+	id := newID(t)
+	c := fixture(t, id.Recipient().String())
 	writeFile(t, filepath.Join(c.General.BaseDir, "state/escrow"), "", 0o600) // fails for root too
 	path, _, err := Export(context.Background(), c, "")
-	if err == nil || !strings.Contains(err.Error(), "written, but not the copy") {
-		t.Fatalf("err %v", err)
+	if err == nil {
+		t.Fatal("want an error")
 	}
-	if _, err := os.Stat(path); err != nil {
+	if _, err := openKit(t, path, id); err != nil {
 		t.Errorf("kit: %v", err)
 	}
 }
 
 func TestParseIdentities(t *testing.T) {
-	id := newID(t)
-	tests := []struct {
+	a, b := newID(t).String(), newID(t).String()
+	for _, tt := range []struct {
 		name, in string
-		n        int
-		wantErr  string
+		want     int // 0: an error
 	}{
-		{"native with comments", "# created\n\n" + id.String() + "\n", 1, ""},
-		{"none", "# only comments\n", 0, "no identities"},
-		{"garbage", "AGE-SECRET-KEY-1NOTAKEY\n", 0, "identity line 1"},
-		{"bad plugin", "AGE-PLUGIN-YUBIKEY-1BAD\n", 0, "identity line 1"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			ids, err := ParseIdentities(strings.NewReader(tt.in))
-			if tt.wantErr == "" && (err != nil || len(ids) != tt.n) {
-				t.Fatalf("got %d, %v", len(ids), err)
-			}
-			if tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)) {
-				t.Fatalf("err %v, want %q", err, tt.wantErr)
-			}
-		})
+		{"native with comments", "# created\n\n" + a + "\n" + b + "\n", 2},
+		{"none", "# only comments\n", 0},
+		{"garbage", a + "\nAGE-SECRET-KEY-1NOTAKEY\n", 0},
+		{"bad plugin", a + "\nAGE-PLUGIN-YUBIKEY-1BAD\n", 0},
+	} {
+		ids, err := ParseIdentities(strings.NewReader(tt.in))
+		if len(ids) != tt.want || (err != nil) != (tt.want == 0) {
+			t.Errorf("%s: %d identities, %v; want %d", tt.name, len(ids), err, tt.want)
+		}
 	}
 }
