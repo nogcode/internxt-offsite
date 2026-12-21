@@ -32,7 +32,7 @@ mutation:
 	bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --tmpfs "$(HOME)/.config" --unshare-net --die-with-parent \
 		--bind "$(MUTATION_TMP)" "$(MUTATION_TMP)" --bind "$$(go env GOCACHE)" "$$(go env GOCACHE)" \
 		env -u GOTMPDIR TMPDIR="$(MUTATION_TMP)" XDG_CACHE_HOME="$(MUTATION_TMP)" GOCACHE="$$(go env GOCACHE)" PATH="$$(go env GOROOT)/bin:$(PATH)" \
-		.tools/bin/gremlins unleash --cross-package --schemata --retry-timed-out --output-statuses lc $(or $(PKG),--diff origin/main)
+		.tools/bin/gremlins unleash --cross-package --schemata --retry-timed-out --test-memory-limit 2G --output-statuses lc $(or $(PKG),--diff origin/main)
 
 lint:
 	go run $(GOLANGCI_LINT) run
