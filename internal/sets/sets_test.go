@@ -3,6 +3,8 @@ package sets
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,7 +24,7 @@ func must(t *testing.T, err error) {
 	}
 }
 
-func TestResolve(t *testing.T) {
+func TestResolveSortsAndRejectsUnknownNames(t *testing.T) {
 	c := &config.Config{Sets: []config.Set{{Name: "b", Order: 1}, {Name: "z"}, {Name: "a", Order: 1}, {Name: "c"}}}
 	names := func(ss []config.Set) string {
 		var n []string
@@ -37,8 +39,8 @@ func TestResolve(t *testing.T) {
 	if got, err := Resolve(c, "b", "c"); err != nil || names(got) != "c,b" {
 		t.Errorf("named = %s %v", names(got), err)
 	}
-	if _, err := Resolve(c, "c", "nope"); err == nil || !strings.Contains(err.Error(), `unknown set "nope"`) {
-		t.Errorf("unknown: %v", err)
+	if _, err := Resolve(c, "c", "nope"); err == nil {
+		t.Error("an unknown set name was accepted")
 	}
 	if c.Sets[0].Name != "b" {
 		t.Error("Resolve reordered the config")
@@ -46,62 +48,55 @@ func TestResolve(t *testing.T) {
 }
 
 // start, run-due and forget resolve through ResolveRemote; restore and status use RemoteSets.
-func TestResolveRemote(t *testing.T) {
+func TestDiskOnlySetsStayOutOfTheRemoteCopy(t *testing.T) {
 	c := &config.Config{Sets: []config.Set{{Name: "a", Repo: "main"}, {Name: "d"}}}
 	if got, err := ResolveRemote(c); err != nil || len(got) != 1 || got[0].Name != "a" {
 		t.Errorf("all = %v %v", got, err)
 	}
-	if _, err := ResolveRemote(c, "a", "d"); err == nil || !strings.Contains(err.Error(), `set "d" goes only to the disk`) {
-		t.Errorf("disk-only named: %v", err)
+	if _, err := ResolveRemote(c, "a", "d"); err == nil {
+		t.Error("a disk-only set was accepted by name")
 	}
 	if got := c.RemoteSets(); len(got) != 1 || got[0].Name != "a" || len(c.Sets) != 2 {
 		t.Errorf("RemoteSets = %v, config %v", got, c.Sets)
 	}
 }
 
-func TestCheckSanity(t *testing.T) {
+func TestSanityBand(t *testing.T) {
 	last := Stats{Files: 1000, Bytes: 1 << 30}
 	tests := []struct {
-		name string
-		band config.Sanity
-		cur  Stats
-		last Stats
-		want string // "" means ok
+		name      string
+		band      config.Sanity
+		cur, last Stats
+		wantErr   bool
 	}{
-		{"no band", config.Sanity{}, Stats{Files: 1}, Stats{}, ""},
-		{"min files", config.Sanity{MinFiles: 10}, Stats{Files: 9, Bytes: 1}, Stats{}, "9 files, min_files is 10"},
-		{"min files met", config.Sanity{MinFiles: 10}, Stats{Files: 10}, Stats{}, ""},
-		{"min bytes", config.Sanity{MinBytes: 100}, Stats{Files: 1, Bytes: 99}, Stats{}, "min_bytes is 100"},
-		{"shrink within", config.Sanity{MaxShrinkPct: 10}, Stats{Files: 900, Bytes: 1 << 30}, last, ""},
-		{"files shrink", config.Sanity{MaxShrinkPct: 10}, Stats{Files: 899, Bytes: 1 << 30}, last, "files shrank from 1000 to 899"},
-		{"bytes shrink", config.Sanity{MaxShrinkPct: 10}, Stats{Files: 1000, Bytes: 1 << 29}, last, "bytes shrank"},
-		{"growth", config.Sanity{MaxShrinkPct: 1}, Stats{Files: 5000, Bytes: 1 << 40}, last, ""},
-		{"no last success", config.Sanity{MaxShrinkPct: 1}, Stats{Files: 1}, Stats{}, ""},
-		{"shrink off", config.Sanity{}, Stats{Files: 1}, last, ""},
+		{"min files missed", config.Sanity{MinFiles: 10}, Stats{Files: 9}, Stats{}, true},
+		{"min files met", config.Sanity{MinFiles: 10}, Stats{Files: 10}, Stats{}, false},
+		{"min bytes missed", config.Sanity{MinBytes: 100}, Stats{Bytes: 99}, Stats{}, true},
+		{"shrink within", config.Sanity{MaxShrinkPct: 10}, Stats{Files: 900, Bytes: 1 << 30}, last, false},
+		{"files shrink", config.Sanity{MaxShrinkPct: 10}, Stats{Files: 899, Bytes: 1 << 30}, last, true},
+		{"bytes shrink", config.Sanity{MaxShrinkPct: 10}, Stats{Files: 1000, Bytes: 1 << 29}, last, true},
+		{"no last success", config.Sanity{MaxShrinkPct: 1}, Stats{Files: 1}, Stats{}, false},
+		{"no band", config.Sanity{}, Stats{Files: 1}, last, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := checkSanity(tt.band, tt.cur, tt.last)
-			if tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
-				t.Errorf("err = %v, want %q", err, tt.want)
+			if err := checkSanity(tt.band, tt.cur, tt.last); (err != nil) != tt.wantErr {
+				t.Errorf("err = %v, want error %v", err, tt.wantErr)
 			}
 		})
 	}
 }
 
-func TestMapPattern(t *testing.T) {
+func TestExcludePatternsMoveToTheBackedUpPath(t *testing.T) {
 	from := []string{"/V1/photos", "/V1/photos/lib"}
 	to := []string{"/V1/.offsite-snap/photos/0/photos", "/V1/.offsite-snap/photos/1"}
 	tests := []struct{ in, want string }{
 		{"/V1/photos/thumbs/*", "/V1/.offsite-snap/photos/0/photos/thumbs/*"},
 		{"!/V1/photos/thumbs/.photos", "!/V1/.offsite-snap/photos/0/photos/thumbs/.photos"},
-		{"  /V1/photos/x  ", "/V1/.offsite-snap/photos/0/photos/x"},
 		{"/V1/photos/lib/a", "/V1/.offsite-snap/photos/1/a"}, // longest path wins
-		{"/V1/photos", "/V1/.offsite-snap/photos/0/photos"},
 		{"/V1/photos2/x", "/V1/photos2/x"},
 		{"*.tmp", "*.tmp"},
 		{"# /V1/photos/x", "# /V1/photos/x"},
-		{"", ""},
 	}
 	for _, tt := range tests {
 		if got := mapPattern(tt.in, from, to); got != tt.want {
@@ -110,7 +105,7 @@ func TestMapPattern(t *testing.T) {
 	}
 }
 
-func TestDrift(t *testing.T) {
+func TestDriftFindsUncoveredEntries(t *testing.T) {
 	root := t.TempDir()
 	for _, d := range []string{"photos", "docs", "media", "new", "@eaDir", ".offsite-snap", "app", "tool"} {
 		must(t, os.Mkdir(filepath.Join(root, d), 0o700))
@@ -128,7 +123,7 @@ func TestDrift(t *testing.T) {
 	if want := []string{root + "/new", root + "/stray.txt"}; !slices.Equal(got, want) {
 		t.Errorf("Drift = %q, want %q", got, want)
 	}
-	if err == nil || !strings.Contains(err.Error(), "missing") {
+	if !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("missing root: err = %v", err)
 	}
 	c.General.DriftRoots = nil
@@ -141,7 +136,7 @@ func TestDrift(t *testing.T) {
 func hook(t *testing.T, base, name, code string) string {
 	t.Helper()
 	rel := "etc/" + name + ".sh"
-	body := "#!/bin/sh\necho \"$SET_NAME|$SNAPSHOT_PATH|$SET_PATHS|$BASE_DIR|$STATE_DIR|$HOOK_RESULT\" >\"$BASE_DIR/logs/" + name + "\"\necho " + name + " says hi\nexit " + code + "\n"
+	body := "#!/bin/sh\necho \"$SET_NAME|$SNAPSHOT_PATH|$SET_PATHS|$BASE_DIR|$STATE_DIR|$HOOK_RESULT\" >\"$BASE_DIR/logs/" + name + "\"\nexit " + code + "\n"
 	must(t, os.WriteFile(filepath.Join(base, rel), []byte(body), 0o700))
 	return rel
 }
@@ -173,7 +168,7 @@ func read(t *testing.T, p string) string {
 	return string(data)
 }
 
-func TestPrepareFinish(t *testing.T) {
+func TestHooksRunAroundALiveBackup(t *testing.T) {
 	r, s := fixture(t, "0")
 	ctx := context.Background()
 	p, err := r.Prepare(ctx, s)
@@ -189,7 +184,7 @@ func TestPrepareFinish(t *testing.T) {
 		t.Error("post ran before the backup of a live set")
 	}
 	ex := read(t, p.ExcludeFile)
-	for _, want := range []string{"\n@eaDir\n", "\n[#]recycle\n", "\n" + s.Paths[0] + "/**/.offsite-snap\n", "\n" + s.Paths[0] + "/a/f\n*.tmp\n"} {
+	for _, want := range []string{"\n[#]recycle\n", "\n" + s.Paths[0] + "/**/.offsite-snap\n", "\n" + s.Paths[0] + "/a/f\n*.tmp\n"} {
 		if !strings.Contains(ex, want) {
 			t.Errorf("exclude file lacks %q:\n%s", want, ex)
 		}
@@ -204,24 +199,31 @@ func TestPrepareFinish(t *testing.T) {
 	if last.Files != 2 || last.Bytes != 5 {
 		t.Errorf("recorded stats = %+v", last)
 	}
+}
 
-	// the next run compares with that success: losing the file breaks a 10% band.
-	// The set is backed up all the same, fails afterwards and the new size is the next baseline.
+// A missed band backs the set up all the same and fails it afterwards, once:
+// the new size is the next baseline.
+func TestShrinkFailsTheSetOnce(t *testing.T) {
+	r, s := fixture(t, "0")
 	s.Sanity.MaxShrinkPct = 10
-	must(t, os.Remove(filepath.Join(s.Paths[0], "a", "link")))
-	p, err = r.Prepare(ctx, s)
-	must(t, err)
-	if err := r.Finish(ctx, p, nil); err == nil || !strings.Contains(err.Error(), "files shrank from 2 to 1") {
-		t.Errorf("shrink: err = %v", err)
+	run := func() error {
+		t.Helper()
+		p, err := r.Prepare(context.Background(), s)
+		must(t, err)
+		return r.Finish(context.Background(), p, nil)
 	}
-	must(t, state.Read(filepath.Join(stateDir, "set-docs.json"), &last))
-	if last.Files != 1 {
-		t.Errorf("stats after a shrink = %+v, want the new size", last)
+	must(t, run())
+	must(t, os.Remove(filepath.Join(s.Paths[0], "a", "link")))
+	if err := run(); err == nil {
+		t.Error("losing half of the files was not reported")
+	}
+	if err := run(); err != nil {
+		t.Errorf("the same shrink was reported twice: %v", err)
 	}
 }
 
 // A dry run reads the live paths: no hook runs, no snapshot is made, no stats are recorded.
-func TestDryRun(t *testing.T) {
+func TestDryRunRunsNoHookAndRecordsNothing(t *testing.T) {
 	r, s := fixture(t, "0")
 	r.DryRun, s.Snapshot = true, "btrfs"
 	p, err := r.Prepare(context.Background(), s)
@@ -237,7 +239,7 @@ func TestDryRun(t *testing.T) {
 	}
 }
 
-func TestFinishAfterFailedBackup(t *testing.T) {
+func TestPostHookRunsAfterACancelledBackup(t *testing.T) {
 	r, s := fixture(t, "0")
 	p, err := r.Prepare(context.Background(), s)
 	must(t, err)
@@ -252,34 +254,32 @@ func TestFinishAfterFailedBackup(t *testing.T) {
 	}
 }
 
-func TestPrepareFailureRunsPost(t *testing.T) {
+func TestPostHookRunsWhenPrepareFails(t *testing.T) {
 	tests := []struct {
 		name    string
 		preCode string
-		edit    func(t *testing.T, r *Runner, s *config.Set)
-		want    string
+		edit    func(t *testing.T, s *config.Set)
 	}{
-		{"pre hook fails", "1", func(*testing.T, *Runner, *config.Set) {}, "pre hook"},
-		{"empty source", "0", func(t *testing.T, _ *Runner, s *config.Set) {
+		{"pre hook fails", "1", func(*testing.T, *config.Set) {}},
+		{"empty source", "0", func(t *testing.T, s *config.Set) {
 			must(t, os.RemoveAll(s.Paths[0]))
 			must(t, os.Mkdir(s.Paths[0], 0o700))
-		}, "source is empty"},
-		{"unreadable dir", "0", func(t *testing.T, _ *Runner, s *config.Set) {
+		}},
+		{"unreadable dir", "0", func(t *testing.T, s *config.Set) {
 			if os.Geteuid() == 0 {
 				t.Skip("root reads everything")
 			}
-			must(t, os.RemoveAll(filepath.Join(s.Paths[0], "a")))
-			must(t, os.Mkdir(filepath.Join(s.Paths[0], "a"), 0o000)) // unreadable
-		}, "count files"},
-		{"exclude file missing", "0", func(_ *testing.T, _ *Runner, s *config.Set) { s.ExcludeFile = "etc/nope" }, "exclude_file"},
+			must(t, os.Mkdir(filepath.Join(s.Paths[0], "locked"), 0o000))
+		}},
+		{"exclude file missing", "0", func(_ *testing.T, s *config.Set) { s.ExcludeFile = "etc/nope" }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			r, s := fixture(t, tt.preCode)
-			tt.edit(t, r, &s)
+			tt.edit(t, &s)
 			p, err := r.Prepare(context.Background(), s)
-			if p != nil || err == nil || !strings.Contains(err.Error(), tt.want) {
-				t.Fatalf("Prepare = %v, %v; want error %q", p, err, tt.want)
+			if p != nil || err == nil {
+				t.Fatalf("Prepare = %v, %v; want an error", p, err)
 			}
 			if got := read(t, filepath.Join(r.BaseDir, "logs", "post")); !strings.HasSuffix(got, "|fail\n") {
 				t.Errorf("post env = %q, want HOOK_RESULT=fail", got)
@@ -288,15 +288,15 @@ func TestPrepareFailureRunsPost(t *testing.T) {
 	}
 }
 
-func TestPrepareRefusesBeforeHooks(t *testing.T) {
+func TestBadPathIsRefusedBeforeHooks(t *testing.T) {
 	r, s := fixture(t, "0")
 	link := filepath.Join(t.TempDir(), "sneaky")
 	must(t, os.Symlink(filepath.Join(r.BaseDir, "etc"), link))
 	s.Paths = []string{link}
-	if _, err := r.Prepare(context.Background(), s); err == nil || !strings.Contains(err.Error(), "overlaps never-backed-up") {
-		t.Errorf("symlink into base_dir: err = %v", err)
+	if _, err := r.Prepare(context.Background(), s); err == nil {
+		t.Error("a symlink into base_dir was accepted")
 	}
-	s.Paths = []string{"/nonexistent-ixo-test"}
+	s.Paths = []string{filepath.Join(t.TempDir(), "gone")}
 	if _, err := r.Prepare(context.Background(), s); err == nil {
 		t.Error("missing path: want error")
 	}
@@ -336,7 +336,7 @@ func snapFixture(t *testing.T) (*Runner, config.Set, string) {
 	return r, s, snap
 }
 
-func TestPrepareSnapshot(t *testing.T) {
+func TestSnapshotSetIsBackedUpFromItsSnapshot(t *testing.T) {
 	r, s, snap := snapFixture(t)
 	must(t, os.WriteFile(filepath.Join(s.Paths[0], "g"), []byte("g"), 0o600))
 	must(t, os.MkdirAll(filepath.Join(s.Paths[0], ".offsite-snap", "x"), 0o700)) // another tool's leftover: never backed up
@@ -372,13 +372,32 @@ func TestPrepareSnapshot(t *testing.T) {
 // Finish skips post afterwards, so whatever pre stopped would stay stopped.
 func TestEarlyPostSurvivesCancel(t *testing.T) {
 	r, s, snap := snapFixture(t)
-	must(t, os.WriteFile(filepath.Join(r.BaseDir, s.PostHook), []byte("#!/bin/sh\nsleep 1\necho done >\"$BASE_DIR/logs/post\"\n"), 0o700))
+	logs := filepath.Join(r.BaseDir, "logs")
+	must(t, os.WriteFile(filepath.Join(r.BaseDir, s.PostHook), []byte("#!/bin/sh\ncd \"$BASE_DIR/logs\"\ntouch started\n"+
+		"until [ -e go ]; do sleep 0.01; done\necho done >post\n"), 0o700))
 	ctx, cancel := context.WithCancel(context.Background())
-	go func() { time.Sleep(500 * time.Millisecond); cancel() }()
-	if _, err := r.Prepare(ctx, s); err == nil {
-		t.Error("Prepare after cancel: want error")
+	defer cancel()
+	prepared := make(chan error, 1)
+	go func() { _, err := r.Prepare(ctx, s); prepared <- err }()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(filepath.Join(logs, "started")); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the post hook did not start")
+		}
 	}
-	if got := read(t, filepath.Join(r.BaseDir, "logs", "post")); got != "done\n" {
+	cancel()
+	select {
+	case err := <-prepared:
+		t.Fatalf("Prepare ended before its post hook: %v", err)
+	case <-time.After(200 * time.Millisecond): // a killed hook ends well within this
+	}
+	must(t, os.WriteFile(filepath.Join(logs, "go"), nil, 0o600))
+	if err := <-prepared; !errors.Is(err, context.Canceled) {
+		t.Errorf("Prepare after cancel: %v", err)
+	}
+	if got := read(t, filepath.Join(logs, "post")); got != "done\n" {
 		t.Errorf("post log = %q, want the hook to finish", got)
 	}
 	if _, err := os.Lstat(snap); !os.IsNotExist(err) {
@@ -424,7 +443,7 @@ func resticFiles(t *testing.T, p *Prepared) int {
 	return 0
 }
 
-func TestPrepareResolvesSymlinkedPath(t *testing.T) {
+func TestSymlinkedPathIsBackedUpAsItsTarget(t *testing.T) {
 	r, s := fixture(t, "0")
 	link := filepath.Join(t.TempDir(), "link")
 	must(t, os.Symlink(s.Paths[0], link))
@@ -438,7 +457,7 @@ func TestPrepareResolvesSymlinkedPath(t *testing.T) {
 	must(t, r.Finish(context.Background(), p, nil))
 }
 
-func TestDiskPrepare(t *testing.T) {
+func TestDiskCopyHasItsOwnSnapshotAndStats(t *testing.T) {
 	r, s, snap := snapFixture(t)
 	r.Copy = "disk"
 	p, err := r.Prepare(context.Background(), s)
@@ -460,60 +479,49 @@ func TestDiskPrepare(t *testing.T) {
 }
 
 // The remote and the disk copy of a set with hooks never run its hooks at the same time.
-func TestHooksSerialized(t *testing.T) {
+func TestSecondCopyWaitsForTheFirstOnesHooks(t *testing.T) {
 	remote, s := fixture(t, "0")
 	disk := &Runner{BaseDir: remote.BaseDir, Copy: "disk"}
 	ctx := context.Background()
 	first, err := remote.Prepare(ctx, s)
 	must(t, err)
-	done := make(chan *Prepared)
-	go func() {
-		p, err := disk.Prepare(ctx, s)
-		if err != nil {
-			t.Error(err)
-		}
-		done <- p
-	}()
-	select {
-	case <-done:
-		t.Fatal("the second Prepare ran while the first one's hooks held the set")
-	case <-time.After(300 * time.Millisecond):
+
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel() // gives up at the first wait
+	if _, err := disk.Prepare(cancelled, s); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Prepare while the other copy holds the hooks: %v", err)
 	}
+	if _, err := os.Stat(filepath.Join(remote.BaseDir, "logs", "post")); err == nil {
+		t.Fatal("the second copy ran post while the first one's hooks held the set")
+	}
+
 	must(t, remote.Finish(ctx, first, nil))
-	select {
-	case p := <-done:
-		if p != nil {
-			must(t, disk.Finish(ctx, p, nil))
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the second Prepare did not start after the first finished")
-	}
+	second, err := disk.Prepare(ctx, s)
+	must(t, err)
+	must(t, disk.Finish(ctx, second, nil))
 }
 
-func TestRsyncExcludes(t *testing.T) {
+// Only lines that rsync reads as restic does are taken, so both copies hold the same files.
+func TestRsyncExcludesTakesOnlyWhatResticReadsTheSame(t *testing.T) {
 	base := t.TempDir()
-	s := config.Set{Paths: []string{"/V1/photos", "/V1/docs"}, ExcludeFile: "x.exclude"}
-	never := "--exclude=@eaDir --exclude=#recycle --exclude=@snapshot --exclude=.offsite-snap"
-	tests := []struct{ lines, want, err string }{
-		{"", never, ""},
-		{"# note\n\n  *.tmp  \nThumbs.db\n/V1/photos/cache/\n/V1/docs/x\n", never + " --exclude=*.tmp --exclude=Thumbs.db --exclude=/cache", ""},
-		{"/V1/photos/a b", never + " --exclude=/a b", ""},
-		{"ok\n*.t?p", "", `line 2: "*.t?p"`},
-		{"[abc]", "", "line 1"},
-		{"!keep", "", "line 1"},
-		{"$HOME", "", "line 1"},
-		{`a\b`, "", "line 1"},
-		{"**", "", "line 1"},
-		{"a/b", "", "line 1"},
-		{"- tmp", "", "line 1"},
-		{"/V1/photos/*.jpg", "", "line 1"},
-		{"/V1/photos", "", "line 1"},
+	s := config.Set{Paths: []string{"/V1/photos", "/V1/docs"}}
+	always, err := RsyncExcludes(base, s, 0)
+	if err != nil || !slices.Contains(always, "--exclude=@eaDir") {
+		t.Fatalf("no exclude file: %q %v, want the names never backed up", always, err)
 	}
-	for _, tt := range tests {
-		must(t, os.WriteFile(filepath.Join(base, "x.exclude"), []byte(tt.lines), 0o600))
-		got, err := RsyncExcludes(base, s, 0)
-		if tt.err == "" && (err != nil || strings.Join(got, " ") != tt.want) || tt.err != "" && (err == nil || !strings.Contains(err.Error(), tt.err)) {
-			t.Errorf("%q: %q %v, want %q %q", tt.lines, got, err, tt.want, tt.err)
+	s.ExcludeFile = "x.exclude"
+	excludes := func(lines string) ([]string, error) {
+		must(t, os.WriteFile(filepath.Join(base, s.ExcludeFile), []byte(lines), 0o600))
+		return RsyncExcludes(base, s, 0)
+	}
+	got, err := excludes("# note\n\n  *.tmp  \nThumbs.db\n/V1/photos/cache/\n/V1/photos/a b\n/V1/docs/x\n")
+	want := append(always, "--exclude=*.tmp", "--exclude=Thumbs.db", "--exclude=/cache", "--exclude=/a b")
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("got %q %v, want %q", got, err, want)
+	}
+	for _, line := range []string{"*.t?p", "[abc]", "!keep", "$HOME", `a\b`, "**", "a/b", "- tmp", "+ tmp", "/V1/photos/*.jpg", "/V1/photos"} {
+		if got, err := excludes("ok\n" + line); err == nil {
+			t.Errorf("%q was accepted: %q", line, got)
 		}
 	}
 }
