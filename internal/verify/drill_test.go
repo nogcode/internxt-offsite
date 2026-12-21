@@ -22,7 +22,7 @@ func writeFile(t *testing.T, path, data string, mtime time.Time) {
 	}
 }
 
-func TestCompareFile(t *testing.T) {
+func TestCompareFileSkipsFilesChangedSinceTheSnapshot(t *testing.T) {
 	mt := time.Date(2026, 10, 1, 12, 0, 0, 123456789, time.UTC)
 	tests := []struct {
 		name               string
@@ -55,7 +55,7 @@ func TestCompareFile(t *testing.T) {
 	}
 }
 
-func TestSampleFiles(t *testing.T) {
+func TestSampleFilesStaysWithinItsLimits(t *testing.T) {
 	root := t.TempDir()
 	for i := range 30 {
 		writeFile(t, filepath.Join(root, "d", strings.Repeat("x", i+1)), strings.Repeat("y", 10), day0)

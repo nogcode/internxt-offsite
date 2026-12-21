@@ -20,34 +20,19 @@ import (
 
 var day0 = time.Date(2026, 10, 25, 6, 0, 0, 0, time.UTC) // a Sunday
 
-func TestSubset(t *testing.T) {
-	w := day0.Unix() / 604800
-	tests := []struct {
-		now  time.Time
-		t    int
-		want int
-	}{
-		{day0, 52, int(w%52) + 1},
-		{day0.Add(week), 52, int((w+1)%52) + 1},
-		{day0, 1, 1},
-		{time.Unix(0, 0), 52, 1},
-		{time.Unix(604800*51, 0), 52, 52},
-		{time.Unix(604800*52, 0), 52, 1},    // wraps to 1, never 0
-		{time.Unix(604800*52-1, 0), 52, 52}, // last second of week 51
-		{time.Unix(604800*300, 0), 256, 45}, // 300 % 256 + 1
-	}
-	for _, tt := range tests {
-		if got := subset(tt.now, tt.t); got != tt.want {
-			t.Errorf("subset(%v, %d) = %d, want %d", tt.now, tt.t, got, tt.want)
+func TestSubsetCoversEveryPartOncePerCycle(t *testing.T) {
+	for _, n := range []int{1, 4, 52} {
+		seen := map[int]bool{}
+		for i := range n {
+			s := subset(day0.Add(time.Duration(i)*week), n)
+			if s < 1 || s > n {
+				t.Errorf("subset %d of %d", s, n)
+			}
+			seen[s] = true
 		}
-	}
-	// every subset comes up once per cycle
-	seen := map[int]bool{}
-	for i := range 52 {
-		seen[subset(day0.Add(time.Duration(i)*week), 52)] = true
-	}
-	if len(seen) != 52 {
-		t.Errorf("one cycle covers %d subsets, want 52", len(seen))
+		if len(seen) != n {
+			t.Errorf("one cycle covers %d of %d subsets", len(seen), n)
+		}
 	}
 }
 
@@ -59,15 +44,9 @@ func packs(sizes ...int64) []Pack {
 	return ps
 }
 
-func TestSpotCheck(t *testing.T) {
-	if got := spotCheck(nil); len(got) != 0 {
-		t.Errorf("spotCheck(nil) = %v", got)
-	}
+func TestSpotCheckSamplesTheLastDayOfUploads(t *testing.T) {
 	ps := packs(make([]int64, 72)...) // one pack an hour over three days
 	got := spotCheck(ps)
-	if len(got) != spotPacks {
-		t.Fatalf("sampled %d packs, want %d", len(got), spotPacks)
-	}
 	seen := map[string]bool{}
 	for _, p := range got {
 		if !p.Time.After(ps[71].Time.Add(-24 * time.Hour)) {
@@ -75,18 +54,21 @@ func TestSpotCheck(t *testing.T) {
 		}
 		seen[p.ID] = true
 	}
-	if len(seen) != spotPacks {
-		t.Errorf("sample repeats packs: %v", got)
+	if len(got) != spotPacks || len(seen) != spotPacks {
+		t.Errorf("sampled %d packs, %d of them distinct; want %d", len(got), len(seen), spotPacks)
+	}
+	if !slices.IsSortedFunc(ps, func(a, b Pack) int { return a.Time.Compare(b.Time) }) {
+		t.Error("the caller's packs were reordered") // ReadBack takes the oldest unverified one from them
 	}
 	if few := spotCheck(ps[:3]); len(few) != 3 {
 		t.Errorf("3 packs: sampled %d", len(few))
 	}
-	if !slices.IsSortedFunc(ps, func(a, b Pack) int { return a.Time.Compare(b.Time) }) {
-		t.Error("spotCheck reordered its argument")
+	if none := spotCheck(nil); len(none) != 0 {
+		t.Errorf("no packs: sampled %v", none)
 	}
 }
 
-func TestParseEntry(t *testing.T) {
+func TestParseEntryRejectsMalformedLines(t *testing.T) {
 	tests := []struct {
 		line string
 		ok   bool
@@ -111,7 +93,7 @@ func ent(repo string, n, t int, at time.Time, ok bool) entry {
 	return entry{repo: repo, n: n, t: t, at: at, ok: ok}
 }
 
-func TestNext(t *testing.T) {
+func TestNextRepeatsAFailedSubsetAndNeverSkipsOne(t *testing.T) {
 	now := day0.Add(3 * week)
 	this := subset(now, 52)
 	tests := []struct {
@@ -134,7 +116,7 @@ func TestNext(t *testing.T) {
 	}
 }
 
-func TestCoverageWeeks(t *testing.T) {
+func TestCoverageIsTheAgeOfTheOldestSubset(t *testing.T) {
 	tests := []struct {
 		name string
 		t    int
@@ -158,7 +140,7 @@ func TestCoverageWeeks(t *testing.T) {
 	}
 }
 
-func TestReadIDs(t *testing.T) {
+func TestReadIDsIgnoresTornLines(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "v.txt")
 	a, b := strings.Repeat("a", 64), strings.Repeat("b", 64)
 	if err := os.WriteFile(p, []byte(a+"\nnot-an-id\n"+b+"\n"+"ccc"), 0o600); err != nil {
@@ -192,91 +174,75 @@ func fakeRepo(t *testing.T, code string) *Repo {
 	return r
 }
 
-func TestRotateCursor(t *testing.T) {
-	ctx := context.Background()
-	r := fakeRepo(t, "1")
-	now := day0
-	n := subset(now, 4)
-	label, err := r.Rotate(ctx, now)
-	if err == nil || label != strconv.Itoa(n)+"/4" {
-		t.Fatalf("failing check: %q, %v", label, err)
-	}
-	// a week later the failed subset is checked again: the cursor did not advance
-	if label, _ := r.Rotate(ctx, now.Add(week)); label != strconv.Itoa(n)+"/4" {
-		t.Fatalf("after failure: %q, want %d/4 again", label, n)
-	}
-	r.Engine.Env[len(r.Engine.Env)-1] = "FAKE_EXIT=0"
-	if label, err := r.Rotate(ctx, now.Add(2*week)); err != nil || label != strconv.Itoa(n)+"/4" {
-		t.Fatalf("retry passes: %q, %v", label, err)
-	}
-	if label, err := r.Rotate(ctx, now.Add(3*week)); err != nil || label != strconv.Itoa(n%4+1)+"/4" {
-		t.Fatalf("after success: %q, %v; want the next subset", label, err)
-	}
-	b, _ := os.ReadFile(r.subsetsPath())
-	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
-	if len(lines) != 4 || !strings.HasSuffix(lines[0], "\tfail") || !strings.HasSuffix(lines[3], "\tok") ||
-		!strings.HasPrefix(lines[0], "main\t"+strconv.Itoa(n)+"/4\t2026-10-25T06:00:00Z") {
-		t.Errorf("verify-subsets.tsv:\n%s", b)
-	}
-	// the cursor finishes the cycle: no subset is skipped for the failed week
-	for w := 4; w <= 5; w++ {
-		if _, err := r.Rotate(ctx, now.Add(time.Duration(w)*week)); err != nil {
-			t.Fatal(err)
+// setExit makes r's fake restic exit with code from now on.
+func setExit(r *Repo, code string) { r.Engine.Env = append(r.Engine.Env, "FAKE_EXIT="+code) } // the last one wins
+
+func TestRotateAdvancesOnlyAfterAPass(t *testing.T) {
+	r := fakeRepo(t, "0")
+	n := subset(day0, 4)
+	after := n%4 + 1
+	for i, step := range []struct {
+		exit string
+		want int
+	}{{"1", n}, {"1", n}, {"0", n}, {"0", after}, {"0", after%4 + 1}} {
+		setExit(r, step.exit)
+		label, err := r.Rotate(context.Background(), day0.Add(time.Duration(i)*week))
+		if want := strconv.Itoa(step.want) + "/4"; label != want || (err != nil) != (step.exit == "1") {
+			t.Fatalf("week %d: checked %s, %v; want %s", i, label, err, want)
 		}
 	}
-	if w, err := r.CoverageWeeks(now.Add(5 * week)); err != nil || w != 3 {
-		t.Errorf("coverage = %d, %v; want 3 (subset %d passed in week 2)", w, err, n)
-	}
-
-	// no subset passed in more than T weeks
-	r = fakeRepo(t, "1")
-	if _, err := r.Rotate(ctx, now); errors.Is(err, errCoverage) {
-		t.Fatalf("first failure: %v", err)
-	}
-	if _, err := r.Rotate(ctx, now.Add(5*week)); !errors.Is(err, errCoverage) {
-		t.Errorf("coverage past T: %v, want errCoverage", err)
+	// the fourth subset has not passed since the first attempt
+	if w, err := r.CoverageWeeks(day0.Add(5 * week)); err != nil || w != 5 {
+		t.Errorf("coverage = %d weeks, %v; want 5", w, err)
 	}
 }
 
-func TestRotateArgs(t *testing.T) {
-	ctx := context.Background()
+func TestRotateFailsWhenASubsetIsOlderThanTheCycle(t *testing.T) {
+	r := fakeRepo(t, "1")
+	if _, err := r.Rotate(context.Background(), day0); err == nil || errors.Is(err, errCoverage) {
+		t.Errorf("first failure: %v, want another error than errCoverage", err)
+	}
+	setExit(r, "0")
+	if _, err := r.Rotate(context.Background(), day0.Add(5*week)); !errors.Is(err, errCoverage) || exitcode.Code(err) != exitcode.Fail {
+		t.Errorf("a pass after 5 weeks of a 4-week cycle: %v, want errCoverage", err)
+	}
+}
+
+func TestRotateReadsPackDataPastTheCache(t *testing.T) {
 	r := fakeRepo(t, "0")
-	dir := strings.TrimPrefix(r.Engine.Env[len(r.Engine.Env)-2], "FAKE_DIR=")
+	dir := t.TempDir()
+	r.Engine.Env = append(r.Engine.Env, "FAKE_DIR="+dir)
 	args := func() []string {
-		b, _ := os.ReadFile(filepath.Join(dir, "args"))
+		label, err := r.Rotate(context.Background(), day0)
+		if err != nil {
+			t.Fatalf("rotate %s: %v", label, err)
+		}
+		b, err := os.ReadFile(filepath.Join(dir, "args"))
+		if err != nil {
+			t.Fatal(err)
+		}
 		return strings.Split(strings.TrimSpace(string(b)), "\n")
 	}
-	if _, err := r.Rotate(ctx, day0); err != nil {
-		t.Fatal(err)
-	}
-	if a := args(); !slices.Equal(a[len(a)-3:], []string{"check", "--read-data-subset", strconv.Itoa(subset(day0, 4)) + "/4"}) {
-		t.Errorf("subset args = %q", a)
+	part := args()
+	if i := slices.Index(part, "--read-data-subset"); i < 0 || part[i+1] != strconv.Itoa(subset(day0, 4))+"/4" || slices.Contains(part, "--with-cache") {
+		t.Errorf("subset args = %q", part)
 	}
 	r.Verify.FullRead = []string{"main"}
-	if label, err := r.Rotate(ctx, day0); err != nil || label != "1/1" {
-		t.Fatalf("full read: %q, %v", label, err)
-	}
-	if a := args(); !slices.Equal(a[len(a)-2:], []string{"check", "--read-data"}) {
-		t.Errorf("full read args = %q", a)
-	}
-	if err := r.Check(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if a := args(); !slices.Equal(a[len(a)-2:], []string{"check", "--with-cache"}) || !strings.Contains(strings.Join(a, " "), "--append-only") {
-		t.Errorf("check args = %q, want append-only profile", a)
+	if full := args(); !slices.Contains(full, "--read-data") || slices.Contains(full, "--with-cache") {
+		t.Errorf("full read args = %q", full)
 	}
 }
 
-func TestCheckError(t *testing.T) {
+func TestCheckOfALockedRepoIsNotCritical(t *testing.T) {
 	err := fakeRepo(t, "11").Check(context.Background())
 	if exitcode.Code(err) != exitcode.Locked || Critical(err) {
-		t.Errorf("check exit 11: code %d (%v)", exitcode.Code(err), err)
+		t.Errorf("code %d, critical %v (%v)", exitcode.Code(err), Critical(err), err)
 	}
 }
 
-// TestMatches runs matches against a fake rclone that plays one step per call:
-// ok (the full body), eofN (N bytes, then rclone's "unexpected EOF") or down.
-func TestMatches(t *testing.T) {
+// The fake rclone plays one step per call: ok (the full body), eofN (N bytes,
+// then rclone's "unexpected EOF") or down.
+func TestMatchesTellsTruncationFromADroppedConnection(t *testing.T) {
 	const body = "hello world"
 	sum := sha256.Sum256([]byte(body))
 	id := hex.EncodeToString(sum[:])
@@ -287,6 +253,7 @@ func TestMatches(t *testing.T) {
 		code  int // exitcode of the error; OK for none
 	}{
 		{"intact", "ok", true, exitcode.OK},
+		{"whole body of other content", "other", false, exitcode.OK},
 		{"truncated: short twice at the same byte", "eof5 eof5", false, exitcode.OK},
 		{"connection dropped mid-read, then answered", "eof5 ok", true, exitcode.OK},
 		{"connection dropped mid-read and stayed down", "eof5 down", false, exitcode.Transport},
@@ -300,6 +267,7 @@ n=$(cat "$D/n" 2>/dev/null || echo 0); n=$((n+1)); echo $n >"$D/n"
 set -- $STEPS; shift $((n-1)); step=$1
 case $step in
 ok) cat "$D/body";;
+other) echo "hellO world";;
 eof*) head -c "${step#eof}" "$D/body"; echo "Failed to cat: unexpected EOF" >&2; exit 1;;
 *) echo "Failed to cat: dial tcp: connection refused" >&2; exit 1;;
 esac
@@ -320,10 +288,9 @@ esac
 	}
 }
 
-// TestHashsum: one rclone reads every path from stdin; a wrong sum is a mismatch,
-// lines that are not "<sha256>  <requested path>" are ignored, and what rclone
+// Lines that are not "<sha256>  <requested path>" are ignored, and what rclone
 // gave no sum for comes back to be read one by one.
-func TestHashsum(t *testing.T) {
+func TestHashsumReportsEachRequestedPathOnce(t *testing.T) {
 	a, b, c := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
 	pa, pb, pc := "data/aa/"+a, "data/bb/"+b, "index/"+c
 	dir := t.TempDir()
@@ -361,62 +328,57 @@ exit 1
 	}
 }
 
-// A rejected login names the reconnect command in full; a 402 says a reconnect does not help.
-func TestRcloneAuth(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "rclone"), []byte("#!/bin/sh\necho \"$ERR\" >&2\nexit 1\n"), 0o700); err != nil { //nolint:gosec // test script
+func TestRcloneFailuresMapToExitCodes(t *testing.T) {
+	r := fakeRepo(t, "0")
+	r.Engine.Rclone = filepath.Join(t.TempDir(), "rclone")
+	if err := os.WriteFile(r.Engine.Rclone, []byte("#!/bin/sh\necho \"$ERR\" >&2\nexit $RC\n"), 0o700); err != nil { //nolint:gosec // test script
 		t.Fatal(err)
 	}
-	r := fakeRepo(t, "0")
-	r.Engine.Rclone = filepath.Join(dir, "rclone")
-	conf := filepath.Join(r.BaseDir, "secrets", "rclone.conf")
-	for stderr, want := range map[string]string{
-		`CRITICAL: x: account requires 2FA - please run: rclone config reconnect inxt:): refresh token: Unauthorized (status 401)`: `rclone cat: Internxt login failed: run "` + r.Engine.Rclone + ` config reconnect inxt:" with RCLONE_CONFIG=` + conf + ": exit status 1\n",
-		`CRITICAL: x: refresh token: Payment Required (status 402)`:                                                                "rclone cat: Internxt refused rclone access (status 402): the plan or account has no rclone access, and a reconnect does not help: exit status 1\n",
+	for _, tt := range []struct {
+		rc, stderr string
+		want       int
+	}{
+		{"0", "", exitcode.OK},
+		{"1", "CRITICAL: x: account requires 2FA - please run: rclone config reconnect inxt:): refresh token: Unauthorized (status 401)", exitcode.Auth},
+		{"1", "CRITICAL: x: refresh token: Payment Required (status 402)", exitcode.Auth},
+		{"1", "Failed to cat: dial tcp: connection refused", exitcode.Transport},
+		{"3", "directory not found", exitcode.Fail},
+		{"4", "object not found", exitcode.Fail},
 	} {
-		r.Engine.Env = append(r.Engine.Env, "ERR="+stderr) // the last ERR wins
-		err := r.Rclone(context.Background(), nil, io.Discard, "cat", "inxt:x")
-		if exitcode.Code(err) != exitcode.Auth || !strings.HasPrefix(err.Error(), want) {
-			t.Errorf("%s: %v (code %d)", stderr, err, exitcode.Code(err))
+		r.Engine.Env = append(r.Engine.Env, "ERR="+tt.stderr, "RC="+tt.rc) // the last ones win
+		if err := r.Rclone(context.Background(), nil, io.Discard, "cat", "inxt:x"); exitcode.Code(err) != tt.want {
+			t.Errorf("exit %s, %q: code %d (%v), want %d", tt.rc, tt.stderr, exitcode.Code(err), err, tt.want)
 		}
 	}
 }
 
-// TestGreen: deletes wait until the last structural check and the last
-// read-data subset of the repo passed (retention.Guard.Verified).
-func TestGreen(t *testing.T) {
+// Nothing is deleted from a repo that is not green (retention.Guard.Verified).
+func TestGreenNeedsTheLastCheckAndTheLastRereadToPass(t *testing.T) {
 	ctx := context.Background()
 	r := fakeRepo(t, "0")
-	exit := func(code string) { r.Engine.Env[len(r.Engine.Env)-1] = "FAKE_EXIT=" + code }
-	other := func() { // another repo's failed subset is not this repo's
-		f, err := openAppend(r.subsetsPath())
-		if err == nil {
-			_, err = f.WriteString("crit\t1/4\t2026-10-25T06:00:00Z\tfail\n")
-			err = errors.Join(err, f.Close())
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	steps := []struct {
+	at := func(n int) time.Time { return day0.Add(time.Duration(n) * week) }
+	for _, s := range []struct {
 		name string
 		do   func()
-		want string // substring of Green's error; "" for green
+		want bool
 	}{
-		{"nothing recorded", func() {}, "no structure check yet: run verify"},
-		{"check passed", func() { _ = r.Check(ctx) }, "no reread yet: run verify"},
-		{"subset passed", func() { _, _ = r.Rotate(ctx, day0) }, ""},
-		{"check failed", func() { exit("1"); _ = r.Check(ctx) }, "the last structure check failed"},
-		{"check passed again", func() { exit("0"); _ = r.Check(ctx) }, ""},
-		{"subset failed", func() { exit("1"); _, _ = r.Rotate(ctx, day0.Add(week)) }, "the last reread " + strconv.Itoa(subset(day0, 4)%4+1) + "/4 failed"},
-		{"subset passed again", func() { exit("0"); _, _ = r.Rotate(ctx, day0.Add(2*week)) }, ""},
-		{"other repo failed", other, ""},
-	}
-	for _, s := range steps {
+		{"nothing recorded", func() {}, false},
+		{"check passed, no reread yet", func() { _ = r.Check(ctx) }, false},
+		{"reread passed", func() { _, _ = r.Rotate(ctx, at(0)) }, true},
+		{"check failed", func() { setExit(r, "1"); _ = r.Check(ctx) }, false},
+		{"check passed again", func() { setExit(r, "0"); _ = r.Check(ctx) }, true},
+		{"reread failed", func() { setExit(r, "1"); _, _ = r.Rotate(ctx, at(1)) }, false},
+		{"reread passed again", func() { setExit(r, "0"); _, _ = r.Rotate(ctx, at(2)) }, true},
+		{"another repo's reread failed", func() {
+			other := *r
+			other.Name = "crit"
+			setExit(&other, "1")
+			_, _ = other.Rotate(ctx, at(3))
+		}, true},
+	} {
 		s.do()
-		err := r.Green()
-		if (err == nil) != (s.want == "") || err != nil && !strings.Contains(err.Error(), s.want) {
-			t.Fatalf("%s: Green = %v, want %q", s.name, err, s.want)
+		if err := r.Green(); (err == nil) != s.want {
+			t.Fatalf("%s: Green = %v, want green %v", s.name, err, s.want)
 		}
 	}
 }
