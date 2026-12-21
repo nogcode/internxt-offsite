@@ -50,7 +50,7 @@ The user guide (section 2) has what each screen does, and the manual way (`insta
 |---|---|
 | `cmd/internxt-offsite/` | Command entry point, one file per subcommand |
 | `internal/` | Packages: config, wizard, engine (restic), transport (rclone remote), sets, snapshot, seed, verify, tripwire, retention, notify, escrow, state, schedule, hooks, exitcode, disk |
-| `examples/` | Example config, checked by a test |
+| `examples/` | Example config |
 | `docs/` | User guide, DR runbook and manual tests |
 | `test/integration/` | Integration tests against a local rclone remote |
 | `scripts/dev-tools.sh` | Installs the pinned restic 0.19.1 and rclone 1.76.0 into `.tools/bin` |
