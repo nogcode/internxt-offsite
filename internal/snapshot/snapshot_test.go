@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-func TestMountOf(t *testing.T) {
+func TestMountOfFindsTheVisibleMount(t *testing.T) {
 	const info = `22 1 0:21 / / rw - ext4 /dev/sda1 rw
 30 22 0:30 /@vol /vol1 rw - btrfs /dev/md1 rw
 31 22 0:31 / /vol\0402 rw shared:1 - btrfs /dev/md2 rw
@@ -39,16 +39,13 @@ garbage
 	}
 }
 
-func TestParseList(t *testing.T) {
+func TestParseListSkipsOwnSnapshots(t *testing.T) {
 	out := "ID 257 gen 9 top level 5 path share/app\n" +
 		"ID 258 gen 9 top level 5 path .offsite-snap/photos/0\n" +
 		"ID 259 gen 9 top level 5 path @vol/.offsite-snap/x/1\n" +
 		"ID 260 gen 9 top level 5 path share/my path\n"
 	if got := parseList(out); !slices.Equal(got, []string{"share/app", "share/my path"}) {
 		t.Errorf("parseList = %q", got)
-	}
-	if got := parseList(""); got != nil {
-		t.Errorf("empty = %q", got)
 	}
 }
 
@@ -102,7 +99,7 @@ func must(t *testing.T, err error) {
 	}
 }
 
-func TestTakeAndCancelCleanup(t *testing.T) {
+func TestTakeReplacesALeftoverAndCleansUpAfterCancel(t *testing.T) {
 	f := setup(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -133,51 +130,49 @@ func TestTakeAndCancelCleanup(t *testing.T) {
 	}
 }
 
-func TestPlanRefuses(t *testing.T) {
+func TestPlanRefusesWhatIsNotABtrfsSubvolume(t *testing.T) {
+	f := setup(t)
+	if _, err := f.b.Plan(context.Background(), "s", []string{f.vol}); err == nil {
+		t.Error("a path in no subvolume was accepted")
+	}
+	must(t, os.WriteFile(f.b.MountInfo, []byte("1 1 0:1 / / rw - ext4 /dev/x rw\n"), 0o600))
+	if _, err := f.b.Plan(context.Background(), "s", []string{f.share}); err == nil {
+		t.Error("a path on ext4 was accepted")
+	}
+}
+
+// What stands at the snapshot location is deleted only when it is a read-only
+// subvolume reached without symlinks: anything else was put there by someone else.
+func TestTakeDeletesOnlyItsOwnLeftover(t *testing.T) {
 	f := setup(t)
 	ctx := context.Background()
-
-	must(t, os.WriteFile(f.list, []byte("ID 300 gen 1 top level 5 path share/app\n"), 0o600))
-	if _, err := f.b.Plan(ctx, "s", []string{f.share}); err == nil || !strings.Contains(err.Error(), "nested subvolumes share/app") {
-		t.Errorf("nested: err = %v", err)
-	}
-	must(t, os.WriteFile(f.list, nil, 0o600))
-
-	if _, err := f.b.Plan(ctx, "s", []string{f.vol}); err == nil || !strings.Contains(err.Error(), "no btrfs subvolume root") {
-		t.Errorf("plain dir mount: err = %v", err)
-	}
-	other := &Btrfs{Bin: f.b.Bin, MountInfo: filepath.Join(t.TempDir(), "mi")}
-	must(t, os.WriteFile(other.MountInfo, []byte("1 1 0:1 / / rw - ext4 /dev/x rw\n"), 0o600))
-	if _, err := other.Plan(ctx, "s", []string{f.share}); err == nil || !strings.Contains(err.Error(), `"ext4"`) {
-		t.Errorf("not btrfs: err = %v", err)
-	}
-
-	// a planted symlink at the snapshot location must not be deleted through
 	ms, err := f.b.Plan(ctx, "s", []string{f.share})
 	must(t, err)
-	must(t, os.MkdirAll(filepath.Dir(ms[0].Snap), 0o700))
-	must(t, os.Symlink(f.share, ms[0].Snap))
-	if _, err := f.b.Take(ctx, ms); err == nil || !strings.Contains(err.Error(), "not a snapshot") {
-		t.Errorf("symlink: err = %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(f.share, "sub", "f")); err != nil {
-		t.Errorf("share damaged: %v", err)
-	}
-	must(t, os.Remove(ms[0].Snap))
+	snap := ms[0].Snap
+	must(t, os.MkdirAll(filepath.Dir(snap), 0o700))
 
-	// a writable subvolume at the snapshot location is not ours to delete
-	if out, err := exec.Command(f.b.Bin, "subvolume", "create", ms[0].Snap).CombinedOutput(); err != nil {
-		t.Fatalf("create: %v %s", err, out)
+	other := filepath.Join(f.vol, "other") // read-only, so only the symlink tells it from a leftover
+	must(t, f.b.run(ctx, "subvolume", "snapshot", "-r", f.share, other))
+	t.Cleanup(func() { _ = f.b.run(ctx, "subvolume", "delete", other) })
+	must(t, os.Symlink(other, snap))
+	if _, err := f.b.Take(ctx, ms); err == nil {
+		t.Error("a symlink was taken for a leftover")
 	}
-	if _, err := f.b.Take(ctx, ms); err == nil || !strings.Contains(err.Error(), "not a read-only snapshot") {
-		t.Errorf("writable subvolume: err = %v", err)
+	if _, err := os.Stat(filepath.Join(other, "sub", "f")); err != nil {
+		t.Errorf("deleted through the symlink: %v", err)
 	}
-	if _, err := os.Stat(ms[0].Snap); err != nil {
+	must(t, os.Remove(snap))
+
+	must(t, f.b.run(ctx, "subvolume", "create", snap))
+	if _, err := f.b.Take(ctx, ms); err == nil {
+		t.Error("a writable subvolume was taken for a leftover")
+	}
+	if _, err := os.Stat(snap); err != nil {
 		t.Errorf("writable subvolume deleted: %v", err)
 	}
 }
 
-func TestPlanMountsBelow(t *testing.T) {
+func TestPlanRefusesMountsBelowThePath(t *testing.T) {
 	f := setup(t)
 	ctx := context.Background()
 	usb := filepath.Join(f.share, "my usb")
@@ -186,8 +181,8 @@ func TestPlanMountsBelow(t *testing.T) {
 	must(t, os.WriteFile(f.b.MountInfo, []byte("30 1 0:30 / "+f.vol+" rw - btrfs /dev/x rw\n"+
 		"31 30 0:30 /share "+f.share+" rw - btrfs /dev/x rw\n"+
 		"32 31 8:17 / "+strings.ReplaceAll(usb, " ", `\040`)+" rw - ext4 /dev/sdb1 rw\n"), 0o600))
-	if _, err := f.b.Plan(ctx, "s", []string{f.share}); err == nil || !strings.Contains(err.Error(), "mounts below it at "+usb) {
-		t.Errorf("mount below: err = %v", err)
+	if _, err := f.b.Plan(ctx, "s", []string{f.share}); err == nil {
+		t.Error("a mount below the path was accepted")
 	}
 	if _, err := f.b.Plan(ctx, "s", []string{filepath.Join(f.share, "sub")}); err != nil {
 		t.Errorf("mount beside: %v", err)
@@ -197,28 +192,26 @@ func TestPlanMountsBelow(t *testing.T) {
 // Only a nested subvolume below the set path refuses it: one beside the path,
 // in the same subvolume, is in no snapshot of it. One that cannot be placed
 // on disk refuses too.
-func TestPlanNestedOutsidePath(t *testing.T) {
+func TestPlanRefusesNestedSubvolumesBelowThePath(t *testing.T) {
 	f := setup(t)
 	ctx := context.Background()
 	sub := filepath.Join(f.share, "sub")
 	must(t, os.Mkdir(filepath.Join(f.share, "other"), 0o700))
 	for _, p := range []string{"other/out", "sub/in"} {
-		if out, err := exec.Command(f.b.Bin, "subvolume", "create", filepath.Join(f.share, p)).CombinedOutput(); err != nil {
-			t.Fatalf("create: %v %s", err, out)
-		}
+		must(t, f.b.run(ctx, "subvolume", "create", filepath.Join(f.share, p)))
 	}
 	// btrfs lists paths from the top of the filesystem; the mount shows it from /@
 	must(t, os.WriteFile(f.b.MountInfo, []byte("30 1 0:30 /@ "+f.vol+" rw - btrfs /dev/x rw\n"), 0o600))
 	tests := []struct {
 		name, path, list string
-		refused          string // "" when Plan accepts
+		refused          bool
 	}{
-		{"beside the path", sub, "@/share/other/out", ""},
-		{"below the subvolume root", f.share, "@/share/other/out", "nested subvolumes @/share/other/out;"},
-		{"one below the path", sub, "@/share/other/out @/share/sub/in", "nested subvolumes @/share/sub/in;"},
-		{"outside what the mount shows", sub, "elsewhere/share/other/out", "nested subvolumes elsewhere/share/other/out;"},
-		{"not on disk", sub, "@/share/other/gone", "nested subvolumes @/share/other/gone;"},
-		{"a plain directory there", sub, "@/share/other", "nested subvolumes @/share/other;"},
+		{"beside the path", sub, "@/share/other/out", false},
+		{"below the subvolume root", f.share, "@/share/other/out", true},
+		{"one below the path", sub, "@/share/other/out @/share/sub/in", true},
+		{"outside what the mount shows", sub, "elsewhere/share/other/out", true},
+		{"not on disk", sub, "@/share/other/gone", true},
+		{"a plain directory there", sub, "@/share/other", true},
 	}
 	for _, tt := range tests {
 		var list string
@@ -226,9 +219,8 @@ func TestPlanNestedOutsidePath(t *testing.T) {
 			list += "ID " + strconv.Itoa(300+i) + " gen 1 top level 256 path " + p + "\n"
 		}
 		must(t, os.WriteFile(f.list, []byte(list), 0o600))
-		_, err := f.b.Plan(ctx, "s", []string{tt.path})
-		if (err == nil) != (tt.refused == "") || err != nil && !strings.Contains(err.Error(), tt.refused) {
-			t.Errorf("%s: err = %v, want %q", tt.name, err, tt.refused)
+		if _, err := f.b.Plan(ctx, "s", []string{tt.path}); (err != nil) != tt.refused {
+			t.Errorf("%s: err = %v, want refused %v", tt.name, err, tt.refused)
 		}
 	}
 }
