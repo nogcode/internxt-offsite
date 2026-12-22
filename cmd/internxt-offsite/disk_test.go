@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -135,6 +136,12 @@ func TestDiskEmptyAccountIsNotSynced(t *testing.T) {
 func TestDiskPrunesOnlyAfterACleanCopy(t *testing.T) {
 	c, _ := diskFixture(t)
 	ctx := context.Background()
+	rewrite := func(body string) { // 100 files, the least that counts as a mass change
+		for i := range 100 {
+			mustDo(t, os.WriteFile(filepath.Join(c.Sets[0].Paths[0], strconv.Itoa(i)), []byte(body), 0o600))
+		}
+	}
+	rewrite("mine")
 	if code := diskAction(ctx, c, io.Discard, testDev, false, false); code != exitcode.OK {
 		t.Fatalf("exit %d", code)
 	}
@@ -148,13 +155,18 @@ func TestDiskPrunesOnlyAfterACleanCopy(t *testing.T) {
 	if code := diskAction(ctx, c, io.Discard, testDev, false, false); code != exitcode.Partial {
 		t.Fatalf("a missing source: exit %d", code)
 	}
+
+	c.Disk.Sets = []string{"data"}
+	rewrite("encrypted")
+	if code := diskAction(ctx, c, io.Discard, testDev, false, false); code != exitcode.Partial {
+		t.Fatalf("every file rewritten, as ransomware does: exit %d", code)
+	}
 	for _, s := range before {
 		if !exists(s) {
 			t.Errorf("%s was deleted after a failed copy", s)
 		}
 	}
 
-	c.Disk.Sets = []string{"data"}
 	if code := diskAction(ctx, c, io.Discard, testDev, false, false); code != exitcode.OK {
 		t.Fatalf("exit %d", code)
 	}
