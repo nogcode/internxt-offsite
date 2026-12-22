@@ -23,3 +23,17 @@ Build, test and lint commands: [README](README.md#build-and-test). Commit one st
 2. **A test to look at.** Break by hand what the test claims to protect. If it fails, keep it. If it still
    passes, fix it, or delete it when another test covers the same behaviour.
 3. Change only tests. Close the issue with one line for each thing left alone and why.
+
+## Next: more kinds of break
+
+Gremlins plans the kinds that found the most here when tried once with another tool:
+[an `if` forced to true or false](https://github.com/go-gremlins/gremlins/issues/478) (v0.12.0),
+[a call removed](https://github.com/go-gremlins/gremlins/issues/476) and
+[a block emptied](https://github.com/go-gremlins/gremlins/issues/479) (v0.13.0). For each release that has one:
+
+1. Raise `GREMLINS` in the Makefile, run `make mutation ARGS="--<flag> ./internal/... ./cmd/..."` and read only the new kind.
+2. Handle what it finds as above. Most of it will be `if err != nil` on a full disk: leave that alone.
+3. Add the flag to `make mutation` if at least one find was worth a test. If none was, write here why it stays off.
+4. After the merge, start the workflow by hand and close its issue: it lists every old break of the new kind once.
+
+Leave out changed texts: they only ask for tests of our sentences.
