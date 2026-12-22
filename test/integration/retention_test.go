@@ -76,7 +76,6 @@ func TestForgetAndPruneKeepWhatPolicyKeeps(t *testing.T) {
 func TestDeletionCheckBlocksDeletesUntilAck(t *testing.T) {
 	t.Parallel()
 	x := newSeeded(t, "")
-	own := x.backup("crit", "crit", "nas")
 	x.expect(exitcode.OK, "verify")
 	ack := x.path("state/tripwire.ack")
 	refused := func(code int, blocked bool) {
@@ -114,8 +113,16 @@ func TestDeletionCheckBlocksDeletesUntilAck(t *testing.T) {
 	x.expect(exitcode.OK, "verify")
 	reviewed()
 
-	if err := os.Remove(filepath.Join(x.remote, "offsite", "restic-crit", "snapshots", own)); err != nil {
-		t.Fatal(err)
+	known := x.ids("crit", "snapshots")
+	x.expect(exitcode.OK, "start") // its snapshot goes before any check has seen it
+	x.expect(exitcode.OK, "verify")
+	for _, id := range x.ids("crit", "snapshots") {
+		if slices.Contains(known, id) {
+			continue
+		}
+		if err := os.Remove(filepath.Join(x.remote, "offsite", "restic-crit", "snapshots", id)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	refused(exitcode.Tripwire, true)
 	reviewed()
