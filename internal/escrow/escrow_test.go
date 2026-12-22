@@ -319,9 +319,9 @@ func TestExportFailsBeforeWritingAnything(t *testing.T) {
 			}
 		}
 	}
-	rcloneFails := func(stderr string) func(*testing.T, *config.Config) {
+	rclone := func(script string) func(*testing.T, *config.Config) {
 		return func(t *testing.T, c *config.Config) {
-			writeFile(t, filepath.Join(c.General.BaseDir, "bin/rclone"), "#!/bin/sh\n[ \"$1\" = version ] && exit 0\necho '"+stderr+"' >&2; exit 1\n", 0o700)
+			writeFile(t, filepath.Join(c.General.BaseDir, "bin/rclone"), "#!/bin/sh\n[ \"$1\" = version ] && exit 0\n"+script+"\n", 0o700)
 		}
 	}
 	tests := []struct {
@@ -333,8 +333,12 @@ func TestExportFailsBeforeWritingAnything(t *testing.T) {
 		{"bad recipient", func(_ *testing.T, c *config.Config) { c.Escrow.Recipients = append(c.Escrow.Recipients, "bogus") }, exitcode.Fail},
 		{"missing restic.pw", remove("secrets/restic.pw"), exitcode.Fail},
 		{"missing rclone.conf", remove("secrets/rclone.conf"), exitcode.Fail},
-		{"no network", rcloneFails("dial tcp: connection refused"), exitcode.Transport},
-		{"login rejected", rcloneFails("CRITICAL: refresh token: Unauthorized (status 401)"), exitcode.Auth},
+		{"no network", rclone("echo 'dial tcp: connection refused' >&2; exit 1"), exitcode.Transport},
+		{"login rejected", rclone("echo 'CRITICAL: refresh token: Unauthorized (status 401)' >&2; exit 1"), exitcode.Auth},
+		// a kit without every key opens no backup
+		{"repo without keys", rclone("[ $1 = lsf ] || echo blob"), exitcode.Fail},
+		{"a key that cannot be read", rclone("case $1$2 in lsf*) echo " + keyA + ";; */config) echo blob;; *) exit 1;; esac"), exitcode.Transport},
+		{"a key named like a path", rclone("[ $1 = lsf ] && echo ../../../bin/restic || echo blob"), exitcode.Fail},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
