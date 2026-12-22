@@ -254,6 +254,17 @@ func TestPostHookRunsAfterACancelledBackup(t *testing.T) {
 	}
 }
 
+// The post hook starts what pre stopped: when it fails a service may be down.
+func TestFailedPostHookFailsTheSet(t *testing.T) {
+	r, s := fixture(t, "0")
+	s.PostHook = hook(t, r.BaseDir, "post", "1")
+	p, err := r.Prepare(context.Background(), s)
+	must(t, err)
+	if err := r.Finish(context.Background(), p, nil); err == nil {
+		t.Error("a failed post hook was not reported")
+	}
+}
+
 func TestPostHookRunsWhenPrepareFails(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -290,11 +301,13 @@ func TestPostHookRunsWhenPrepareFails(t *testing.T) {
 
 func TestBadPathIsRefusedBeforeHooks(t *testing.T) {
 	r, s := fixture(t, "0")
-	link := filepath.Join(t.TempDir(), "sneaky")
-	must(t, os.Symlink(filepath.Join(r.BaseDir, "etc"), link))
-	s.Paths = []string{link}
-	if _, err := r.Prepare(context.Background(), s); err == nil {
-		t.Error("a symlink into base_dir was accepted")
+	for _, target := range []string{filepath.Join(r.BaseDir, "etc"), filepath.Dir(r.BaseDir)} {
+		link := filepath.Join(t.TempDir(), "sneaky")
+		must(t, os.Symlink(target, link))
+		s.Paths = []string{link}
+		if _, err := r.Prepare(context.Background(), s); err == nil {
+			t.Errorf("a symlink to %s was accepted: it would back up our secrets", target)
+		}
 	}
 	s.Paths = []string{filepath.Join(t.TempDir(), "gone")}
 	if _, err := r.Prepare(context.Background(), s); err == nil {
