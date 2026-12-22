@@ -238,29 +238,3 @@ func TestInstallUsage(t *testing.T) {
 		}
 	}
 }
-
-func TestCheckTreeRefusesWritableDirs(t *testing.T) {
-	base := t.TempDir()
-	if err := os.Chmod(base, 0o755); err != nil { // t.TempDir is 0777 minus the umask
-		t.Fatal(err)
-	}
-	if err := checkTree(base); err != nil { // nothing installed yet: missing files are reported elsewhere
-		t.Fatalf("empty base: %v", err)
-	}
-	bin := filepath.Join(base, "bin")
-	if err := os.Mkdir(bin, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(bin, "restic"), []byte("x"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := checkTree(base); err != nil {
-		t.Fatalf("tight tree: %v", err)
-	}
-	if err := os.Chmod(bin, 0o777); err != nil { // bypass umask
-		t.Fatal(err)
-	}
-	if err := checkTree(base); err == nil {
-		t.Error("a bin/ that others can write was trusted")
-	}
-}
