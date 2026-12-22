@@ -46,7 +46,7 @@ func diskFixture(t *testing.T) (c *config.Config, fakes string) {
 	script(t, fakes, "findmnt", `[ -e `+fakes+`/mounted ] && echo btrfs u1 || exit 1`)
 	script(t, fakes, "mount", `touch `+fakes+`/mounted`)
 	script(t, fakes, "umount", `rm `+fakes+`/mounted`)
-	script(t, fakes, "btrfs", `case "$1 $2" in "scrub start") exit 0;; "subvolume delete") `+btrfs+
+	script(t, fakes, "btrfs", `case "$1 $2" in "scrub start") [ -e `+fakes+`/damaged ] && exit 3; exit 0;; "subvolume delete") `+btrfs+
 		` property set "$3" ro false && exec rm -rf "$3";; esac; exec `+btrfs+` "$@"`)
 	script(t, filepath.Join(base, "bin"), "rclone", `case "$*" in *--dry-run*) ;; *" lsf "*empty:) ;; *" lsf "*) echo file;; *" sync "*" --max-delete "*) echo "$4" >> `+base+`/synced;; esac`)
 	t.Setenv("PATH", fakes+":"+os.Getenv("PATH"))
@@ -160,6 +160,24 @@ func TestDiskPrunesOnlyAfterACleanCopy(t *testing.T) {
 	}
 	if exists(before[0]) || !exists(before[len(before)-1]) {
 		t.Errorf("after a clean copy: %q", snapshots(c))
+	}
+}
+
+func TestDiskDamageFailsEveryCopyUntilACleanScrub(t *testing.T) {
+	c, fakes := diskFixture(t)
+	damaged := filepath.Join(fakes, "damaged")
+	mustDo(t, os.WriteFile(damaged, nil, 0o600))
+	for _, step := range []struct {
+		name   string
+		byHand bool // scrubs a damaged disk again at once
+		want   int
+	}{{"the scrub finds damage", false, exitcode.Partial}, {"the next copy", false, exitcode.Partial}, {"by hand, repaired", true, exitcode.OK}} {
+		if step.byHand {
+			mustDo(t, os.Remove(damaged))
+		}
+		if code := diskAction(context.Background(), c, io.Discard, testDev, false, step.byHand); code != step.want {
+			t.Errorf("%s: exit %d, want %d", step.name, code, step.want)
+		}
 	}
 }
 

@@ -87,6 +87,9 @@ func TestPruneDeletesFewAndOnlySnapshots(t *testing.T) {
 	day := func(i int) time.Time { return time.Date(2026, 12, 1+i, 12, 0, 0, 0, time.UTC) }
 	must(t, Snapshot(ctx, mp, day(0)))
 	must(t, Snapshot(ctx, mp, day(0))) // the day's snapshot stays as it is
+	if err := Snapshot(ctx, t.TempDir(), day(0)); err == nil {
+		t.Error("a snapshot that could not be made was not reported")
+	}
 	if err := os.WriteFile(filepath.Join(snap, "2026-12-01", "f"), nil, 0o600); err == nil {
 		t.Fatal("the snapshot is writable")
 	}
