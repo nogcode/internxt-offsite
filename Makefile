@@ -2,7 +2,7 @@ LDFLAGS := -s -w
 GOBUILD := CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)"
 GOLANGCI_LINT := github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.9.0
-GREMLINS := github.com/go-gremlins/gremlins/cmd/gremlins@v0.10.0
+GREMLINS := github.com/go-gremlins/gremlins/cmd/gremlins@v0.10.1
 ACTIONLINT := github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 ZIZMOR := ghcr.io/zizmorcore/zizmor:1.33.1@sha256:ecd3ffe6158de1322e05a044ed43749bee12b1dccb7e1a7859bc6ac4b2a1c516
 TEST_TMP := $(HOME)/.cache/internxt-offsite-tests# not /tmp: the snapshot and disk tests skip off Btrfs
@@ -32,7 +32,7 @@ test-umask:
 mutation:
 	GOBIN="$(CURDIR)/.tools/bin" go install $(GREMLINS)
 	mkdir -p "$(TEST_TMP)"
-	$(SANDBOX) .tools/bin/gremlins unleash --cross-package --schemata --retry-timed-out --test-memory-limit 2G \
+	$(SANDBOX) .tools/bin/gremlins unleash --cross-package --schemata --retry-timed-out --test-memory-limit 2G --invert-bitwise --invert-loopctrl \
 		--output-statuses lc $(or $(ARGS),--diff origin/main)
 
 # for CI, whose disk is ext4: mounts a Btrfs image to use as TMPDIR
