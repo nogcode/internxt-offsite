@@ -306,7 +306,7 @@ func TestBadPathIsRefusedBeforeHooks(t *testing.T) {
 		must(t, os.Symlink(target, link))
 		s.Paths = []string{link}
 		if _, err := r.Prepare(context.Background(), s); err == nil {
-			t.Errorf("a symlink to %s was accepted: it would back up our secrets", target)
+			t.Fatalf("a symlink to %s was accepted: it would back up our secrets", target)
 		}
 	}
 	s.Paths = []string{filepath.Join(t.TempDir(), "gone")}
