@@ -7,9 +7,11 @@ ACTIONLINT := github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 ZIZMOR := ghcr.io/zizmorcore/zizmor:1.33.1@sha256:ecd3ffe6158de1322e05a044ed43749bee12b1dccb7e1a7859bc6ac4b2a1c516
 TEST_TMP := $(HOME)/.cache/internxt-offsite-tests# not /tmp: the snapshot and disk tests skip off Btrfs
 # empty in CI, where the machine is thrown away
-SANDBOX = bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --tmpfs "$(HOME)/.config" --unshare-net --die-with-parent \
-	--bind "$(TEST_TMP)" "$(TEST_TMP)" --bind "$$(go env GOCACHE)" "$$(go env GOCACHE)" \
-	env -u GOTMPDIR TMPDIR="$(TEST_TMP)" XDG_CACHE_HOME="$(TEST_TMP)" GOCACHE="$$(go env GOCACHE)" PATH="$$(go env GOROOT)/bin:$(PATH)"
+SANDBOX = bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --tmpfs "$(HOME)/.config" --unshare-net --unshare-pid --die-with-parent \
+	--bind "$$tmp" "$$tmp" --bind "$$(go env GOCACHE)" "$$(go env GOCACHE)" \
+	env -u GOTMPDIR TMPDIR="$$tmp" XDG_CACHE_HOME="$$tmp" GOCACHE="$$(go env GOCACHE)" PATH="$$(go env GOROOT)/bin:$(PATH)"
+# tests that are cut short leave read-only snapshots (a subvolume is always inode 256), which rm cannot delete
+CLEAN = find "$$tmp" -type d -inum 256 -exec btrfs property set {} ro false \; ; chmod -R u+rwX "$$tmp"; rm -rf "$$tmp"
 
 .PHONY: build build-arm64 test test-umask mutation btrfs-tmp lint lint\:write vuln tools integration live
 
@@ -32,6 +34,7 @@ test-umask:
 mutation:
 	GOBIN="$(CURDIR)/.tools/bin" go install $(GREMLINS)
 	mkdir -p "$(TEST_TMP)"
+	tmp=$$(mktemp -d "$(TEST_TMP)/XXXXXX") && trap '$(CLEAN)' EXIT && trap 'exit 130' HUP INT TERM && \
 	$(SANDBOX) .tools/bin/gremlins unleash --cross-package --schemata --retry-timed-out --test-memory-limit 2G --invert-bitwise --invert-loopctrl \
 		--output-statuses lc $(or $(ARGS),--diff origin/main)
 
