@@ -1,6 +1,7 @@
 package wizard
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"strconv"
@@ -35,6 +36,10 @@ func openPTY(t *testing.T) (ptmx, tty *os.File, ioctl func(req uint, arg unsafe.
 }
 
 func TestPickOnATerminalShorterThanTheMenu(t *testing.T) {
+	rows := make([]string, 20)
+	for i := range rows {
+		rows[i] = fmt.Sprintf("row %d", i)
+	}
 	for typed, want := range map[string]int{
 		strings.Repeat("j", 7) + "kk\r": 5,
 		"k\r":                           19, // wraps to the last row
@@ -44,8 +49,12 @@ func TestPickOnATerminalShorterThanTheMenu(t *testing.T) {
 		if _, err := ptmx.WriteString(typed); err != nil {
 			t.Fatal(err)
 		}
-		if got := newWiz(tty, io.Discard).pick("title", make([]string, 20), 0); got != want {
+		var out strings.Builder
+		if got := newWiz(tty, &out).pick("title", rows, 0); got != want {
 			t.Errorf("%q chose row %d, want %d", typed, got, want)
+		}
+		if s := out.String(); !strings.HasPrefix(s[strings.LastIndex(s, "› "):], "› "+rows[want]+"\r") {
+			t.Errorf("%q: the cursor is not on row %d, the one chosen:\n%q", typed, want, s)
 		}
 		_ = tty.Close()
 		_ = ptmx.Close()
