@@ -230,9 +230,12 @@ func TestSessionReportsAndPings(t *testing.T) {
 	if len(n.calls) != 2 || n.calls[0] != (ping{notify.CheckDaily, n.calls[0].rid, -1}) || n.calls[1] != (ping{notify.CheckDaily, n.calls[0].rid, exitcode.Transport}) {
 		t.Fatalf("pings %+v", n.calls)
 	}
-	// Healthchecks takes only a UUID
-	if !regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`).MatchString(n.calls[0].rid) {
-		t.Errorf("run id %q", n.calls[0].rid)
+	// Healthchecks takes only a UUID; a wrong bit shows only in some of the random ones
+	uuid := regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+	for i, id := 0, n.calls[0].rid; i < 100; i, id = i+1, runID() {
+		if !uuid.MatchString(id) {
+			t.Fatalf("run id %q", id)
+		}
 	}
 	files, _ := filepath.Glob(filepath.Join(state.ReportDir(c.General.BaseDir), "*-run.json"))
 	var r state.Report
