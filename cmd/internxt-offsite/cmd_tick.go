@@ -146,9 +146,12 @@ func tick(ctx context.Context, c *config.Config, w io.Writer, now time.Time) err
 		if start.Before(notBefore) {
 			start = notBefore
 		}
+		worst = max(worst, code)
+		if ctx.Err() != nil && code != exitcode.OK {
+			return code // stopped, as by a reboot: it stays due and the next run-due does it
+		}
 		schedule.Record(st, a, start, clock(), code, e.fatal)
 		saveErr = errors.Join(saveErr, schedule.Save(base, st))
-		worst = max(worst, code)
 		return code
 	}
 	for _, a := range due {

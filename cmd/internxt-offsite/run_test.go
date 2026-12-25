@@ -273,7 +273,12 @@ func TestTickRunsWhatIsDue(t *testing.T) {
 	base := c.General.BaseDir
 	c.Schedule = config.Schedule{Run: "30 4 * * *", Verify: "0 6 * * 0", Maintenance: "0 6 1 * *"}
 	c.Bandwidth.Connections = 4
-	const fatalPartial = -1 // a set hit restic exit 1
+	const (
+		fatalPartial = -1 // a set hit restic exit 1
+		stopped      = -2 // SIGTERM came meanwhile
+	)
+	var ctx context.Context
+	var reboot context.CancelFunc
 	var ran []string
 	var codes map[string]int
 	fakeActions(t, func(_ context.Context, name string, e *env) int {
@@ -281,6 +286,10 @@ func TestTickRunsWhatIsDue(t *testing.T) {
 		if codes[name] == fatalPartial {
 			e.fatal = true
 			return exitcode.Partial
+		}
+		if codes[name] == stopped {
+			reboot()
+			return exitcode.Fail
 		}
 		return codes[name]
 	})
@@ -300,6 +309,8 @@ func TestTickRunsWhatIsDue(t *testing.T) {
 		{"it waits for the next slot", "2026-10-29 12:00:00", nil, nil, exitcode.OK},
 		{"partial run with restic exit 1", "2026-10-30 04:31:00", map[string]int{schedule.Run: fatalPartial}, []string{"run/4"}, exitcode.Partial},
 		{"it is retried", "", nil, []string{"run/3"}, exitcode.OK},
+		{"stopped by a reboot", "2026-10-31 04:31:00", map[string]int{schedule.Run: stopped}, []string{"run/4"}, exitcode.Fail},
+		{"it goes on after it", "2026-10-31 04:46:00", nil, []string{"run/4"}, exitcode.OK},
 	} {
 		st, err := schedule.Load(base)
 		mustDo(t, err)
@@ -308,7 +319,10 @@ func TestTickRunsWhatIsDue(t *testing.T) {
 			now = at(t, s.at)
 		}
 		ran, codes = nil, s.codes
-		if err := tick(context.Background(), c, io.Discard, now); !slices.Equal(ran, s.want) || exitcode.Code(err) != s.wantCode {
+		ctx, reboot = context.WithCancel(context.Background())
+		err = tick(ctx, c, io.Discard, now)
+		reboot()
+		if !slices.Equal(ran, s.want) || exitcode.Code(err) != s.wantCode {
 			t.Fatalf("%s: ran %q, err %v; want %q, code %d", s.name, ran, err, s.want, s.wantCode)
 		}
 		reports += len(ran)
@@ -320,7 +334,7 @@ func TestTickRunsWhatIsDue(t *testing.T) {
 
 // While seeding, the verify slot inside the seed window runs within the run,
 // before its tranches, and is not due again after it.
-func TestTickRunsSundayVerifyInsideTheSeedRun(t *testing.T) {
+func TestTickRunsVerifyInsideTheSeedRun(t *testing.T) {
 	c := testConfig(t, "data") // no seed state: seeding
 	c.Schedule = config.Schedule{Run: "30 4 * * *", Verify: "0 6 * * 0", Maintenance: "0 6 1 * *"}
 	var ran []string
