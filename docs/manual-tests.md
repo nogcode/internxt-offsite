@@ -304,7 +304,10 @@ Run on 2026-12-25 on the NAS of section 3, with a Btrfs image on a loop device i
 instead of a cloud account: all of the table but `eject` of a real disk, `run-due` and the restore on
 another machine (done on the NAS), plus damage in the image and its repair. It found that the copy, and the restore of the guide, failed on the SMACK labels; both
 are fixed since 0.6.0. The same day, a copy to a real disk with a cloud account: equal to the source, but a SIGTERM
-during its scrub was not obeyed for 1 h 38 min; fixed since 0.6.1. Still to do with a real disk: `eject` and the swap of two disks.
+during its scrub was not obeyed for 1 h 38 min; fixed since 0.6.1. `eject` and the swap of two disks went well.
+
+For 0.7.0, again with an image on a loop device: `run-due` cut in the scrub and in rsync, the damage before a cut
+and the 1000 deletes, all as in the table. An account that takes over 6 h is only in `make test`.
 
 `make test` and `make integration` cover a copy end to end with fake `lsblk`, `findmnt`, `mount`,
 `umount` and `btrfs scrub` on a Btrfs folder. By hand, as root, with a spare USB disk
@@ -322,5 +325,8 @@ test cloud account (guide §15):
 | `disk` and `eject` at once | `WAIT  eject: ...`, then `OK    eject: ...` when the copy ends; the disk is gone from `lsblk` |
 | `run-due` with `schedule` due, disk in, a `start` running | the disk copy runs anyway |
 | SIGTERM during rsync | post hook ran, no `snap/<today>`, unmounted, exit 1 |
-| SIGTERM right after `START scrub`, and later in it | unmounted and exit 1 within seconds; `dmesg`: `scrub: not finished ... status: -125` |
+| SIGTERM right after `START scrub`, and later in it | `PAUSE scrub`, unmounted within seconds; `status`: `not complete`, with a clean copy of today; the next `run-due` ends the scrub (`btrfs scrub status`: `finished`) |
+| The same, with a file of the disk broken before the part that was read (`uncorrectable_errors: 1` after the cut) | the next `run-due` reports the damage, exit 3 |
+| SIGKILL during rsync, then `run-due` | it copies again at once, exit 0 |
+| Delete over 1000 files of the test account, `disk` | `FAIL  account A: ...`, its copy untouched |
 | Restore of guide §15.4 on another machine | files equal to the source |

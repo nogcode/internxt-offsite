@@ -28,7 +28,7 @@ $BASE/bin/internxt-offsite status
 - [ ] Docker is **not** a requirement of the tool: only your services and the hooks that call it use it.
 - [ ] Internxt account whose plan includes rclone access, and 2FA. The email, the
       password and the 2FA recovery codes are kept elsewhere: the recovery kit does not hold them.
-- [ ] A Healthchecks.io account: `setup` creates the 5 checks of section 6 from a project API key.
+- [ ] A Healthchecks.io account: `setup` and `run-due` create the checks of section 6 from a project API key.
 - [ ] Password manager for `restic.pw` and the recovery kit.
 - [ ] Recovery kit: 2 YubiKeys with PIV and PIN, and `age-plugin-yubikey` on the machine that creates the kit.
 - [ ] Portability requirements (section 14), before the initial backup.
@@ -94,7 +94,7 @@ The tool does not back up `BASE`. Do not put `BASE` inside a NAS shared folder (
 |---|---|---|
 | `secrets/restic.pw` | one line: restic password (encrypts both repos) | you |
 | `secrets/hc.url` (any name under `secrets/`) | one line per check (6.2) | `setup`, or you, if `alerts.type = "healthchecks"` |
-| `secrets/hc.key` | Healthchecks project API key (read-write) | `setup`; only used to lower the `daily` grace after the initial backup (6.1) |
+| `secrets/hc.key` | Healthchecks project API key (read-write) | `setup`; `run-due` keeps the checks as the config needs them with it (6.1) |
 | `secrets/rclone.conf` | `[inxt]`, `type = internxt`: email, obscured password, mnemonic and token | the login (2.3). 0600 and **writable**: rclone rewrites the token on every use |
 
 ```sh
@@ -264,7 +264,7 @@ $BASE/bin/internxt-offsite init main
 nohup $BASE/bin/internxt-offsite start > "$BASE/logs/first-run.txt" 2>&1 &
 ```
 
-- Check in Healthchecks that each check leaves the "new" state: `daily` and `tripwire` after the first `run-due`, `seed` with the first batch uploaded, `verify` on the first Sunday and `monthly` with the first `maintenance` (first Sunday of the month with the initial backup finished). If one is still "new" past that point, its URL is missing or wrong (`WARN  alerts` from `doctor`, 6.2).
+- Check in Healthchecks that each check leaves the "new" state: `daily` and `tripwire` after the first `run-due`, `seed` with the first batch uploaded, `verify` at its first 06:00 and `monthly` with the first `maintenance` (first Sunday of the month with the initial backup finished). If one is still "new" past that point, its URL is missing or wrong (`WARN  alerts` from `doctor`, 6.2).
 
 ### 4.4 Output of the initial backup
 
@@ -310,7 +310,6 @@ nohup $BASE/bin/internxt-offsite start > "$BASE/logs/first-run.txt" 2>&1 &
   until you delete the `.plan` it names; the next backup still fails the incremental (`no plan`) and starts again from batch 1 (what is already uploaded is not repeated).
 - [ ] Do not run `forget` or `prune`: they are refused until the initial backup is finished.
 - [ ] `status` every week: quota, batches, leftovers.
-- [ ] With the initial backup finished, run `verify` once before the first monthly Sunday (10.1).
 
 ## 5. Task scheduler
 
@@ -328,11 +327,12 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /srv/internxt-
 | Action | When (`[schedule]` defaults) | What it does |
 |---|---|---|
 | `backup` | `30 4 * * *`: daily at 04:30 | incrementals, read-back and check; during the initial backup, batches until 03:30 |
-| `verify` | `0 6 * * 0`: Sundays at 06:00 | read-back, check and weekly reread (section 9) |
+| `verify` | `0 6 * * *`: daily at 06:00 | read-back, check and reread of the next part (section 9) |
 | `maintenance` | `0 7 * * 0` and day ≤ 7: first Sunday at 07:00 | forget, prune and restore test; never during the initial backup |
 
 Retries: after exit 10 or a fatal restic error, 30 min later with one connection
 less (at most 3 aborts per slot); after exit 11, once 30 min later. Exit 14 is not retried.
+An action stopped by a signal or a reboot stays due: the next `run-due` starts it again.
 
 ### 5.1 Connection check
 
@@ -352,11 +352,24 @@ Exit 14 if the last failure was a login one; 10 otherwise.
 
 | Check | Period / grace | Ping | Alerts if |
 |---|---|---|---|
-| `daily` | 1 d / 6 h (30 h during the initial backup and until `unverified packs: 0`: each backup then lasts almost a day). With `secrets/hc.key`, `run-due` sets it before the start ping of its backup: to 6 h once the initial backup is uploaded and read back (`OK    alerts: the daily alert now waits 6h: ...`), and back to 30 h when a set has an initial backup to upload (folders added); on failure `WARN` and again before the next backup | start and result of the backup from `run-due` | result other than 0, or no ping arrives |
+| `daily` | 1 d / 6 h (30 h during the initial backup and until `unverified packs: 0`: each backup then lasts almost a day) | start and result of the backup from `run-due` | result other than 0, or no ping arrives |
 | `seed` | 1 d / 4 d | each batch; after the initial backup, each backup that creates a snapshot | 4 days without a ping |
-| `verify` | 7 d / 2 d | start and result of the weekly verification | check or read-back error, reread behind schedule |
+| `verify` | 1 d / 2 d | start and result of `verify` from `run-due` | check or read-back error, reread behind schedule |
 | `monthly` | 31 d / 7 d | start and result of `maintenance` | forget, prune or restore test with an error, or not run |
 | `tripwire` | 1 d / 6 h | each backup: 0 clean, 13 blocks, 1 if its check fails or is incomplete | deletes blocked (section 8) |
+| `disk` | 1 d / 1 d | start and result of the disk copy (15.2) | a copy that failed, or none: also when no disk is plugged in |
+| `rotation` | 7 d / 7 d | a clean copy to another disk than the last one | the disks were not swapped for two weeks |
+
+With `secrets/hc.key` (`setup` writes it) `run-due` keeps them so, before its backup and its disk copy: it creates
+the missing ones, `disk` and `rotation` too once `[disk]` has a `schedule`, sets the periods to those of the
+config's schedules and the `daily` grace to the state of the initial backup, and writes the URLs to 6.2.
+
+- It calls Healthchecks only when one of those changes (`OK    alerts: N Healthchecks checks fit the config; ...`), so a
+  period you change on the website stays until then; delete `state/hc-checks.json` to set them all again.
+  On failure `WARN  alerts: ...`, and again before the next copy.
+- It finds a check by its slug, `ixo-<check>`. It never deletes one: after you remove `[disk]`, or if you had made
+  a check by hand under another slug, delete that one on the website.
+- Without the key the checks are yours to create, with the periods of the table.
 
 ### 6.2 Ping URLs file
 
@@ -370,7 +383,8 @@ tripwire https://hc-ping.com/<uuid>
 seed https://hc-ping.com/<uuid>
 ```
 
-- `daily` is required. https URL, no query or fragment.
+- The disk's checks go in a file of their own: `secrets/hc-disk.url`, or `disk.ping_urls_file`.
+- `daily` is required (`disk` in the disk's file). https URL, no query or fragment.
 - A check without a URL is not pinged (`WARN  alerts` in `doctor`); it does not change the exit code.
 - An invalid file makes `doctor` fail; a backup only warns (`WARN  alerts: ...; no alerts are sent this time`).
 - Pings carry only the exit code (`0`, `1`, `3`, `10`...); start pings are empty.
@@ -439,12 +453,15 @@ in `logs/tick.log`; `/13` on the `tripwire` check; `FAIL  deletion check: delete
 |---|---|---|---|
 | read-back | every backup (the initial one: a spot check, then everything once the uploads end) | sha256 of each new pack against its name | `OK    repo R read-back: N packs (S) and M index/snapshot files downloaded and intact, K packs unverified` |
 | check | every backup after the initial one; every `verify` | restic structure | `OK    repo R check: no structural errors` |
-| weekly verify | Sundays 06:00 | read-back, check and reread of part `n` of `T` (`verify.reread_cycle_weeks`) | `reread n/T: passed, oldest reread: X weeks (limit T)` |
+| verify | daily 06:00 | read-back, check and reread of part `n` of `T` (`verify.reread_cycle_weeks`) | `reread n/T: passed, oldest reread: X weeks (limit T)` |
 | restore test | `maintenance`, or by hand with `restore-test` | restores a sample to `restore/` and compares it with the source | `OK    restore-test set X: ... N files equal the source` |
 | recovery kit | inside the restore test | config and keys of each repo against the last kit | `OK    recovery kit R: repo config and keys equal the last kit` |
 
 - `CRIT`: a remote file does not match its name. It is corruption: do not run `forget` or `prune` until it is cleared up.
-- `verify.full_reread_repos` lists the repos that are read in full every week.
+- With one part of 52 a day, all the data is reread every 52 days; each day downloads that part.
+- `verify.full_reread_repos` lists the repos that every `verify` downloads and reads in full: only small ones.
+- A `verify` cut by the network, a lock or a signal says nothing about the data: it is not recorded, and the same
+  part is read next time. Only a check that finds something wrong blocks `forget` and `prune`.
 - `restore-test` works by hand at any time; it restores with `--exclude-xattr 'security.*' --verify` (the SMACK labels some NAS set make restic fail without it).
 - No kit yet: `no recovery kit yet: run recovery-kit create`.
 - `FAIL  restore-test set X: nothing compared: N skipped; ...`: no file of the sample could be compared (all larger than `verify.restore_test_max_bytes`, changed since the snapshot, or empty source); the restore stays untested.
@@ -704,7 +721,6 @@ sets = ["photos"]
 cloud_accounts = ["<account>:", "<account2>:<folder>"]
 cloud_exclude = ["/<private-folder>/**"]
 schedule = "0 1 * * *"
-ping_urls_file = "secrets/hc-disk.url"
 retention = { daily = 30, weekly = 12, monthly = 6 }
 ```
 
@@ -716,20 +732,20 @@ retention = { daily = 30, weekly = 12, monthly = 6 }
 | `cloud_accounts` | `name:` or `name:folder`, remotes of `secrets/rclone-cloud.conf` |
 | `cloud_exclude` | rclone `--exclude` patterns, for every account |
 | `schedule` | cron, 5 fields; empty: only `disk` by hand |
-| `ping_urls_file` | optional; format of 6.2, sent as `alerts.type` says: `disk <url>` (required) and `rotation <url>` |
+| `ping_urls_file` | optional: `secrets/hc-disk.url` if that file exists; format of 6.2, `disk <url>` (required) and `rotation <url>` |
 | `retention` | daily / weekly / monthly snapshots of the disk; no yearly |
 
 - An error in `[disk]` stops only `disk`, `eject` and the disk half of `run-due`, which logs one
   `WARN  disk: ...` line per tick and keeps the remote half's exit code. An error in a key of the
   remote copy (`repos`, `schedule`, `retention`, a set's `repo`...) stops only the remote commands.
   `base_dir`, `alerts.type`, the sets' other keys and a TOML syntax error stop both.
-- `setup` creates no checks for the disk. In Healthchecks: `disk` with the period of `schedule`;
-  `rotation` with how often you swap the disks.
+- With a `schedule` and the API key of `setup`, `run-due` creates the alerts `disk` and `rotation` (6.1).
 
 ### 15.2 What `disk` does
 
 `$BASE/bin/internxt-offsite disk` by hand, or `run-due` once a time of `schedule` has passed since the
-last copy started:
+last copy started, or at once when the last copy was cut (a signal, a reboot, an account out of time), up to
+4 copies in a row. One that failed waits for `schedule`:
 
 1. Finds the one disk with the label (`lsblk`). None or several: exit 1 by hand; `run-due` does
    nothing at all, and the copy waits for a tick with one disk plugged in.
@@ -743,24 +759,27 @@ last copy started:
    1 h, then that set fails. `exclude_file` may hold only names with `*` and no `/`, and absolute
    paths without wildcards; any other line fails the set (`doctor` names it).
 5. Each account: if `rclone lsf` lists nothing, it fails and is not synced (that would empty its
-   copy). Then `rclone sync` to `data/cloud/<name>/<folder>/`, at most 1000 deletes, within 6 h.
-6. `snap/<date>`, a read-only snapshot of `data`, once a day, also after failures.
+   copy). Then `rclone sync` to `data/cloud/<name>/<folder>/`, first without writing: over
+   1000 deletes, nothing is changed. After 6 h it pauses (`PAUSE account A: ...`) and the next copy goes on with it.
+6. `snap/<date>`, a read-only snapshot of `data`, once a day, also after failures. The first complete copy of
+   the day replaces one made by a copy that was not.
 7. Prune, only when everything was clean: the snapshots `retention` does not keep, at most 10 per
    run, never fewer than 3 left.
 8. Scrub (`btrfs scrub`, the whole disk) every 30 days per disk; while it finds damage, every 7, and
-   at once in a `disk` by hand.
+   at once in a `disk` by hand. The copy already counts as clean before it, and a scrub that was cut goes on
+   where it stopped in the next copy. It waits until no account is paused.
 9. Unmounts, also a disk it found mounted there, saves `state/disk.json` and pings `disk`; after a
    clean copy to a disk other than the last clean one, also `rotation`.
 
 - A failed set or account does not stop the others. rsync, rclone and the scrub run under
-  `nice -n 10 ionice -c 2 -n 7`. Ctrl-C or SIGTERM: post hooks run, no snapshot, scrub cancelled, unmounted.
+  `nice -n 10 ionice -c 2 -n 7`. Ctrl-C or SIGTERM: post hooks run, no snapshot, scrub cancelled (`PAUSE scrub: ...`), unmounted.
 - `run-due` runs the remote half, then the disk half: a backup in progress delays the disk copy one
   tick at most. It exits with the remote half's code, else the disk half's.
 - `--dry-run`: rsync `-n` of the live folders and rclone `--dry-run`; it mounts the disk but writes
   nothing on it; no hooks, no Btrfs snapshot of a set, no snapshot, prune, scrub, state or ping.
   Empty source and expected size are checked, and nothing of them is recorded.
-- Exit codes: 0 clean; 1 disk unusable (none or several, mount check, space) or snapshot, prune or
-  state failed; 2 config; 3 a set, account or scrub failed, expected size missed, mass change, damage; 11 busy.
+- Exit codes: 0 clean, also with an account paused or a scrub cut; 1 stopped by a signal before the end of the copy, disk
+  unusable (none or several, mount check, space) or snapshot, prune or state failed; 2 config; 3 a set, account or scrub failed, expected size missed, mass change, damage; 11 busy.
 
 | Line | Means |
 |---|---|
@@ -772,8 +791,9 @@ last copy started:
 ### 15.3 `status`, `doctor` and `eject`
 
 - `status` adds `disk copy:`: `running now`, the last copy (start, duration, exit code and its first
-  `FAIL` line), each disk by UUID with its last clean copy and last scrub, and the disk plugged in now.
-- `doctor` adds `disk config`, `disk alerts` (`ping_urls_file`), `disk tools`, `disk` (none plugged in is `WARN`), `cloud account A`
+  `FAIL` or `PAUSE` line; `not complete` when `run-due` has to go on with it), each disk by UUID with its last clean copy
+  and last scrub, and the disk plugged in now.
+- `doctor` adds `disk config`, `disk alerts` (`WARN` until the checks exist), `disk tools`, `disk` (none plugged in is `WARN`), `cloud account A`
   (lists something within 1 min) and `disk set X` (its `exclude_file` fits rsync). It mounts nothing.
 - `eject` waits for a copy in progress (up to 24 h), unmounts the disk and powers it off:
   `OK    eject: the disk can be pulled out`.
@@ -795,7 +815,7 @@ never plug the stored disk into the NAS: mount it `ro` on another machine.
 
 ### 15.5 When the copy stops
 
-- **More than 1000 deletes in an account.** Check the account. If the deletes are wanted, sync it by
+- **More than 1000 deletes in an account.** Nothing of it was copied or deleted. Check the account. If the deletes are wanted, sync it by
   hand with the disk mounted:
 
   ```sh

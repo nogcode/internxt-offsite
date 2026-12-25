@@ -113,7 +113,7 @@ rs -r rclone:inxt:<remote> snapshots --host nas  # Tags = set (--tag <set> filte
 - A set that now goes only to the disk (no `repo` in the config) still has its old snapshots here, under its tag (guide, 13.1).
 - Tag `seed-partial`: that set never finished its initial backup and the restore will be incomplete.
 - If 429s appear, change `rclone.connections=4` to `2`.
-- If the NAS holds the exclusive lock (check after the daily backup, Sunday `verify`, `forget`/`prune`),
+- If the NAS holds the exclusive lock (check after the daily backup, daily `verify`, `forget`/`prune`),
   restic waits and only prints `repo already locked, waiting up to 3h0m0s for the lock`: do not interrupt it.
   If it exits with 11 after 3 h, rerun the command. Never `unlock` from here: it does not remove the NAS's live lock
   (only stale ones), and `unlock --remove-all` would remove it.
@@ -183,13 +183,13 @@ restic -r <disk>/<repo> restore <id>:<subpath> --target <target> --exclude-xattr
 On a machine **other than the NAS** (live USB or VM) and with no access to the NAS. The first one when
 the initial backup of `services` finishes; after that, once a year.
 
-With the NAS running (this rehearsal, E1 from Internxt or E3), restore on a weekday, after
+With the NAS running (this rehearsal, E1 from Internxt or E3), restore after
 the daily backup passes its check (`OK    repo <R> check: no structural errors` in `logs/tick.log`;
-while the repo is still in its initial backup there is no check), and finish before the next 04:30. Never on a Sunday
-(`verify` at 06:00; `maintenance` on the first Sunday, at 07:00). With `--retry-lock` the restore
+while the repo is still in its initial backup there is no check), and finish before the next 04:30. Start when the
+`verify` of 06:00 has ended, and never on the first Sunday of the month (`maintenance` at 07:00). With `--retry-lock` the restore
 only waits for the NAS; the NAS pays the cost: while you restore it cannot take its exclusive lock, and its
 check, `verify` or `prune` exit with 11, are retried once after 30 min and then fail (alert).
-A failed check blocks `forget`/`prune` until the next green one. Nothing is lost.
+Nothing is lost.
 
 - [ ] The kit's sha256 matches the one written down and it is the latest exported.
 - [ ] **YubiKey A only**: `age-plugin-yubikey --identity` and `recovery-kit test -i` (or `age -d … | tar -t`) give OK.
