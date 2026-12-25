@@ -54,7 +54,9 @@ func Rsync(ctx context.Context, src, dst string, excludes []string, dryRun bool)
 	if fi.IsDir() {
 		src, dst = src+"/", dst+"/"
 	}
-	args := []string{"-aHAX", "--numeric-ids", "--delete", "--delete-excluded", "--filter=-x security.*", "--stats", "--no-h"}
+	// sr: on both sides. --delete-excluded leaves a rule without them out of the receiver, which then
+	// tries to remove the label a kernel with SMACK puts on each new file, and fails (exit 23)
+	args := []string{"-aHAX", "--numeric-ids", "--delete", "--delete-excluded", "--filter=-xsr security.*", "--stats", "--no-h"}
 	args = append(args, excludes...)
 	if dryRun {
 		args = append(args, "-n")
