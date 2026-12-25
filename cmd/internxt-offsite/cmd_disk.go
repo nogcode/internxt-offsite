@@ -18,7 +18,6 @@ import (
 	"github.com/nogcode/internxt-offsite/internal/notify"
 	"github.com/nogcode/internxt-offsite/internal/schedule"
 	"github.com/nogcode/internxt-offsite/internal/sets"
-	"github.com/robfig/cron/v3"
 )
 
 const minFree = 5 // percent of the disk free, or nothing is copied
@@ -94,7 +93,7 @@ func diskAction(ctx context.Context, c *config.Config, w io.Writer, dev disk.Dev
 		if n, err = newDiskNotifier(c.Notify, c.Disk.URLFile, base); err != nil {
 			fmt.Fprintf(w, "WARN  alerts: %v; no alerts are sent this time\n", err)
 		}
-		x.st.LastStart, x.st.LastError = time.Now(), ""
+		x.st.Begin(c.Disk.Schedule, time.Now())
 		x.warn("disk state", x.st.Save(base))
 		if n != nil {
 			x.warn("alerts", n.Start(ctx, notify.CheckDisk, rid))
@@ -308,9 +307,8 @@ func tickDisk(ctx context.Context, c *config.Config, w io.Writer, now time.Time)
 	if err != nil {
 		return fmt.Errorf("disk: %w", err)
 	}
-	sched, err := cron.ParseStandard(c.Disk.Schedule)
-	if err != nil || !st.Due(sched, now) {
-		return err
+	if !st.Due(c.Disk.Schedule, now, c.Schedule.MaxRetries) {
+		return nil
 	}
 	dev, lock, err := findAndLock(ctx, c)
 	if errors.Is(err, disk.ErrNone) || errors.Is(err, disk.ErrSeveral) || errors.Is(err, schedule.ErrBusy) {

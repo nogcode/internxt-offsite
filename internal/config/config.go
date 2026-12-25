@@ -64,6 +64,7 @@ type Schedule struct {
 	Run         string `toml:"backup"`
 	Verify      string `toml:"verify"`
 	Maintenance string `toml:"maintenance"`
+	MaxRetries  int    `toml:"max_retries"` // of a scheduled action that was cut or lost the network, the disk copy too
 }
 
 type Bandwidth struct {
@@ -142,7 +143,7 @@ const DefaultHookTimeout = Duration(30 * time.Minute)
 // Default returns a config holding every default; Load decodes over it.
 func Default() *Config {
 	return &Config{
-		Schedule:  Schedule{Run: "30 4 * * *", Verify: "0 6 * * *", Maintenance: "0 7 * * 0"},
+		Schedule:  Schedule{Run: "30 4 * * *", Verify: "0 6 * * *", Maintenance: "0 7 * * 0", MaxRetries: 5},
 		Bandwidth: Bandwidth{Timetable: "00:00,25M", Connections: 4},
 		Seed:      Seed{TrancheTarget: Duration(20 * time.Hour)},
 		Retention: Retention{Default: Keep{Daily: 14, Weekly: 4, Monthly: 12, Yearly: 2}},

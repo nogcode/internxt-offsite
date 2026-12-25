@@ -219,11 +219,11 @@ func TestDiskCopySignal(t *testing.T) {
 	}
 }
 
-// run-due finishes what was cut, without waiting for the schedule, and never repeats what failed.
+// run-due finishes what was cut, without waiting for the schedule but not for ever, and never repeats what failed.
 func TestRunDueGoesOnWithACutDiskCopy(t *testing.T) {
 	c, fakes := diskFixture(t)
 	base := c.General.BaseDir
-	c.Disk.Schedule = "0 0 1 1 *"
+	c.Disk.Schedule, c.Schedule.MaxRetries = "0 0 1 1 *", 2
 	tickOnce := func(ctx context.Context) (st disk.State, ran bool) {
 		t.Helper()
 		before, err := disk.ReadState(base)
@@ -259,6 +259,10 @@ func TestRunDueGoesOnWithACutDiskCopy(t *testing.T) {
 
 	st.LastFinish = time.Time{} // as a crash leaves it
 	mustDo(t, st.Save(base))
+	if _, ran = tickOnce(t.Context()); ran {
+		t.Error("a third retry of two")
+	}
+	c.Schedule.MaxRetries = 3
 	c.Disk.CloudAccounts = []string{"empty:"}
 	if st, ran = tickOnce(t.Context()); !ran || st.LastResult != exitcode.Partial {
 		t.Fatalf("a failed copy: ran %v, %+v", ran, st)

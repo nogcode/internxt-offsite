@@ -14,8 +14,9 @@ type State struct {
 	LastFinish time.Time         `json:"last_finish"`
 	LastResult int               `json:"last_result"` // exit code
 	LastError  string            `json:"last_error,omitempty"`
-	Cut        bool              `json:"cut,omitempty"`   // the last copy or its scrub was cut short: run-due goes on with it
-	Disks      map[string]Record `json:"disks,omitempty"` // by filesystem UUID
+	Cut        bool              `json:"cut,omitempty"`     // the last copy or its scrub was cut short: run-due goes on with it
+	Retries    int               `json:"retries,omitempty"` // copies since the scheduled one that was cut
+	Disks      map[string]Record `json:"disks,omitempty"`   // by filesystem UUID
 }
 
 // Record is what is known of one rotated disk.
@@ -28,10 +29,25 @@ type Record struct {
 // WasCut reports whether the last copy was cut, also by a crash, which leaves it without a finish.
 func (s State) WasCut() bool { return s.Cut || s.LastFinish.Before(s.LastStart) }
 
-// Due reports whether run-due copies at now: a time of sched has passed since
-// the last start, or the last copy was cut.
-func (s State) Due(sched cron.Schedule, now time.Time) bool {
-	return !sched.Next(s.LastStart).After(now) || s.WasCut()
+// Due reports whether run-due copies at now: a time of the cron expression has
+// passed since the last start, or the last copy was cut and has retries left.
+func (s State) Due(expr string, now time.Time, maxRetries int) bool {
+	return s.slotPassed(expr, now) || s.WasCut() && s.Retries < maxRetries
+}
+
+// Begin marks the start of a copy at now, counting it as a retry when it goes on with one that was cut.
+func (s *State) Begin(expr string, now time.Time) {
+	if s.WasCut() && !s.slotPassed(expr, now) {
+		s.Retries++
+	} else {
+		s.Retries = 0
+	}
+	s.LastStart, s.LastError = now, ""
+}
+
+func (s State) slotPassed(expr string, now time.Time) bool {
+	sched, err := cron.ParseStandard(expr) // "": only by hand
+	return err == nil && !sched.Next(s.LastStart).After(now)
 }
 
 // ScrubDue reports whether the disk needs a scrub: monthly; while damaged,

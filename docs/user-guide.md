@@ -209,6 +209,7 @@ go back. In the main menu, `Esc` only moves the cursor to `Quit without saving`.
 | `repos.crit` / `repos.main` | `offsite/restic-crit` / `offsite/restic-main` | two repos, one password |
 | `bandwidth.speed_limits` | `"00:00,25M"` | cap; `[Day-]HH:MM,RATE` entries (`Mon`…`Sun`) separated by spaces, `M` = MiB/s, `upload:download` |
 | `bandwidth.connections` | `4` | default; if 429s show up, lower it to 2 |
+| `schedule.max_retries` | `5` | per scheduled time (section 5) |
 | `initial_backup.batch_upload_time` | `"20h"` | upload time of each batch of the initial backup at the measured speed; each one leaves a snapshot |
 | `retention.default` | 14 / 4 / 12 / 2 | daily / weekly / monthly / yearly |
 | `[[set]] photos` | repo `main`, order 2, `btrfs`, `expected_size` | hooks commented out |
@@ -330,9 +331,11 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /srv/internxt-
 | `verify` | `0 6 * * *`: daily at 06:00 | read-back, check and reread of the next part (section 9) |
 | `maintenance` | `0 7 * * 0`: Sundays at 07:00 | forget, prune and restore test; never during the initial backup |
 
-Retries: after exit 10 or a fatal restic error, 30 min later with one connection
-less (at most 3 aborts per slot); after exit 11, once 30 min later. Exit 14 is not retried.
-An action stopped by a signal or a reboot stays due: the next `run-due` starts it again.
+Retries, at most `schedule.max_retries` (5) per scheduled time, then the action waits for its next one; `0`: none.
+
+- Stopped by a signal, a crash or a reboot: at the next `run-due`. The disk copy too (15.2).
+- Exit 10 or a fatal restic error: 30 min later with one connection less.
+- Exit 11: once, 30 min later. Any other failure, exit 14 too, is not retried.
 
 ### 5.1 Connection check
 
@@ -744,8 +747,8 @@ retention = { daily = 30, weekly = 12, monthly = 6 }
 ### 15.2 What `disk` does
 
 `$BASE/bin/internxt-offsite disk` by hand, or `run-due` once a time of `schedule` has passed since the
-last copy started, or at once when the last copy was cut (a signal, a reboot).
-One that failed waits for `schedule`:
+last copy started, or at once when the last copy was cut (a signal, a
+reboot), at most `schedule.max_retries` times. One that failed waits for `schedule`:
 
 1. Finds the one disk with the label (`lsblk`). None or several: exit 1 by hand; `run-due` does
    nothing at all, and the copy waits for a tick with one disk plugged in.
@@ -790,7 +793,7 @@ One that failed waits for `schedule`:
 ### 15.3 `status`, `doctor` and `eject`
 
 - `status` adds `disk copy:`: `running now`, the last copy (start, duration, exit code and its first
-  `FAIL` line; `not complete` when `run-due` has to go on with it), each disk by UUID with its last clean copy
+  `FAIL` line; `not complete` when it was cut), each disk by UUID with its last clean copy
   and last scrub, and the disk plugged in now.
 - `doctor` adds `disk config`, `disk alerts` (`WARN` until the checks exist), `disk tools`, `disk` (none plugged in is `WARN`), `cloud account A`
   (lists something within 1 min) and `disk set X` (its `exclude_file` fits rsync). It mounts nothing.

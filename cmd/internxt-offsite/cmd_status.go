@@ -88,10 +88,11 @@ func statusDisk(ctx context.Context, c *config.Config, w io.Writer) error {
 	line := "  last " + when(st.LastStart)
 	switch {
 	case st.LastStart.IsZero():
-	case st.LastFinish.Before(st.LastStart):
-		line += ", not finished"
-	case st.Cut:
-		line += fmt.Sprintf(", %s, not complete: run-due goes on with it", st.LastFinish.Sub(st.LastStart).Round(time.Second))
+	case st.WasCut():
+		line += ", not complete"
+		if c.Disk.Schedule != "" && st.Retries < c.Schedule.MaxRetries {
+			line += ": run-due goes on with it"
+		}
 	default:
 		line += fmt.Sprintf(", %s, exit %d (%s)", st.LastFinish.Sub(st.LastStart).Round(time.Second), st.LastResult, exitcode.Text(st.LastResult))
 	}
@@ -142,12 +143,14 @@ func statusRemote(ctx context.Context, c *config.Config, w io.Writer) error {
 		line := fmt.Sprintf("  %-12s last %s", label(a), when(s.LastStart))
 		switch {
 		case s.LastStart.IsZero():
+		case s.LastFinish.IsZero(): // it runs now, or it was cut
+			line += ", not finished"
 		case s.LastFinish.Before(s.LastStart): // the seed's nested verify is recorded as started at the window end
 			line = fmt.Sprintf("  %-12s last %s, exit %d (%s), also counts for the runs due until %s", label(a), when(s.LastFinish), s.LastResult, exitcode.Text(s.LastResult), when(s.LastStart))
 		default:
 			line += fmt.Sprintf(", %s, exit %d (%s)", s.LastFinish.Sub(s.LastStart).Round(time.Second), s.LastResult, exitcode.Text(s.LastResult))
 		}
-		if !s.NextRetry.IsZero() {
+		if !s.NextRetry.IsZero() && !s.LastFinish.IsZero() {
 			line += fmt.Sprintf(", retry at %s with %d connection(s)", when(s.NextRetry), s.RetryConnections)
 		}
 		fmt.Fprintln(w, line)

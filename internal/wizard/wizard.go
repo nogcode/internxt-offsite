@@ -155,7 +155,8 @@ func (w *wiz) schedule() (string, []item) {
 	return "Schedule", []item{
 		w.text("schedule.backup", "Backup schedule"+cronHint, &s.Run),
 		w.text("schedule.verify", "Verification schedule"+cronHint, &s.Verify),
-		w.text("schedule.maintenance", "Maintenance schedule (cron: minute hour day month weekday)", &s.Maintenance),
+		w.text("schedule.maintenance", "Maintenance schedule"+cronHint, &s.Maintenance),
+		number(w, "schedule.max_retries", "Retries of a task that was cut or lost the network", &s.MaxRetries),
 	}
 }
 

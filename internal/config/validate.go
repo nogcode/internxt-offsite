@@ -159,6 +159,10 @@ func (c *Config) check(file string, lines map[string]int) *checker {
 		}
 	}
 
+	if c.Schedule.MaxRetries < 0 {
+		v.add("schedule.max_retries", "must be >= 0")
+	}
+
 	if err := checkTimetable(c.Bandwidth.Timetable); err != nil {
 		v.add("bandwidth.speed_limits", "%v", err)
 	}

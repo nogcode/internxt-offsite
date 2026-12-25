@@ -271,7 +271,7 @@ func at(t *testing.T, s string) time.Time {
 func TestTickRunsWhatIsDue(t *testing.T) {
 	c := testConfig(t, "data")
 	base := c.General.BaseDir
-	c.Schedule = config.Schedule{Run: "30 4 * * *", Verify: "0 6 * * 0", Maintenance: "0 6 1 * *"}
+	c.Schedule = config.Schedule{Run: "30 4 * * *", Verify: "0 6 * * 0", Maintenance: "0 6 1 * *", MaxRetries: 2}
 	c.Bandwidth.Connections = 4
 	const (
 		fatalPartial = -1 // a set hit restic exit 1
@@ -311,6 +311,11 @@ func TestTickRunsWhatIsDue(t *testing.T) {
 		{"it is retried", "", nil, []string{"run/3"}, exitcode.OK},
 		{"stopped by a reboot", "2026-10-31 04:31:00", map[string]int{schedule.Run: stopped}, []string{"run/4"}, exitcode.Fail},
 		{"it goes on after it", "2026-10-31 04:46:00", nil, []string{"run/4"}, exitcode.OK},
+		{"stopped again and again", "2026-11-02 04:31:00", map[string]int{schedule.Run: stopped}, []string{"run/4"}, exitcode.Fail},
+		{"first retry", "", map[string]int{schedule.Run: stopped}, []string{"run/4"}, exitcode.Fail},
+		{"last retry", "", map[string]int{schedule.Run: stopped}, []string{"run/4"}, exitcode.Fail},
+		{"no more until the next slot, only the verify still due", "2026-11-02 05:46:00", nil, []string{"verify/4"}, exitcode.OK},
+		{"next slot after it", "2026-11-03 04:31:00", nil, []string{"run/4"}, exitcode.OK},
 	} {
 		st, err := schedule.Load(base)
 		mustDo(t, err)
@@ -336,7 +341,7 @@ func TestTickRunsWhatIsDue(t *testing.T) {
 // before its tranches, and is not due again after it.
 func TestTickRunsVerifyInsideTheSeedRun(t *testing.T) {
 	c := testConfig(t, "data") // no seed state: seeding
-	c.Schedule = config.Schedule{Run: "30 4 * * *", Verify: "0 6 * * 0", Maintenance: "0 6 1 * *"}
+	c.Schedule = config.Schedule{Run: "30 4 * * *", Verify: "0 6 * * 0", Maintenance: "0 6 1 * *", MaxRetries: 2}
 	var ran []string
 	fakeActions(t, func(ctx context.Context, name string, e *env) int {
 		ran = append(ran, name)

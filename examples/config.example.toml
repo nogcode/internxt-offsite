@@ -17,6 +17,7 @@ remote = "offsite/restic-main"
 backup = "30 4 * * *"
 verify = "0 6 * * *"
 maintenance = "0 7 * * 0"  # forget, prune and restore-test
+max_retries = 5            # of a task that was cut (reboot, signal) or lost the network, the disk copy too; then it waits for its schedule
 
 [bandwidth]
 speed_limits = "00:00,25M"  # rclone --bwlimit syntax

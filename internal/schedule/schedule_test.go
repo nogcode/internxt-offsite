@@ -41,7 +41,7 @@ func fixed(s string) time.Time {
 // verify on Sundays at 06:00, maintenance at 07:00.
 func testConfig(conns int) *config.Config {
 	return &config.Config{
-		Schedule:  config.Schedule{Run: "30 4 * * *", Verify: "0 6 * * 0", Maintenance: "0 7 * * 0"},
+		Schedule:  config.Schedule{Run: "30 4 * * *", Verify: "0 6 * * 0", Maintenance: "0 7 * * 0", MaxRetries: 3},
 		Bandwidth: config.Bandwidth{Connections: conns},
 	}
 }
@@ -150,7 +150,8 @@ func play(t *testing.T, st State, attempts ...attempt) []string {
 	var got []string
 	for _, end := range attempts {
 		finish := now.Add(10 * time.Minute)
-		Record(st, a, now, finish, end.code, end.fatal)
+		Begin(st, a, now, c.Schedule.MaxRetries)
+		Record(st, a, now, finish, end.code, end.fatal, c.Schedule.MaxRetries)
 		if early, err := Due(finish.Add(retryDelay-time.Second), c, st, false); err != nil || len(early) != 0 {
 			t.Fatalf("due before the retry delay: %q %v", show(early), err)
 		}
@@ -190,20 +191,21 @@ func TestRecordPlansRetries(t *testing.T) {
 }
 
 func TestRetriesStopAfterTheBudgetUntilTheNextSlot(t *testing.T) {
+	maxRetries := testConfig(3).Schedule.MaxRetries
 	st := starts("", "2026-06-03 04:30:05", "2026-06-03 04:30:05")
 	for range 2 { // the second slot starts with a fresh budget
 		var attempts []attempt
-		for i := range maxAborts { // both kinds share the budget
+		for i := range maxRetries + 1 { // both kinds share the budget
 			attempts = append(attempts, []attempt{transport, fatal}[i%2])
 		}
 		got := play(t, st, attempts...)
 		for i, due := range got {
-			if retried := due != ""; retried != (i < maxAborts-1) {
-				t.Errorf("after abort %d of %d: due %q", i+1, maxAborts, due)
+			if retried := due != ""; retried != (i < maxRetries) {
+				t.Errorf("after abort %d with %d retries: due %q", i+1, maxRetries, due)
 			}
 		}
 	}
-	Record(st, Action{Name: Run, Connections: 1}, at("2026-06-04 04:30:00"), at("2026-06-04 04:40:00"), exitcode.Transport, false)
+	Record(st, Action{Name: Run, Connections: 1}, at("2026-06-04 04:30:00"), at("2026-06-04 04:40:00"), exitcode.Transport, false, maxRetries+1)
 	if n := st[Run].RetryConnections; n != 1 {
 		t.Errorf("a retry of 1 connection gets %d, want 1", n)
 	}

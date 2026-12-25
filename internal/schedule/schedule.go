@@ -24,7 +24,6 @@ const (
 
 const (
 	retryDelay   = 30 * time.Minute
-	maxAborts    = 3         // transport aborts or restic exit 1 per scheduled slot before giving up
 	windowMargin = time.Hour // seed tranches stop 1 h before the next run (04:30 -> 03:30)
 	futureSlack  = 24 * time.Hour
 )
@@ -36,14 +35,14 @@ type Action struct {
 	Retry       bool // a retry of the last attempt, not a new scheduled slot
 }
 
-// ActionState is the last finished attempt of an action and its pending retry.
+// ActionState is the last attempt of an action and its pending retry.
 type ActionState struct {
 	LastStart        time.Time `json:"last_start,omitzero"`
-	LastFinish       time.Time `json:"last_finish,omitzero"`
+	LastFinish       time.Time `json:"last_finish,omitzero"` // zero: it was cut, or it is running
 	LastResult       int       `json:"last_result"`
 	NextRetry        time.Time `json:"next_retry,omitzero"`
 	RetryConnections int       `json:"retry_connections,omitzero"`
-	Aborts           int       `json:"aborts,omitzero"` // transport aborts and restic exit 1 since the last scheduled start
+	Aborts           int       `json:"aborts,omitzero"` // starts since the scheduled one, which counts
 	LockRetried      bool      `json:"lock_retried,omitzero"`
 }
 
@@ -119,26 +118,39 @@ func slotPassed(sched cron.Schedule, last, now time.Time) bool {
 	return !n.IsZero() && !n.After(now)      // zero: the expression never fires
 }
 
-// Record stores a finished attempt of a (from Due) with its exit code and plans
-// the retry: after exitcode.Transport, or when fatal (a set hit restic exit 1,
-// which run reports as exitcode.Partial), one retry 30 min later with one connection
-// less (min 1), until 3 aborts in the slot; after exitcode.Locked one retry 30
-// min later. Anything else, exitcode.Partial included, waits for the next slot.
-func Record(st State, a Action, start, finish time.Time, code int, fatal bool) {
+// Begin stores that a (from Due) starts, as it must read if nothing is stored
+// after it because of a crash, a reboot or a signal: due again at once, until
+// maxRetries retries of the slot.
+func Begin(st State, a Action, start time.Time, maxRetries int) {
 	s := st[a.Name]
 	if !a.Retry { // a new slot gets a fresh retry budget
 		s.Aborts, s.LockRetried = 0, false
 	}
+	s.Aborts++
+	s.LastStart, s.LastFinish = start, time.Time{}
+	s.NextRetry, s.RetryConnections = time.Time{}, 0
+	if s.Aborts <= maxRetries {
+		s.NextRetry, s.RetryConnections = start, a.Connections
+	}
+	st[a.Name] = s
+}
+
+// Record stores how the attempt of a from Begin ended and plans the retry:
+// after exitcode.Transport, or when fatal (a set hit restic exit 1,
+// which run reports as exitcode.Partial), one 30 min later with one connection
+// less (min 1), until maxRetries in the slot; after exitcode.Locked one retry 30
+// min later. Anything else, exitcode.Partial included, waits for the next slot.
+func Record(st State, a Action, start, finish time.Time, code int, fatal bool, maxRetries int) {
+	s := st[a.Name]
 	s.LastStart, s.LastFinish, s.LastResult = start, finish, code
 	s.NextRetry, s.RetryConnections = time.Time{}, 0
 	switch {
 	case code == exitcode.Transport || fatal:
-		s.Aborts++
-		if s.Aborts < maxAborts {
+		if s.Aborts <= maxRetries {
 			s.NextRetry, s.RetryConnections = finish.Add(retryDelay), max(1, a.Connections-1)
 		}
 	case code == exitcode.Locked:
-		if !s.LockRetried {
+		if !s.LockRetried && s.Aborts <= maxRetries {
 			s.LockRetried = true
 			s.NextRetry, s.RetryConnections = finish.Add(retryDelay), a.Connections
 		}

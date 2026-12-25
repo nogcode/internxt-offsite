@@ -87,6 +87,7 @@ func TestValidateNamesTheKeyInError(t *testing.T) {
 		{"bad cron", func(c *Config) { c.Schedule.Run = "30 4 * *" }, "schedule.backup"},
 		{"bad verify cron", func(c *Config) { c.Schedule.Verify = "61 * * * *" }, "schedule.verify"},
 		{"bad maintenance cron", func(c *Config) { c.Schedule.Maintenance = "" }, "schedule.maintenance"},
+		{"negative retries", func(c *Config) { c.Schedule.MaxRetries = -1 }, "schedule.max_retries"},
 		{"cron descriptor", func(c *Config) { c.Schedule.Run = "@every 1s" }, "schedule.backup"},
 		{"cron tz", func(c *Config) { c.Schedule.Run = "CRON_TZ=UTC 30 4 * * *" }, "schedule.backup"},
 		{"cron dom and dow", func(c *Config) { c.Schedule.Maintenance = "0 7 1-7 * 0" }, "schedule.maintenance"},

@@ -143,15 +143,19 @@ func tick(ctx context.Context, c *config.Config, w io.Writer, now time.Time) err
 		}
 		fmt.Fprintf(w, "START %s: %s, %d connections\n", label(a.Name), why, a.Connections)
 		start := clock()
+		schedule.Begin(st, a, start, c.Schedule.MaxRetries)
+		if saveErr = errors.Join(saveErr, schedule.Save(base, st)); saveErr != nil {
+			return exitcode.Fail // unrecorded, it would start again and again
+		}
 		code := e.session(ctx, a.Name, act.check, act.fn)
 		if start.Before(notBefore) {
 			start = notBefore
 		}
 		worst = max(worst, code)
 		if ctx.Err() != nil && code != exitcode.OK {
-			return code // stopped, as by a reboot: it stays due and the next run-due does it
+			return code // stopped, as by a reboot: the next run-due does it, as Begin left it
 		}
-		schedule.Record(st, a, start, clock(), code, e.fatal)
+		schedule.Record(st, a, start, clock(), code, e.fatal, c.Schedule.MaxRetries)
 		saveErr = errors.Join(saveErr, schedule.Save(base, st))
 		return code
 	}
