@@ -27,7 +27,7 @@ import (
 )
 
 // pinned host binaries under <base_dir>/bin
-var wantVersions = map[string]string{"restic": "0.19.1", "rclone": "1.76.0"}
+var wantVersions = map[string]string{"restic": "0.20.0", "rclone": "1.76.1"}
 
 func cmdDoctor(c *config.Config, args []string) error {
 	if len(args) > 0 {
@@ -270,7 +270,7 @@ func binVersion(ctx context.Context, bin, want string) (string, error) {
 	return got, nil
 }
 
-// parseVersion reads "restic 0.19.1 compiled ..." or "rclone v1.76.0".
+// parseVersion reads "restic 0.20.0 compiled ..." or "rclone v1.76.1".
 func parseVersion(out string) string {
 	line, _, _ := strings.Cut(out, "\n")
 	f := strings.Fields(line)

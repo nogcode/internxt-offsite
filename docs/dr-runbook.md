@@ -69,24 +69,24 @@ age -d -i ~/yk-id.txt kit-<date>.tar.age | tar -x -C "$K"   # asks for PIN and t
 Optional, without writing anything decrypted: `internxt-offsite -c <config.toml> recovery-kit test -i ~/yk-id.txt kit-<date>.tar.age`
 (any valid config works, e.g. `examples/config.example.toml`).
 
-## 4. restic 0.19.1 and rclone 1.76.0
+## 4. restic 0.20.0 and rclone 1.76.1
 
 ```bash
 D=/root/dr; mkdir -p "$D/bin"; cd "$(mktemp -d)"
 ARCH=amd64                                       # or arm64
-curl -fLO https://github.com/restic/restic/releases/download/v0.19.1/restic_0.19.1_linux_$ARCH.bz2
-curl -fLO https://downloads.rclone.org/v1.76.0/rclone-v1.76.0-linux-$ARCH.zip
-sha256sum restic_0.19.1_linux_$ARCH.bz2 rclone-v1.76.0-linux-$ARCH.zip   # = table below
-bzip2 -dc restic_0.19.1_linux_$ARCH.bz2 > restic
-unzip -p rclone-v1.76.0-linux-$ARCH.zip rclone-v1.76.0-linux-$ARCH/rclone > rclone
+curl -fLO https://github.com/restic/restic/releases/download/v0.20.0/restic_0.20.0_linux_$ARCH.bz2
+curl -fLO https://downloads.rclone.org/v1.76.1/rclone-v1.76.1-linux-$ARCH.zip
+sha256sum restic_0.20.0_linux_$ARCH.bz2 rclone-v1.76.1-linux-$ARCH.zip   # = table below
+bzip2 -dc restic_0.20.0_linux_$ARCH.bz2 > restic
+unzip -p rclone-v1.76.1-linux-$ARCH.zip rclone-v1.76.1-linux-$ARCH/rclone > rclone
 install -m 0755 restic rclone "$D/bin/"
 export PATH="$D/bin:$PATH"                       # restic runs "rclone" from the PATH
 ```
 
 | File | amd64 | arm64 |
 |---|---|---|
-| `restic_0.19.1_linux_<arch>.bz2` | `f415415624dcc452f2a02b8c33641791a8c6d6d3b65bbb3543fcf9a25151585c` | `a5f64aaab53d51e311fa3829124c5b703f2d14cf187d8640b6be3b2b49376465` |
-| `rclone-v1.76.0-linux-<arch>.zip` | `b00f00b3266c3764413afe599d3ec316f6f43b3e0ea8a0bc1d186d2133e46df7` | `ee169016675e23a69d77240565133ff7dbc9b33d16fa8f7053d4af39f1eaeb78` |
+| `restic_0.20.0_linux_<arch>.bz2` | `0ccd9fa7885074a24603b051e01bf9bd8b5e45d6a1791e9d9887e9e9372107f7` | `1188daded239bccb5952a01d2ad33e77a0d3dc34f9d9fc1e7fdda618d44938ef` |
+| `rclone-v1.76.1-linux-<arch>.zip` | `76e009a1d5d9325eeec3f9e0f6140c48f7b06a8cc66cec4d8ce8f1024ffa6c31` | `3eef4b7ed3f71f9d8c37ab63939caafb35f61441819bb91c53b4ce5c1181c698` |
 
 These are the publishers' SHA256SUMS (the same ones `install` checks).
 `versions.txt` has the sha256 of the extracted binaries, for the NAS's architecture only:

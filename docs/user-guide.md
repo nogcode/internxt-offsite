@@ -23,8 +23,8 @@ $BASE/bin/internxt-offsite status
 
 - [ ] NAS or Linux server, x86_64 or arm64, SSH as root. Btrfs only for sets with `snapshot = "btrfs"`.
 - [ ] `btrfs-progs` in the scheduler's `PATH` (section 5) for sets with `snapshot = "btrfs"`.
-- [ ] `internxt-offsite` binary for linux/amd64 or linux/arm64. `install` downloads `restic` 0.19.1 and
-      `rclone` 1.76.0 with their sha256 checked; without network, copy them yourself to `BASE/bin/`.
+- [ ] `internxt-offsite` binary for linux/amd64 or linux/arm64. `install` downloads `restic` 0.20.0 and
+      `rclone` 1.76.1 with their sha256 checked; without network, copy them yourself to `BASE/bin/`.
 - [ ] Docker is **not** a requirement of the tool: only your services and the hooks that call it use it.
 - [ ] Internxt account whose plan includes rclone access, and 2FA. The email, the
       password and the 2FA recovery codes are kept elsewhere: the recovery kit does not hold them.
@@ -78,6 +78,9 @@ if it first passes `sha256sum -c SHA256SUMS --ignore-missing` and
 - fails if `bin/internxt-offsite`, `bin/restic`, `bin/rclone`, `etc/config.toml` or their
   directories up to `BASE` are not owned by root or are writable by group or others (`run-due` runs them as root);
 - prints the next steps.
+
+To update, run the new binary's `install` on the same `BASE` while nothing runs (`status`), then `doctor`: it
+replaces the three binaries and keeps the config, the secrets and the state. Then create the recovery kit again (11).
 
 `BASE` is absolute and has no spaces, quotes, `\` or commas: restic splits the path of `bin/rclone` on them.
 
@@ -228,7 +231,7 @@ A shrink is reported once: the next backup compares with this backup.
 
 | Line | Checks |
 |---|---|
-| `config`, `restic`, `rclone` | valid config; versions 0.19.1 and 1.76.0 |
+| `config`, `restic`, `rclone` | valid config; versions 0.20.0 and 1.76.1 |
 | `secrets` | `secrets/` 0700, files owned by root no more open than 0600; requires `restic.pw` and the ping URLs file |
 | `base_dir` | binaries, `etc/config.toml` and their directories writable only by root. If it fails, `restic`, `rclone` and `login` show `SKIP ... base_dir failed` (nothing in `bin/` is run), and every other command refuses with exit 1 before running anything |
 | `alerts` | `OK    alerts: Healthchecks ping_urls_file valid`, and `WARN  alerts: no ping URL for <check>: Healthchecks cannot alert about it` for each check without a URL. A missing file, another mode, a non-https URL or no `daily` gives `FAIL` |

@@ -431,7 +431,7 @@ keeps them apart.
 1. Open: age-plugin-yubikey --identity > id.txt; age -d -i id.txt kit.tar.age |
    tar -x -C <tmpfs dir>; (cd <tmpfs dir> && sha256sum -c MANIFEST.sha256).
    Have the Internxt email, password and 2FA (or recovery codes) at hand.
-2. Any Linux: static restic 0.19.1 and rclone 1.76.0, both first on PATH
+2. Any Linux: static restic 0.20.0 and rclone 1.76.1, both first on PATH
    (restic runs "rclone" from there). Check each release archive against its
    publisher's SHA256SUMS; versions.txt has the sha256 of the binaries
    installed on the NAS (its architecture only).

@@ -24,7 +24,7 @@ it (`restore-test`, `restore`, and `docs/dr-runbook.md`).
 - Btrfs only for sets with `snapshot = "btrfs"`; other sets back up the live files. The disk copy
   needs Btrfs disks, `btrfs-progs`, `rsync` and `util-linux`.
 - An Internxt account whose plan includes rclone access.
-- restic 0.19.1 and rclone 1.76.0: `setup` (or `install`) downloads them from their upstream
+- restic 0.20.0 and rclone 1.76.1: `setup` (or `install`) downloads them from their upstream
   releases and checks their sha256. They are not redistributed here.
 
 ## Install from a release
