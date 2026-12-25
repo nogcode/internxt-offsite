@@ -186,7 +186,7 @@ the initial backup of `services` finishes; after that, once a year.
 With the NAS running (this rehearsal, E1 from Internxt or E3), restore after
 the daily backup passes its check (`OK    repo <R> check: no structural errors` in `logs/tick.log`;
 while the repo is still in its initial backup there is no check), and finish before the next 04:30. Start when the
-`verify` of 06:00 has ended, and never on the first Sunday of the month (`maintenance` at 07:00). With `--retry-lock` the restore
+`verify` of 06:00 has ended, and never on a Sunday (`maintenance` at 07:00). With `--retry-lock` the restore
 only waits for the NAS; the NAS pays the cost: while you restore it cannot take its exclusive lock, and its
 check, `verify` or `prune` exit with 11, are retried once after 30 min and then fail (alert).
 Nothing is lost.

@@ -264,7 +264,7 @@ $BASE/bin/internxt-offsite init main
 nohup $BASE/bin/internxt-offsite start > "$BASE/logs/first-run.txt" 2>&1 &
 ```
 
-- Check in Healthchecks that each check leaves the "new" state: `daily` and `tripwire` after the first `run-due`, `seed` with the first batch uploaded, `verify` at its first 06:00 and `monthly` with the first `maintenance` (first Sunday of the month with the initial backup finished). If one is still "new" past that point, its URL is missing or wrong (`WARN  alerts` from `doctor`, 6.2).
+- Check in Healthchecks that each check leaves the "new" state: `daily` and `tripwire` after the first `run-due`, `seed` with the first batch uploaded, `verify` at its first 06:00 and `monthly` with the first `maintenance` (the first Sunday after the initial backup). If one is still "new" past that point, its URL is missing or wrong (`WARN  alerts` from `doctor`, 6.2).
 
 ### 4.4 Output of the initial backup
 
@@ -328,7 +328,7 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /srv/internxt-
 |---|---|---|
 | `backup` | `30 4 * * *`: daily at 04:30 | incrementals, read-back and check; during the initial backup, batches until 03:30 |
 | `verify` | `0 6 * * *`: daily at 06:00 | read-back, check and reread of the next part (section 9) |
-| `maintenance` | `0 7 * * 0` and day ≤ 7: first Sunday at 07:00 | forget, prune and restore test; never during the initial backup |
+| `maintenance` | `0 7 * * 0`: Sundays at 07:00 | forget, prune and restore test; never during the initial backup |
 
 Retries: after exit 10 or a fatal restic error, 30 min later with one connection
 less (at most 3 aborts per slot); after exit 11, once 30 min later. Exit 14 is not retried.
@@ -355,7 +355,7 @@ Exit 14 if the last failure was a login one; 10 otherwise.
 | `daily` | 1 d / 6 h (30 h during the initial backup and until `unverified packs: 0`: each backup then lasts almost a day) | start and result of the backup from `run-due` | result other than 0, or no ping arrives |
 | `seed` | 1 d / 4 d | each batch; after the initial backup, each backup that creates a snapshot | 4 days without a ping |
 | `verify` | 1 d / 2 d | start and result of `verify` from `run-due` | check or read-back error, reread behind schedule |
-| `monthly` | 31 d / 7 d | start and result of `maintenance` | forget, prune or restore test with an error, or not run |
+| `monthly` (`maintenance`) | 7 d / 7 d | start and result of `maintenance` | forget, prune or restore test with an error, or not run |
 | `tripwire` | 1 d / 6 h | each backup: 0 clean, 13 blocks, 1 if its check fails or is incomplete | deletes blocked (section 8) |
 | `disk` | 1 d / 1 d | start and result of the disk copy (15.2) | a copy that failed, or none: also when no disk is plugged in |
 | `rotation` | 7 d / 7 d | a clean copy to another disk than the last one | the disks were not swapped for two weeks |
@@ -470,7 +470,7 @@ in `logs/tick.log`; `/13` on the `tripwire` check; `FAIL  deletion check: delete
 
 - By default 14 daily, 4 weekly, 12 monthly and 2 yearly; `retention = { ... }` in a `[[set]]` replaces it entirely.
 - Nothing is deleted during the initial backup. `forget` never deletes a snapshot with the `pre-upgrade` tag (you set it).
-- `maintenance` (first Sunday, 07:00): `forget` per set, `prune` of unused packs only
+- `maintenance` (Sundays, 07:00): `forget` per set, `prune` of unused packs only
   (`--max-repack-size 0`) and `restore-test`. After each `prune` the unused space is printed; above
   15 % (`WARN  unused space`), a `prune --max-repack-size 20G` by hand (10.3).
 
@@ -483,7 +483,7 @@ reread have passed. Otherwise:
 FAIL  forget set crit: retention: repo crit refused: nothing is deleted until a structure check and a reread have passed: no structure check yet: run verify
 ```
 
-A repo that is not green makes the monthly `maintenance` fail (exit 1). So run
+A repo that is not green makes `maintenance` fail (exit 1). So run
 `verify` once after the initial backup is finished.
 
 ### 10.2 The first forget needs confirmation
@@ -505,7 +505,7 @@ Type "forget X N" to delete them, or just Enter to skip this set:
 - Type exactly `forget X N`. Any other answer skips the set (`... was not confirmed; set skipped`) and the command exits with 1.
 - Without a terminal, `forget --ask` exits with 2 without touching anything.
 - While it waits, it holds the lock (`run-due` skips that pass with `SKIP`, exit 0): do not leave it waiting.
-- `run-due` never confirms: without the `forget --ask`, `monthly` turns red every month until you do it.
+- `run-due` never confirms: without the `forget --ask`, `monthly` turns red at every `maintenance` until you do it.
 
 ### 10.3 Prune with repacking
 
@@ -744,8 +744,8 @@ retention = { daily = 30, weekly = 12, monthly = 6 }
 ### 15.2 What `disk` does
 
 `$BASE/bin/internxt-offsite disk` by hand, or `run-due` once a time of `schedule` has passed since the
-last copy started, or at once when the last copy was cut (a signal, a reboot, an account out of time), up to
-4 copies in a row. One that failed waits for `schedule`:
+last copy started, or at once when the last copy was cut (a signal, a reboot).
+One that failed waits for `schedule`:
 
 1. Finds the one disk with the label (`lsblk`). None or several: exit 1 by hand; `run-due` does
    nothing at all, and the copy waits for a tick with one disk plugged in.
@@ -760,14 +760,13 @@ last copy started, or at once when the last copy was cut (a signal, a reboot, an
    paths without wildcards; any other line fails the set (`doctor` names it).
 5. Each account: if `rclone lsf` lists nothing, it fails and is not synced (that would empty its
    copy). Then `rclone sync` to `data/cloud/<name>/<folder>/`, first without writing: over
-   1000 deletes, nothing is changed. After 6 h it pauses (`PAUSE account A: ...`) and the next copy goes on with it.
-6. `snap/<date>`, a read-only snapshot of `data`, once a day, also after failures. The first complete copy of
-   the day replaces one made by a copy that was not.
+   1000 deletes, nothing is changed. It takes the time it needs.
+6. `snap/<date>`, a read-only snapshot of `data`, once a day, also after failures.
 7. Prune, only when everything was clean: the snapshots `retention` does not keep, at most 10 per
    run, never fewer than 3 left.
 8. Scrub (`btrfs scrub`, the whole disk) every 30 days per disk; while it finds damage, every 7, and
    at once in a `disk` by hand. The copy already counts as clean before it, and a scrub that was cut goes on
-   where it stopped in the next copy. It waits until no account is paused.
+   where it stopped in the next copy.
 9. Unmounts, also a disk it found mounted there, saves `state/disk.json` and pings `disk`; after a
    clean copy to a disk other than the last clean one, also `rotation`.
 
@@ -778,7 +777,7 @@ last copy started, or at once when the last copy was cut (a signal, a reboot, an
 - `--dry-run`: rsync `-n` of the live folders and rclone `--dry-run`; it mounts the disk but writes
   nothing on it; no hooks, no Btrfs snapshot of a set, no snapshot, prune, scrub, state or ping.
   Empty source and expected size are checked, and nothing of them is recorded.
-- Exit codes: 0 clean, also with an account paused or a scrub cut; 1 stopped by a signal before the end of the copy, disk
+- Exit codes: 0 clean, also with the scrub cut; 1 stopped by a signal before the end of the copy, disk
   unusable (none or several, mount check, space) or snapshot, prune or state failed; 2 config; 3 a set, account or scrub failed, expected size missed, mass change, damage; 11 busy.
 
 | Line | Means |
@@ -791,7 +790,7 @@ last copy started, or at once when the last copy was cut (a signal, a reboot, an
 ### 15.3 `status`, `doctor` and `eject`
 
 - `status` adds `disk copy:`: `running now`, the last copy (start, duration, exit code and its first
-  `FAIL` or `PAUSE` line; `not complete` when `run-due` has to go on with it), each disk by UUID with its last clean copy
+  `FAIL` line; `not complete` when `run-due` has to go on with it), each disk by UUID with its last clean copy
   and last scrub, and the disk plugged in now.
 - `doctor` adds `disk config`, `disk alerts` (`WARN` until the checks exist), `disk tools`, `disk` (none plugged in is `WARN`), `cloud account A`
   (lists something within 1 min) and `disk set X` (its `exclude_file` fits rsync). It mounts nothing.

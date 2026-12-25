@@ -306,8 +306,8 @@ another machine (done on the NAS), plus damage in the image and its repair. It f
 are fixed since 0.6.0. The same day, a copy to a real disk with a cloud account: equal to the source, but a SIGTERM
 during its scrub was not obeyed for 1 h 38 min; fixed since 0.6.1. `eject` and the swap of two disks went well.
 
-For 0.7.0, again with an image on a loop device: `run-due` cut in the scrub and in rsync, the damage before a cut
-and the 1000 deletes, all as in the table. An account that takes over 6 h is only in `make test`.
+For 0.7.1, again with an image on a loop device: `run-due` cut in the scrub and in rsync, the damage before a cut
+and the 1000 deletes, all as in the table.
 
 `make test` and `make integration` cover a copy end to end with fake `lsblk`, `findmnt`, `mount`,
 `umount` and `btrfs scrub` on a Btrfs folder. By hand, as root, with a spare USB disk
