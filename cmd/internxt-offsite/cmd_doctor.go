@@ -155,9 +155,12 @@ func doctorDisk(ctx context.Context, k *checks, c *config.Config, treeOK bool) {
 	}
 	base := c.General.BaseDir
 	k.report("disk config", fmt.Sprintf("valid, %d sets, %d cloud accounts", len(d.Sets), len(d.CloudAccounts)), nil)
-	if d.URLFile != "" && c.Notify.Type == "healthchecks" { // a copy only warns in tick.log, and a check never pinged never alerts
-		_, err := notify.NewDisk(c.Notify, d.URLFile, base)
-		k.report("disk alerts", "ping_urls_file valid", err)
+	if c.Notify.Type == "healthchecks" { // a copy only warns in tick.log, and a check never pinged never alerts
+		if n, err := notify.NewDisk(c.Notify, d.URLFile, base); n == nil && err == nil {
+			k.note("WARN", "disk alerts", "none yet: with the API key of setup and a disk.schedule, run-due creates them before its next copy")
+		} else {
+			k.report("disk alerts", "ping URLs file valid", err)
+		}
 	}
 	var missing []error
 	for _, t := range diskTools {

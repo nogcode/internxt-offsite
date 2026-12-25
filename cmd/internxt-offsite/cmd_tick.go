@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -160,7 +161,7 @@ func tick(ctx context.Context, c *config.Config, w io.Writer, now time.Time) err
 		}
 		e.beforeSeeds = nil
 		if a.Name == schedule.Run {
-			dailyGrace(ctx, c, w) // before its start ping: a new seed's long run needs the longer grace
+			syncAlerts(ctx, c, w) // before its start ping: a new seed's long run needs the longer grace
 			if seeding {
 				e.beforeSeeds = func(ctx context.Context) { seedVerify(ctx, c, st, clock(), do) }
 			}
@@ -178,55 +179,50 @@ func tick(ctx context.Context, c *config.Config, w io.Writer, now time.Time) err
 
 // tests swap these
 var (
-	setGrace = notify.SetGrace
-	seedDone = seedFinished
-	seeded   = allSeeded
+	syncChecks = notify.Sync
+	seedDone   = seedFinished
+	seeded     = allSeeded
 )
 
-// dailyGrace keeps the daily check's grace in step with the seed when setup
-// left the API key: 6 h once the seed is uploaded and read back, 30 h again
-// when a set has a seed to upload (folders added; a new set has no plan yet).
-// A failure warns and is tried again before the next backup.
-func dailyGrace(ctx context.Context, c *config.Config, w io.Writer) {
+// syncAlerts fits the Healthchecks checks to the config when setup left the
+// API key: it creates the missing ones, the disk copy's too, and sets the
+// periods of the schedule. The daily grace follows the seed: 6 h once it is
+// uploaded and read back, 30 h again when a set has a seed to upload (folders
+// added; a new set has no plan yet). It asks Healthchecks only when something
+// changed; a failure warns and is tried again before the next copy.
+func syncAlerts(ctx context.Context, c *config.Config, w io.Writer) {
 	base := c.General.BaseDir
 	if c.Notify.Type != "healthchecks" {
 		return
 	}
 	key, err := os.ReadFile(filepath.Join(base, notify.KeyFile)) //nolint:gosec // fixed name under base_dir
 	if err != nil {
-		return // no key: the grace is the operator's (guide §6.1)
+		return // no key: the checks are the operator's (guide §6.1)
 	}
-	mark := filepath.Join(base, notify.GraceMark)
-	_, err = os.Stat(mark) //nolint:gosec // fixed name under base_dir
-	lowered := err == nil
-	var due bool // errors in these are the run's and verify's to report
-	if lowered {
-		done, err := seeded(c) // a seed plan, not packs a run left to read back: those come and go daily
-		due = err == nil && !done
-	} else {
-		done, err := seedDone(ctx, c)
-		due = err == nil && done
+	var have map[string]notify.Times
+	if err := state.Read(filepath.Join(base, notify.Synced), &have); err != nil {
+		fmt.Fprintf(w, "WARN  alerts: %v; the checks are set again\n", err)
 	}
-	if !due {
+	grace := cmp.Or(have[notify.CheckDaily].Grace, notify.SeedGrace)
+	if c.RemoteErr == nil { // errors in these are the run's and verify's to report
+		if grace == notify.DailyGrace {
+			// a seed plan, not packs a run left to read back: those come and go daily
+			if done, err := seeded(c); err == nil && !done {
+				grace = notify.SeedGrace
+			}
+		} else if done, err := seedDone(ctx, c); err == nil && done {
+			grace = notify.DailyGrace
+		}
+	}
+	want := notify.Wanted(c, grace)
+	if maps.Equal(have, want) {
 		return
 	}
-	grace, why := notify.DailyGrace, "the initial backup is uploaded and read back"
-	if lowered {
-		grace, why = notify.SeedGrace, "the initial backup of a set is uploading"
-	}
-	if err := setGrace(ctx, string(key), notify.CheckDaily, grace); err != nil {
-		fmt.Fprintf(w, "WARN  %v; tried again before the next backup\n", err)
+	if err := syncChecks(ctx, string(key), c, want); err != nil {
+		fmt.Fprintf(w, "WARN  alerts: %v; tried again before the next copy\n", err)
 		return
 	}
-	if lowered {
-		err = os.Remove(mark) //nolint:gosec // fixed name under base_dir
-	} else {
-		err = state.WriteFile(mark, nil)
-	}
-	if err != nil {
-		fmt.Fprintf(w, "WARN  %s: %v\n", notify.GraceMark, err)
-	}
-	fmt.Fprintf(w, "OK    alerts: the daily alert now waits %.0fh: %s\n", grace.Hours(), why)
+	fmt.Fprintf(w, "OK    alerts: %d Healthchecks checks fit the config; the daily alert waits %.0fh\n", len(want), grace.Hours())
 }
 
 // seedVerify runs, inside the seed run before its tranches, the verify that

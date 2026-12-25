@@ -281,7 +281,7 @@ func TestSetupAlerts(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			base := t.TempDir()
-			url, key, mark := filepath.Join(base, "secrets", "hc.url"), filepath.Join(base, notify.KeyFile), filepath.Join(base, notify.GraceMark)
+			url, key, mark := filepath.Join(base, "secrets", "hc.url"), filepath.Join(base, notify.KeyFile), filepath.Join(base, notify.Synced)
 			writeFile(t, mark, "", 0o600)
 			if tt.before >= byHand {
 				writeFile(t, url, oldURLs, 0o600)

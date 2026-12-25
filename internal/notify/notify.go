@@ -3,7 +3,10 @@ package notify
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 
 	"github.com/nogcode/internxt-offsite/internal/config"
@@ -44,10 +47,13 @@ func New(n config.Notify, baseDir string) (Notifier, error) {
 }
 
 // NewDisk returns the disk copy's notifier: alerts.type with urlFile (disk.ping_urls_file),
-// which names the checks disk and rotation; nil without a urlFile.
+// which names the checks disk and rotation, or with DiskURLFile; nil without either.
 func NewDisk(n config.Notify, urlFile, baseDir string) (Notifier, error) {
 	if urlFile == "" {
-		return nil, nil
+		urlFile = DiskURLFile
+		if _, err := os.Lstat(filepath.Join(baseDir, urlFile)); errors.Is(err, fs.ErrNotExist) { //nolint:gosec // fixed name under base_dir
+			return nil, nil
+		}
 	}
 	return newNotifier(n.Type, filepath.Join(baseDir, urlFile), diskChecks)
 }

@@ -336,6 +336,7 @@ func tickDisk(ctx context.Context, c *config.Config, w io.Writer, now time.Time)
 		return fmt.Errorf("disk: %w", err)
 	}
 	defer lock.Close()
+	syncAlerts(ctx, c, w)
 	return codeErr("disk", diskAction(ctx, c, w, dev, false, false))
 }
 

@@ -523,8 +523,8 @@ func (w *wiz) alerts(ctx context.Context, base string, create func(context.Conte
 
 var errRefused = errors.New("the alerts were not created")
 
-// createAlerts creates or updates the checks and keeps the key; tick then
-// lowers the daily grace again after the seed. errRefused: the error is shown.
+// createAlerts creates or updates the checks and keeps the key; run-due then
+// fits them to the config and the seed. errRefused: the error is shown.
 func (w *wiz) createAlerts(ctx context.Context, base, key string, create func(context.Context, string) ([]byte, error)) error {
 	fmt.Fprintln(w.out, "  creating the alerts...")
 	urls, err := create(ctx, key)
@@ -538,7 +538,7 @@ func (w *wiz) createAlerts(ctx context.Context, base, key string, create func(co
 	if err := state.WriteFile(filepath.Join(base, "secrets", "hc.url"), urls); err != nil {
 		return err
 	}
-	if err := os.Remove(filepath.Join(base, notify.GraceMark)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := os.Remove(filepath.Join(base, notify.Synced)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	w.c.Notify = config.Notify{Type: "healthchecks", URLFile: "secrets/hc.url"}

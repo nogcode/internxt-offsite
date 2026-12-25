@@ -13,6 +13,7 @@ import (
 
 	"github.com/nogcode/internxt-offsite/internal/config"
 	"github.com/nogcode/internxt-offsite/internal/notify"
+	"github.com/nogcode/internxt-offsite/internal/state"
 )
 
 // fakeCrontab puts a crontab on PATH that keeps its table in dir/table and
@@ -88,28 +89,28 @@ echo '[{"Name":"gallery","Status":"running(4)","ConfigFiles":"/d/gallery/compose
 	}
 }
 
-// The daily check's grace is lowered once when the seed is done and raised again when a set seeds anew.
-func TestDailyGraceFollowsTheSeed(t *testing.T) {
+// Healthchecks is asked only when the seed or the config changes what the checks must be.
+func TestAlertsFollowTheSeedAndTheConfig(t *testing.T) {
 	c := testConfig(t)
 	base := c.General.BaseDir
 	c.Notify = config.Notify{Type: "healthchecks", URLFile: "secrets/hc.url"}
-	savedGrace, savedDone, savedSeeded := setGrace, seedDone, seeded
-	t.Cleanup(func() { setGrace, seedDone, seeded = savedGrace, savedDone, savedSeeded })
+	savedSync, savedDone, savedSeeded := syncChecks, seedDone, seeded
+	t.Cleanup(func() { syncChecks, seedDone, seeded = savedSync, savedDone, savedSeeded })
 	readBack, uploaded, apiErr := true, true, error(nil)
 	seedDone = func(context.Context, *config.Config) (bool, error) { return uploaded && readBack, nil }
 	seeded = func(*config.Config) (bool, error) { return uploaded, nil }
 	var graces []time.Duration // asked of the API
-	setGrace = func(_ context.Context, _, check string, grace time.Duration) error {
-		if check != notify.CheckDaily {
-			t.Errorf("changed the check %q", check)
+	syncChecks = func(_ context.Context, _ string, c *config.Config, want map[string]notify.Times) error {
+		graces = append(graces, want[notify.CheckDaily].Grace)
+		if apiErr != nil {
+			return apiErr
 		}
-		graces = append(graces, grace)
-		return apiErr
+		return state.Write(filepath.Join(c.General.BaseDir, notify.Synced), want)
 	}
 	step := func(name string, want ...time.Duration) {
 		t.Helper()
 		graces = nil
-		dailyGrace(context.Background(), c, io.Discard)
+		syncAlerts(context.Background(), c, io.Discard)
 		if !slices.Equal(graces, want) {
 			t.Fatalf("%s: set %v, want %v", name, graces, want)
 		}
@@ -119,7 +120,8 @@ func TestDailyGraceFollowsTheSeed(t *testing.T) {
 	mustDo(t, os.MkdirAll(filepath.Join(base, "secrets"), 0o700))
 	mustDo(t, os.WriteFile(filepath.Join(base, notify.KeyFile), []byte("k\n"), 0o600))
 	uploaded = false
-	step("seeding")
+	step("seeding", notify.SeedGrace)
+	step("nothing changed")
 	uploaded, apiErr = true, errors.New("HTTP 503")
 	step("seed done, API down", notify.DailyGrace)
 	apiErr = nil
@@ -132,7 +134,9 @@ func TestDailyGraceFollowsTheSeed(t *testing.T) {
 	step("already raised")
 	uploaded, readBack = true, true
 	step("seeded again", notify.DailyGrace)
-	mustDo(t, os.Remove(filepath.Join(base, notify.GraceMark)))
+	c.Schedule.Verify = "0 6 * * 0"
+	step("another schedule", notify.DailyGrace)
+	c.Schedule.Verify = "0 7 * * 0"
 	c.Notify.Type = "none"
 	step("alerts turned off")
 }

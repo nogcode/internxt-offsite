@@ -3,11 +3,16 @@ package notify
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/nogcode/internxt-offsite/internal/config"
+	"github.com/nogcode/internxt-offsite/internal/state"
 )
 
 // fakeAPI is a Healthchecks checks endpoint that upserts by slug.
@@ -99,27 +104,54 @@ func TestCreateChecksUpdatesInsteadOfDuplicating(t *testing.T) {
 	}
 }
 
-func TestSetGraceChangesOnlyTheGrace(t *testing.T) {
+func TestSyncFitsTheChecksToTheConfig(t *testing.T) {
 	f := newAPI(t)
-	if _, err := CreateChecks(context.Background(), "rw-key"); err != nil {
+	c := config.Default()
+	c.General.BaseDir = t.TempDir()
+	c.Notify = config.Notify{Type: "healthchecks", URLFile: "secrets/hc.url"}
+	c.Schedule.Verify = "0 6 * * 1,4" // at most 4 days apart
+	c.Disk = &config.Disk{Schedule: "30 2 * * *"}
+	want := Wanted(c, DailyGrace)
+	if err := Sync(t.Context(), "rw-key", c, want); err != nil {
 		t.Fatal(err)
 	}
-	period, _ := f.times(CheckDaily)
-	if err := SetGrace(context.Background(), "rw-key", CheckDaily, DailyGrace); err != nil {
-		t.Fatal(err)
+	for check, days := range map[string]int{CheckDaily: 1, CheckVerify: 4, CheckDisk: 1} {
+		if p, _ := f.times(check); p != float64(days*24*60*60) {
+			t.Errorf("%s period %v, want %d days", check, p, days)
+		}
 	}
-	if p, g := f.times(CheckDaily); g != DailyGrace.Seconds() || p != period || len(f.checks) != len(checks) {
-		t.Errorf("daily period %v grace %v among %d checks; want %v, %v, %d", p, g, len(f.checks), period, DailyGrace.Seconds(), len(checks))
+	if _, g := f.times(CheckDaily); g != DailyGrace.Seconds() {
+		t.Errorf("daily grace %v", g)
+	}
+	for name, newN := range map[string]func() (Notifier, error){
+		"remote": func() (Notifier, error) { return New(c.Notify, c.General.BaseDir) },
+		"disk":   func() (Notifier, error) { return NewDisk(c.Notify, "", c.General.BaseDir) },
+	} {
+		if n, err := newN(); n == nil || err != nil || len(n.(*Healthchecks).Missing()) != 0 {
+			t.Errorf("%s pings: %v, %v", name, n, err)
+		}
+	}
+	var have map[string]Times
+	if err := state.Read(filepath.Join(c.General.BaseDir, Synced), &have); err != nil || !maps.Equal(have, want) {
+		t.Errorf("recorded %v, %v", have, err)
+	}
+
+	f.code = http.StatusServiceUnavailable
+	c.Disk.Schedule = "" // only by hand: nothing to expect of it
+	if want = Wanted(c, DailyGrace); want[CheckDisk] != (Times{}) {
+		t.Errorf("disk copy by hand: %v", want[CheckDisk])
+	}
+	if err := Sync(t.Context(), "rw-key", c, want); err == nil {
+		t.Error("503: want an error")
+	}
+	if err := state.Read(filepath.Join(c.General.BaseDir, Synced), &have); err != nil || maps.Equal(have, want) {
+		t.Errorf("a failure was recorded as done: %v, %v", have, err)
 	}
 }
 
 func TestAPIFailureIsAnErrorWithoutTheKey(t *testing.T) {
-	f := newAPI(t)
+	newAPI(t)
 	if _, err := CreateChecks(context.Background(), "read-only-key"); err == nil || strings.Contains(err.Error(), "read-only-key") {
 		t.Errorf("refused key: %v", err)
-	}
-	f.code = http.StatusServiceUnavailable
-	if err := SetGrace(context.Background(), "rw-key", CheckDaily, DailyGrace); err == nil {
-		t.Error("503: want an error")
 	}
 }
