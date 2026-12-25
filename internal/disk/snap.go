@@ -114,12 +114,27 @@ func isDate(n string) bool {
 // Scrub reads the whole disk at mp and checks it. damaged says it found
 // uncorrectable errors. When ctx ends the scrub is cancelled.
 func Scrub(ctx context.Context, mp string) (damaged bool, err error) {
-	_, err = run(ctx, true, "btrfs", "scrub", "start", "-B", "-d", mp)
-	if ctx.Err() != nil { // killing btrfs leaves the scrub running in the kernel
-		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
-		defer cancel()
-		_, cerr := run(cctx, false, "btrfs", "scrub", "cancel", mp)
-		return false, errors.Join(ctx.Err(), cerr)
+	// not killed with ctx: the kernel holds a killed btrfs until the scrub ends, hours later
+	bg := context.WithoutCancel(ctx)
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		_, err = run(bg, true, "btrfs", "scrub", "start", "-B", "-d", mp)
+	}()
+	select {
+	case <-ended:
+	case <-ctx.Done():
+		for stopped := false; !stopped; {
+			_, _ = run(bg, false, "btrfs", "scrub", "cancel", mp) // fails until the kernel has begun the scrub
+			select {
+			case <-ended:
+				stopped = true
+			case <-time.After(time.Second):
+			}
+		}
+	}
+	if ctx.Err() != nil {
+		return false, ctx.Err()
 	}
 	if exitCode(err) == 3 {
 		return true, nil

@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -150,6 +151,30 @@ func TestRsyncExitCodes(t *testing.T) {
 		if (err == nil) != tt.ok || errors.Is(err, ErrInterrupted) != tt.interrupted {
 			t.Errorf("%s: err = %v, want ok %v, interrupted %v", tt.script, err, tt.ok, tt.interrupted)
 		}
+	}
+}
+
+// The kernel holds btrfs until the scrub ends, whatever signal it gets, and a
+// cancel that comes before the kernel has begun is refused.
+func TestScrubIsCancelledWithTheContext(t *testing.T) {
+	dir := t.TempDir()
+	started := filepath.Join(dir, "started")
+	must(t, syscall.Mkfifo(started, 0o600))
+	fake(t, "btrfs", `cd `+dir+`
+case "$2" in
+start) trap '' TERM; echo > started; until [ -e cancelled ]; do sleep 0.05; done; echo > ended; exit 1;;
+cancel) [ -e refused ] || { echo > refused; exit 2; }; echo > cancelled;;
+esac`)
+	ctx, cancel := context.WithCancel(t.Context())
+	go func() {
+		_, _ = os.ReadFile(started) // returns once the scrub has started
+		cancel()
+	}()
+	if damaged, err := Scrub(ctx, dir); damaged || !errors.Is(err, context.Canceled) {
+		t.Errorf("Scrub = %v, %v", damaged, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "ended")); err != nil {
+		t.Error("the scrub was left running:", err)
 	}
 }
 
