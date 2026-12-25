@@ -70,7 +70,7 @@ func starts(run, verify, maint string) State {
 
 func TestDueRunsMissedSlotsOnceAndRetriesOnTime(t *testing.T) {
 	retry := func(next string, conns int) State {
-		st := starts("2026-06-03 04:30:10", "2026-05-31 06:00:10", "2026-06-07 07:00:10")
+		st := starts("2026-06-03 04:30:10", "2026-05-31 06:00:10", "2026-05-31 07:00:10")
 		st[Run] = ActionState{LastStart: fixed("2026-06-03 05:00:00"), NextRetry: fixed(next), RetryConnections: conns, Aborts: 1}
 		return st
 	}
@@ -84,23 +84,22 @@ func TestDueRunsMissedSlotsOnceAndRetriesOnTime(t *testing.T) {
 		{"never ran", State{}, false, "2026-06-03 10:00:00", "run:4,verify:4"},
 		{"before slot", starts("2026-06-02 04:30:10", "2026-05-31 06:00:10", ""), false, "2026-06-03 04:15:00", ""},
 		{"at slot", starts("2026-06-02 04:30:10", "2026-05-31 06:00:10", ""), false, "2026-06-03 04:30:05", "run:4"},
-		{"missed days collapse", starts("2026-05-30 04:30:10", "2026-05-31 06:00:10", ""), false, "2026-06-03 10:00:00", "run:4"},
+		{"missed days collapse", starts("2026-05-30 04:30:10", "2026-05-31 06:00:10", "2026-05-31 07:00:10"), false, "2026-06-03 10:00:00", "run:4"},
 		{"DST spring at slot", starts("2026-03-28 04:30:10", "2026-03-22 06:00:10", ""), false, "2026-03-29 04:30:05", "run:4"},
 		{"DST spring before slot", starts("2026-03-28 04:30:10", "2026-03-22 06:00:10", ""), false, "2026-03-29 04:15:00", ""},
 		{"DST fall before slot", starts("2026-10-24 04:30:10", "2026-10-18 06:00:10", ""), false, "2026-10-25 03:45:00", ""},
 		{"DST fall at slot", starts("2026-10-24 04:30:10", "2026-10-18 06:00:10", ""), false, "2026-10-25 04:30:05", "run:4"},
 		{"verify missed Sunday", starts("2026-06-01 04:30:10", "2026-05-24 06:00:10", ""), false, "2026-06-01 10:00:00", "verify:4"},
-		{"first Sunday (day 7)", starts("2026-06-07 04:30:10", "2026-06-07 06:00:10", "2026-05-03 07:00:10"), false, "2026-06-07 07:00:05", "maintenance:4"},
-		{"first Sunday while seeding", starts("2026-06-07 04:30:10", "2026-06-07 06:00:10", "2026-05-03 07:00:10"), true, "2026-06-07 07:00:05", ""},
-		{"Sunday day 8", starts("2026-11-08 04:30:10", "2026-11-08 06:00:10", "2026-11-01 07:00:10"), false, "2026-11-08 07:00:05", ""},
-		{"maintenance catch-up day 6", starts("2026-06-13 04:30:10", "2026-06-07 06:00:10", "2026-05-03 07:00:10"), false, "2026-06-13 10:00:00", "maintenance:4"},
-		{"maintenance catch-up expired", starts("2026-06-14 04:30:10", "2026-06-14 06:00:10", "2026-05-03 07:00:10"), false, "2026-06-14 07:30:00", ""},
-		{"maintenance never ran, first Sunday passed", starts("2026-06-08 04:30:10", "2026-06-07 06:00:10", ""), false, "2026-06-08 10:00:00", "maintenance:4"},
+		{"maintenance at its slot, any week of the month", starts("2026-06-14 04:30:10", "2026-06-14 06:00:10", "2026-06-07 07:00:10"), false, "2026-06-14 07:00:05", "maintenance:4"},
+		{"maintenance while seeding", starts("2026-06-07 04:30:10", "2026-06-07 06:00:10", "2026-05-03 07:00:10"), true, "2026-06-07 07:00:05", ""},
+		{"missed maintenance", starts("2026-06-13 04:30:10", "2026-06-07 06:00:10", "2026-05-31 07:00:10"), false, "2026-06-13 10:00:00", "maintenance:4"},
+		{"the first maintenance waits for its slot", starts("2026-06-12 04:30:10", "2026-06-07 06:00:10", ""), false, "2026-06-12 10:00:00", ""},
+		{"the first maintenance at its slot", starts("2026-06-14 04:30:10", "2026-06-14 06:00:10", ""), false, "2026-06-14 07:00:05", "maintenance:4"},
 		{"retry not yet", retry("2026-06-03 05:30:00", 1), false, "2026-06-03 05:29:59", ""},
 		{"retry due", retry("2026-06-03 05:30:00", 1), false, "2026-06-03 05:30:00", "run:1r"},
 		{"slot beats retry", retry("2026-06-04 04:00:00", 1), false, "2026-06-04 04:30:05", "run:4"},
-		{"last start a year ahead (clock fixed since)", starts("2027-06-03 04:30:10", "2026-05-31 06:00:10", ""), false, "2026-06-03 10:00:00", "run:4"},
-		{"verify recorded at the seed window end", starts("2026-05-31 04:30:10", "2026-06-01 03:30:00", ""), false, "2026-05-31 10:00:00", ""},
+		{"last start a year ahead (clock fixed since)", starts("2027-06-03 04:30:10", "2026-05-31 06:00:10", "2026-05-31 07:00:10"), false, "2026-06-03 10:00:00", "run:4"},
+		{"verify recorded at the seed window end", starts("2026-05-31 04:30:10", "2026-06-01 03:30:00", "2026-05-31 07:00:10"), false, "2026-05-31 10:00:00", ""},
 	}
 	c := testConfig(4)
 	for _, tt := range tests {

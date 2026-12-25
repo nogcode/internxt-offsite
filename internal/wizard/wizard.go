@@ -155,7 +155,7 @@ func (w *wiz) schedule() (string, []item) {
 	return "Schedule", []item{
 		w.text("schedule.backup", "Backup schedule"+cronHint, &s.Run),
 		w.text("schedule.verify", "Verification schedule"+cronHint, &s.Verify),
-		w.text("schedule.maintenance", "Maintenance schedule (cron: minute hour day month weekday; runs only in the first 7 days of the month)", &s.Maintenance),
+		w.text("schedule.maintenance", "Maintenance schedule (cron: minute hour day month weekday)", &s.Maintenance),
 	}
 }
 

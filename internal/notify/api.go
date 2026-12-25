@@ -50,7 +50,7 @@ var defaults = map[string]Times{
 	CheckDaily:    {day, SeedGrace},
 	CheckSeed:     {day, 4 * day},
 	CheckVerify:   {day, 2 * day},
-	CheckMonthly:  {31 * day, 7 * day},
+	CheckMonthly:  {7 * day, 7 * day},
 	CheckTripwire: {day, 6 * time.Hour},
 }
 
@@ -68,6 +68,7 @@ func Wanted(c *config.Config, daily time.Duration) map[string]Times {
 		set(check, c.Schedule.Run)
 	}
 	set(CheckVerify, c.Schedule.Verify)
+	set(CheckMonthly, c.Schedule.Maintenance)
 	if c.Disk != nil && c.DiskErr == nil && c.Disk.Schedule != "" {
 		want[CheckDisk] = Times{Grace: day} // a first copy and its scrub take most of a day
 		set(CheckDisk, c.Disk.Schedule)

@@ -23,11 +23,10 @@ const (
 )
 
 const (
-	retryDelay         = 30 * time.Minute
-	maxAborts          = 3 // transport aborts or restic exit 1 per scheduled slot before giving up
-	maintenanceCatchUp = 7 * 24 * time.Hour
-	windowMargin       = time.Hour // seed tranches stop 1 h before the next run (04:30 -> 03:30)
-	futureSlack        = 24 * time.Hour
+	retryDelay   = 30 * time.Minute
+	maxAborts    = 3         // transport aborts or restic exit 1 per scheduled slot before giving up
+	windowMargin = time.Hour // seed tranches stop 1 h before the next run (04:30 -> 03:30)
+	futureSlack  = 24 * time.Hour
 )
 
 // Action is one thing tick must run now.
@@ -73,8 +72,8 @@ func Save(baseDir string, st State) error { return state.Write(Path(baseDir), st
 // maintenance. Call it under the tick lock, run the actions one after the
 // other and Record each. An action is due once when a scheduled slot passed
 // since its last start (missed slots collapse into one catch-up), or when its
-// retry time passed. Maintenance only counts slots on days 1-7 within the
-// last 7 days, and never while seeding (nothing is deleted during the seed).
+// retry time passed. Maintenance deletes: it is never due while seeding, and
+// the first one waits for a slot after a backup, where the others start at once.
 func Due(now time.Time, c *config.Config, st State, seeding bool) ([]Action, error) {
 	var due []Action
 	for _, a := range []struct{ name, key, expr string }{
@@ -90,8 +89,14 @@ func Due(now time.Time, c *config.Config, st State, seeding bool) ([]Action, err
 			return nil, fmt.Errorf("schedule.%s: %w", a.key, err)
 		}
 		s := st[a.name]
+		last := s.LastStart
+		if a.name == Maintenance && last.IsZero() {
+			if last = st[Run].LastStart; last.IsZero() {
+				continue
+			}
+		}
 		switch {
-		case slotPassed(sched, a.name == Maintenance, s.LastStart, now):
+		case slotPassed(sched, last, now):
 			due = append(due, Action{Name: a.name, Connections: c.Bandwidth.Connections})
 		case !s.NextRetry.IsZero() && !now.Before(s.NextRetry):
 			due = append(due, Action{Name: a.name, Connections: s.RetryConnections, Retry: true})
@@ -104,26 +109,14 @@ func Due(now time.Time, c *config.Config, st State, seeding bool) ([]Action, err
 // shortcut: a slot inside a DST gap is skipped and one inside the repeated
 // hour fires twice (robfig/cron); fine for the 04:30 default, revisit if a
 // schedule between 02:00 and 03:00 local is ever needed.
-func slotPassed(sched cron.Schedule, firstWeek bool, last, now time.Time) bool {
+func slotPassed(sched cron.Schedule, last, now time.Time) bool {
 	// recorded under a clock far ahead: as never run, else nothing is due until then. Up to a day
 	// ahead is kept: the seed run records its verify at the window end (≤ 23 h ahead).
 	if last.After(now.Add(futureSlack)) {
 		last = time.Time{}
 	}
-	from := last.In(now.Location()) // cron works in the time's zone; JSON decodes a fixed offset, wrong across DST
-	if !firstWeek {
-		n := sched.Next(from)
-		return !n.IsZero() && !n.After(now) // zero: the expression never fires
-	}
-	if lim := now.Add(-maintenanceCatchUp); from.Before(lim) {
-		from = lim
-	}
-	for t := sched.Next(from); !t.IsZero() && !t.After(now); t = sched.Next(t) {
-		if t.Day() <= 7 { // cron ORs day-of-month with day-of-week, so config cannot say "first Sunday"
-			return true
-		}
-	}
-	return false
+	n := sched.Next(last.In(now.Location())) // cron works in the time's zone; JSON decodes a fixed offset, wrong across DST
+	return !n.IsZero() && !n.After(now)      // zero: the expression never fires
 }
 
 // Record stores a finished attempt of a (from Due) with its exit code and plans

@@ -71,7 +71,7 @@ func retentionCommand(c *config.Config, name string, forget bool, repack string,
 	})
 }
 
-// maintenanceAction is the monthly maintenance: tripwire audit, forget per
+// maintenanceAction is the scheduled maintenance: tripwire audit, forget per
 // set, delete-only prune, then the drill. During the seed only the audit and the drill run.
 func maintenanceAction(ctx context.Context, e *env) int {
 	code := retentionAction(ctx, e, true, "0", nil, false)

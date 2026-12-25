@@ -59,8 +59,7 @@ type Repo struct {
 	Remote string `toml:"remote"`
 }
 
-// Schedule holds 5-field cron expressions. Maintenance means the first Sunday:
-// cron ORs day-of-month with day-of-week, so tick must add the day <= 7 check.
+// Schedule holds 5-field cron expressions.
 type Schedule struct {
 	Run         string `toml:"backup"`
 	Verify      string `toml:"verify"`

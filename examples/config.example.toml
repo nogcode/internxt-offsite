@@ -16,7 +16,7 @@ remote = "offsite/restic-main"
 [schedule]
 backup = "30 4 * * *"
 verify = "0 6 * * *"
-maintenance = "0 7 * * 0"  # forget, prune and restore-test; only on the first Sunday of the month
+maintenance = "0 7 * * 0"  # forget, prune and restore-test
 
 [bandwidth]
 speed_limits = "00:00,25M"  # rclone --bwlimit syntax
