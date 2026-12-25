@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/nogcode/internxt-offsite/internal/snapshot"
@@ -23,11 +24,18 @@ var ErrDamaged = errors.New("the last scrub of this disk found uncorrectable err
 	"delete them from data/ and from the snapshots holding them, and the next copy rewrites them; " +
 	"copies fail until a scrub ends clean, and the disk command scrubs again at once")
 
-// Snapshot makes snap/<date of now>, a read-only snapshot of data, unless it exists.
-func Snapshot(ctx context.Context, mp string, now time.Time) error {
+// Snapshot makes snap/<date of now>, a read-only snapshot of data. One that
+// exists stays, unless replace: it is then of a copy that was not complete.
+func Snapshot(ctx context.Context, mp string, now time.Time, replace bool) error {
 	day := filepath.Join(mp, "snap", now.Format(time.DateOnly))
-	if _, err := os.Lstat(day); !errors.Is(err, fs.ErrNotExist) {
+	switch _, err := os.Lstat(day); {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil || !replace:
 		return err
+	default:
+		if err := (&snapshot.Btrfs{}).Remove(ctx, day); err != nil {
+			return err
+		}
 	}
 	if err := os.MkdirAll(filepath.Dir(day), 0o750); err != nil {
 		return err
@@ -111,15 +119,42 @@ func isDate(n string) bool {
 	return err == nil
 }
 
-// Scrub reads the whole disk at mp and checks it. damaged says it found
-// uncorrectable errors. When ctx ends the scrub is cancelled.
+// Scrub reads the whole disk at mp and checks it, going on with a scrub that
+// was cut before. damaged says it found uncorrectable errors, in this part or
+// an earlier one. When ctx ends the scrub is cancelled.
 func Scrub(ctx context.Context, mp string) (damaged bool, err error) {
+	if err = scrub(ctx, mp, "resume"); exitCode(err) == 2 { // nothing to go on with
+		err = scrub(ctx, mp, "start")
+	}
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	if exitCode(err) == 3 {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	// a resumed scrub exits 0 whatever the part before the cut found
+	out, err := run(ctx, false, "btrfs", "scrub", "status", "-R", mp)
+	if err != nil {
+		return false, err
+	}
+	_, n, ok := strings.Cut(string(out), "uncorrectable_errors:")
+	if f := strings.Fields(n); ok && len(f) > 0 {
+		return f[0] != "0", nil
+	}
+	return false, errors.New("btrfs scrub status gives no count of uncorrectable errors")
+}
+
+// scrub runs btrfs scrub start or resume to its end, or cancels it when ctx ends.
+func scrub(ctx context.Context, mp, verb string) (err error) {
 	// not killed with ctx: the kernel holds a killed btrfs until the scrub ends, hours later
 	bg := context.WithoutCancel(ctx)
 	ended := make(chan struct{})
 	go func() {
 		defer close(ended)
-		_, err = run(bg, true, "btrfs", "scrub", "start", "-B", "-d", mp)
+		_, err = run(bg, true, "btrfs", "scrub", verb, "-B", "-d", mp)
 	}()
 	select {
 	case <-ended:
@@ -133,11 +168,5 @@ func Scrub(ctx context.Context, mp string) (damaged bool, err error) {
 			}
 		}
 	}
-	if ctx.Err() != nil {
-		return false, ctx.Err()
-	}
-	if exitCode(err) == 3 {
-		return true, nil
-	}
-	return false, err
+	return err
 }

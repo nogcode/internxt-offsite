@@ -68,9 +68,14 @@ type diskRun struct {
 	dev     disk.Device
 	dryRun  bool
 	byHand  bool // the disk command, not run-due
+	st      disk.State
+	rec     disk.Record // the disk's, saved into st
 	worst   int
 	fails   []string
+	failed  bool // something other than a cut went wrong: run-due must not try again on its own
 	stopped bool // rsync was interrupted: the action stops
+	paused  bool // an account ran out of time
+	copied  bool // the files are all on the disk; the scrub may still be cut
 }
 
 // diskAction copies the disk sets and cloud accounts to dev, makes the day
@@ -78,9 +83,9 @@ type diskRun struct {
 func diskAction(ctx context.Context, c *config.Config, w io.Writer, dev disk.Device, dryRun, byHand bool) int {
 	base := c.General.BaseDir
 	x := &diskRun{c: c, w: w, dev: dev, dryRun: dryRun, byHand: byHand}
-	st, err := disk.ReadState(base)
-	if err != nil {
-		x.fail(exitcode.Fail, "disk state", err)
+	var err error
+	if x.st, err = disk.ReadState(base); err != nil {
+		x.fail(ctx, exitcode.Fail, "disk state", err)
 		return x.worst
 	}
 	var n notify.Notifier
@@ -90,44 +95,52 @@ func diskAction(ctx context.Context, c *config.Config, w io.Writer, dev disk.Dev
 		if n, err = newDiskNotifier(c.Notify, c.Disk.URLFile, base); err != nil {
 			fmt.Fprintf(w, "WARN  alerts: %v; no alerts are sent this time\n", err)
 		}
-		st.LastStart = time.Now()
-		x.warn("disk state", st.Save(base))
+		if !x.st.WasCut() {
+			x.st.Tries = 0
+		}
+		x.st.Tries++
+		x.st.LastStart, x.st.LastError = time.Now(), ""
+		x.warn("disk state", x.st.Save(base))
 		if n != nil {
 			x.warn("alerts", n.Start(ctx, notify.CheckDisk, rid))
 		}
 	}
 	fmt.Fprintf(w, "START disk %s at %s\n", dev.UUID, c.Disk.MountPoint)
-	rec := st.Disks[dev.UUID]
-	x.copy(ctx, &rec)
-	if rec.Damaged {
-		x.fail(exitcode.Partial, "disk", disk.ErrDamaged)
+	x.rec = x.st.Disks[dev.UUID]
+	last := lastClean(x.st.Disks)
+	x.copy(ctx)
+	if x.rec.Damaged {
+		x.fail(ctx, exitcode.Partial, "disk", disk.ErrDamaged)
 	}
-	if x.halted(ctx) {
+	if x.halted(ctx) && !x.copied {
 		x.worst = exitcode.Fail // stopped by a signal: the cut set's 3 would read "finished, but with problems"
 	}
 	if dryRun {
 		return x.worst
 	}
-	end, last := time.Now(), lastClean(st.Disks)
-	if x.worst == exitcode.OK {
-		rec.LastCopy = end
-	}
-	if st.Disks == nil {
-		st.Disks = map[string]disk.Record{}
-	}
-	st.Disks[dev.UUID] = rec
-	st.LastFinish, st.LastResult, st.LastError = end, x.worst, strings.Join(x.fails, "\n")
-	if err := st.Save(base); err != nil {
-		x.fail(exitcode.Fail, "disk state", err)
-	}
+	x.save(ctx, (x.halted(ctx) || x.paused) && !x.failed)
 	if n != nil { // also after a signal
 		ctx := context.WithoutCancel(ctx)
-		if x.worst == exitcode.OK && last != dev.UUID {
+		if x.copied && x.worst == exitcode.OK && last != dev.UUID {
 			x.warn("alerts", n.Finish(ctx, notify.CheckRotation, runID(), exitcode.OK))
 		}
-		x.warn("alerts", n.Finish(ctx, notify.CheckDisk, rid, x.worst))
+		if !x.paused || x.worst != exitcode.OK { // only paused is neither good nor bad: the copy that goes on says
+			x.warn("alerts", n.Finish(ctx, notify.CheckDisk, rid, x.worst))
+		}
 	}
 	return x.worst
+}
+
+// save writes the outcome so far to state/disk.json; cut: run-due has to go on with it.
+func (x *diskRun) save(ctx context.Context, cut bool) {
+	if x.st.Disks == nil {
+		x.st.Disks = map[string]disk.Record{}
+	}
+	x.st.Disks[x.dev.UUID] = x.rec
+	x.st.LastFinish, x.st.LastResult, x.st.LastError, x.st.Cut = time.Now(), x.worst, strings.Join(x.fails, "\n"), cut
+	if err := x.st.Save(x.c.General.BaseDir); err != nil {
+		x.fail(ctx, exitcode.Fail, "disk state", err)
+	}
 }
 
 // lastClean is the UUID of the disk with the latest clean copy, "" for none.
@@ -142,14 +155,14 @@ func lastClean(disks map[string]disk.Record) string {
 	return uuid
 }
 
-// copy mounts the disk, copies, snapshots, prunes and scrubs; rec gets the scrub's outcome.
-func (x *diskRun) copy(ctx context.Context, rec *disk.Record) {
+// copy mounts the disk, copies, snapshots, prunes and scrubs; x.rec gets the outcome.
+func (x *diskRun) copy(ctx context.Context) {
 	d, base, mp := x.c.Disk, x.c.General.BaseDir, x.c.Disk.MountPoint
 	mounted, err := disk.Mount(ctx, x.dev, mp, !x.dryRun)
 	if mounted {
 		defer func() { // after a signal too: ctx is done, the unmount is not
 			if err := disk.Unmount(context.WithoutCancel(ctx), mp); err != nil {
-				x.fail(exitcode.Fail, "unmount", err)
+				x.fail(ctx, exitcode.Fail, "unmount", err)
 			}
 		}()
 	}
@@ -163,7 +176,7 @@ func (x *diskRun) copy(ctx context.Context, rec *disk.Record) {
 		}
 	}
 	if err != nil {
-		x.fail(exitcode.Fail, "disk", err)
+		x.fail(ctx, exitcode.Fail, "disk", err)
 		return
 	}
 
@@ -181,8 +194,14 @@ func (x *diskRun) copy(ctx context.Context, rec *disk.Record) {
 		}
 		name, folder, _ := strings.Cut(a, ":")
 		err := disk.Cloud(ctx, filepath.Join(base, "bin", "rclone"), cloudConf(base), a, filepath.Join(mp, "data", "cloud", name, folder), d.CloudExclude, x.dryRun)
+		if errors.Is(err, disk.ErrPaused) {
+			x.paused = true
+			fmt.Fprintf(x.w, "PAUSE account %s: %v: the next copy goes on with it\n", a, err)
+			x.fails = append(x.fails, "account "+a+": "+err.Error())
+			continue
+		}
 		if err != nil {
-			x.fail(exitcode.Partial, "account "+a, err)
+			x.fail(ctx, exitcode.Partial, "account "+a, err)
 			continue
 		}
 		fmt.Fprintf(x.w, "OK    account %s\n", a)
@@ -191,37 +210,61 @@ func (x *diskRun) copy(ctx context.Context, rec *disk.Record) {
 		return
 	}
 
-	if err := disk.Snapshot(ctx, mp, time.Now()); err != nil {
-		x.fail(exitcode.Fail, "snapshot", err)
+	complete := x.worst == exitcode.OK && !x.paused
+	now, before := time.Now(), x.rec.LastCopy
+	// a snapshot of today without a complete copy today is of one that failed or was cut
+	replace := complete && before.Format(time.DateOnly) != now.Format(time.DateOnly)
+	if err := disk.Snapshot(ctx, mp, now, replace); err != nil {
+		x.fail(ctx, exitcode.Fail, "snapshot", err)
 	}
-	if x.worst == exitcode.OK && !rec.Damaged { // a failure may be what a prune would make permanent
+	if x.worst == exitcode.OK && complete && !x.rec.Damaged { // a failure may be what a prune would make permanent
 		deleted, err := disk.Prune(ctx, mp, d.Retention.Daily, d.Retention.Weekly, d.Retention.Monthly)
 		if len(deleted) > 0 {
 			fmt.Fprintf(x.w, "OK    prune: deleted the snapshots of %s\n", strings.Join(deleted, ", "))
 		}
 		if err != nil {
-			x.fail(exitcode.Fail, "prune", err)
+			x.fail(ctx, exitcode.Fail, "prune", err)
 		}
 	}
-	if rec.ScrubDue(time.Now(), x.byHand) {
-		fmt.Fprintln(x.w, "START scrub: reading the whole disk to check it")
-		damaged, err := disk.Scrub(ctx, mp)
-		if err != nil { // a cancelled scrub records nothing
-			x.fail(exitcode.Partial, "scrub", err)
-			return
-		}
-		rec.LastScrub, rec.Damaged = time.Now(), damaged
-		if !damaged {
-			fmt.Fprintln(x.w, "OK    scrub: no errors")
-		}
+	if x.halted(ctx) || x.paused { // the rest of the account goes before the scrub
+		return
 	}
+	x.copied = x.worst == exitcode.OK
+	if x.copied && !x.rec.Damaged {
+		x.rec.LastCopy = now
+	}
+	if !x.rec.ScrubDue(now, x.byHand) {
+		return
+	}
+	if x.copied {
+		x.save(ctx, true) // a crash in the hours of the scrub must not lose the copy
+	}
+	fmt.Fprintln(x.w, "START scrub: reading the whole disk to check it")
+	damaged, err := disk.Scrub(ctx, mp)
+	switch {
+	case x.halted(ctx):
+		fmt.Fprintln(x.w, "PAUSE scrub: stopped: the next copy goes on with it")
+		return
+	case err != nil:
+		x.fail(ctx, exitcode.Partial, "scrub", err)
+		return
+	}
+	x.rec.LastScrub, x.rec.Damaged = time.Now(), damaged
+	if damaged {
+		x.rec.LastCopy = before
+		return
+	}
+	if x.copied {
+		x.rec.LastCopy = now // also on a disk that was damaged until this scrub
+	}
+	fmt.Fprintln(x.w, "OK    scrub: no errors")
 }
 
 // set copies each path of s to data/nas<path>, between the set's Prepare and Finish.
 func (x *diskRun) set(ctx context.Context, r *sets.Runner, s config.Set) {
 	p, err := r.Prepare(ctx, s)
 	if err != nil {
-		x.fail(exitcode.Partial, "set "+s.Name, err)
+		x.fail(ctx, exitcode.Partial, "set "+s.Name, err)
 		return
 	}
 	var errs []error
@@ -247,14 +290,15 @@ func (x *diskRun) set(ctx context.Context, r *sets.Runner, s config.Set) {
 	}
 	copyErr := errors.Join(errs...)
 	if err := errors.Join(copyErr, r.Finish(ctx, p, copyErr)); err != nil {
-		x.fail(exitcode.Partial, "set "+s.Name, err)
+		x.fail(ctx, exitcode.Partial, "set "+s.Name, err)
 	}
 }
 
 func (x *diskRun) halted(ctx context.Context) bool { return x.stopped || ctx.Err() != nil }
 
-func (x *diskRun) fail(code int, name string, err error) {
+func (x *diskRun) fail(ctx context.Context, code int, name string, err error) {
 	fmt.Fprintf(x.w, "FAIL  %s: %v\n", name, err)
+	x.failed = x.failed || !x.halted(ctx)
 	x.worst = max(x.worst, code)
 	x.fails = append(x.fails, name+": "+firstLine(err))
 }
@@ -281,7 +325,7 @@ func tickDisk(ctx context.Context, c *config.Config, w io.Writer, now time.Time)
 		return fmt.Errorf("disk: %w", err)
 	}
 	sched, err := cron.ParseStandard(c.Disk.Schedule)
-	if err != nil || sched.Next(st.LastStart).After(now) {
+	if err != nil || !st.Due(sched, now) {
 		return err
 	}
 	dev, lock, err := findAndLock(ctx, c)

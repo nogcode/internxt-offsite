@@ -10,6 +10,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/robfig/cron/v3"
 )
 
 // fake puts an executable name running script first on PATH.
@@ -86,9 +88,9 @@ func TestPruneDeletesFewAndOnlySnapshots(t *testing.T) {
 		}
 	})
 	day := func(i int) time.Time { return time.Date(2026, 12, 1+i, 12, 0, 0, 0, time.UTC) }
-	must(t, Snapshot(ctx, mp, day(0)))
-	must(t, Snapshot(ctx, mp, day(0))) // the day's snapshot stays as it is
-	if err := Snapshot(ctx, t.TempDir(), day(0)); err == nil {
+	must(t, Snapshot(ctx, mp, day(0), false))
+	must(t, Snapshot(ctx, mp, day(0), false)) // the day's snapshot stays as it is
+	if err := Snapshot(ctx, t.TempDir(), day(0), false); err == nil {
 		t.Error("a snapshot that could not be made was not reported")
 	}
 	if err := os.WriteFile(filepath.Join(snap, "2026-12-01", "f"), nil, 0o600); err == nil {
@@ -97,7 +99,7 @@ func TestPruneDeletesFewAndOnlySnapshots(t *testing.T) {
 	const weekly = "2026-12-06" // a Sunday: the third week's snapshot
 	var unkept []string
 	for i := range maxPrune + minSnapshots + 1 {
-		must(t, Snapshot(ctx, mp, day(i)))
+		must(t, Snapshot(ctx, mp, day(i), false))
 		if d := day(i).Format(time.DateOnly); d != weekly {
 			unkept = append(unkept, d)
 		}
@@ -162,6 +164,7 @@ func TestScrubIsCancelledWithTheContext(t *testing.T) {
 	must(t, syscall.Mkfifo(started, 0o600))
 	fake(t, "btrfs", `cd `+dir+`
 case "$2" in
+resume) exit 2;;
 start) trap '' TERM; echo > started; until [ -e cancelled ]; do sleep 0.05; done; echo > ended; exit 1;;
 cancel) [ -e refused ] || { echo > refused; exit 2; }; echo > cancelled;;
 esac`)
@@ -175,6 +178,25 @@ esac`)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "ended")); err != nil {
 		t.Error("the scrub was left running:", err)
+	}
+}
+
+// btrfs says a resumed scrub is clean whatever the part before the cut found.
+func TestResumedScrubKeepsTheDamageFoundBefore(t *testing.T) {
+	for _, tt := range []struct {
+		name, resume, start, total string
+		damaged                    bool
+	}{
+		{"clean", "0", "9", "0", false},
+		{"damage before the cut", "0", "9", "1", true},
+		{"damage after it", "3", "9", "1", true},
+		{"nothing to go on with, clean", "2", "0", "0", false},
+		{"nothing to go on with, damage", "2", "3", "1", true},
+	} {
+		fake(t, "btrfs", `case "$2" in resume) exit `+tt.resume+`;; start) exit `+tt.start+`;; status) echo "	uncorrectable_errors: `+tt.total+`";; esac`)
+		if damaged, err := Scrub(t.Context(), "/mnt/x"); damaged != tt.damaged || err != nil {
+			t.Errorf("%s: damaged %v, %v", tt.name, damaged, err)
+		}
 	}
 }
 
@@ -196,6 +218,26 @@ func TestScrubDue(t *testing.T) {
 	} {
 		if got := (Record{LastScrub: now.Add(-tt.ago), Damaged: tt.damaged}).ScrubDue(now, tt.byHand); got != tt.due {
 			t.Errorf("%s: due %v, want %v", tt.name, got, tt.due)
+		}
+	}
+}
+
+func TestDueGoesOnWithACutCopyAFewTimes(t *testing.T) {
+	yearly, err := cron.ParseStandard("0 0 1 1 *")
+	must(t, err)
+	now := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	ended := State{LastStart: now.Add(-time.Hour), LastFinish: now, Tries: 1}
+	cut, crashed, looping := ended, ended, ended
+	cut.Cut = true
+	crashed.LastFinish = time.Time{}
+	looping.Cut, looping.Tries = true, maxTries
+	for _, tt := range []struct {
+		name string
+		st   State
+		due  bool
+	}{{"never ran", State{}, true}, {"ended", ended, false}, {"cut", cut, true}, {"crashed", crashed, true}, {"cut again and again", looping, false}} {
+		if got := tt.st.Due(yearly, now); got != tt.due {
+			t.Errorf("%s: due %v", tt.name, got)
 		}
 	}
 }

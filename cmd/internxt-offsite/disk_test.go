@@ -26,7 +26,9 @@ var testDev = disk.Device{Path: "/dev/sdz1", UUID: "u1"}
 // acct: to a disk on a Btrfs TMPDIR, and the dir of its fakes: lsblk, findmnt,
 // mount, umount and rclone are fakes, btrfs is real but for scrub and delete.
 // The file mounted in that dir exists while the disk is mounted, and
-// base_dir/synced lists the accounts synced with a limit on deletes.
+// base_dir/synced lists the accounts synced with a limit on deletes. A sync of
+// over: would pass that limit; with the file slow a sync does not end, and with
+// the FIFO scrubbing a scrub does not until it is cancelled.
 func diskFixture(t *testing.T) (c *config.Config, fakes string) {
 	t.Helper()
 	btrfs, err := exec.LookPath("btrfs")
@@ -47,9 +49,9 @@ func diskFixture(t *testing.T) (c *config.Config, fakes string) {
 	script(t, fakes, "findmnt", `[ -e `+fakes+`/mounted ] && echo btrfs u1 || exit 1`)
 	script(t, fakes, "mount", `touch `+fakes+`/mounted`)
 	script(t, fakes, "umount", `rm `+fakes+`/mounted`)
-	script(t, fakes, "btrfs", `case "$1 $2" in "scrub start") [ -e `+fakes+`/damaged ] && exit 3; exit 0;; "subvolume delete") `+btrfs+
+	script(t, fakes, "btrfs", `case "$1 $2" in "scrub resume") exit 2;; "scrub status") echo "uncorrectable_errors: 0";; "scrub start") [ -e `+fakes+`/damaged ] && exit 3; [ -p `+fakes+`/scrubbing ] || exit 0; echo > `+fakes+`/scrubbing; while [ -p `+fakes+`/scrubbing ]; do sleep 0.05; done; exit 1;; "scrub cancel") exec rm `+fakes+`/scrubbing;; "subvolume delete") `+btrfs+
 		` property set "$3" ro false && exec rm -rf "$3";; esac; exec `+btrfs+` "$@"`)
-	script(t, filepath.Join(base, "bin"), "rclone", `case "$*" in *--dry-run*) ;; *" lsf "*empty:) ;; *" lsf "*) echo file;; *" sync "*" --max-delete "*) echo "$4" >> `+base+`/synced;; esac`)
+	script(t, filepath.Join(base, "bin"), "rclone", `case "$*" in *" sync over: "*--dry-run*) exit 7;; *--dry-run*) ;; *" lsf "*empty:) ;; *" lsf "*) echo file;; *" sync "*" --max-delete "*) [ -e `+fakes+`/slow ] && exec sleep 60; echo "$4" >> `+base+`/synced;; esac`)
 	t.Setenv("PATH", fakes+":"+os.Getenv("PATH"))
 	mustDo(t, os.WriteFile(filepath.Join(src, "a"), []byte("a"), 0o600))
 	mustDo(t, os.WriteFile(filepath.Join(src, "b.tmp"), []byte("b"), 0o600))
@@ -115,10 +117,10 @@ func TestDiskCopy(t *testing.T) {
 	}
 }
 
-// Syncing an account that lists nothing would empty its copy.
-func TestDiskEmptyAccountIsNotSynced(t *testing.T) {
+// Nothing is synced from an account that lists nothing or lost too many files.
+func TestDiskSyncsNoAccountThatWouldEmptyItsCopy(t *testing.T) {
 	c, fakes := diskFixture(t)
-	c.Disk.CloudAccounts = []string{"empty:", "acct:"}
+	c.Disk.CloudAccounts = []string{"empty:", "over:", "acct:"}
 	code := diskAction(context.Background(), c, io.Discard, testDev, false, false)
 	synced, _ := os.ReadFile(filepath.Join(c.General.BaseDir, "synced"))
 	if code != exitcode.Partial || string(synced) != "acct:\n" || len(snapshots(c)) != 1 {
@@ -146,7 +148,7 @@ func TestDiskPrunesOnlyAfterACleanCopy(t *testing.T) {
 		t.Fatalf("exit %d", code)
 	}
 	for day := 1; day <= 4; day++ {
-		mustDo(t, disk.Snapshot(ctx, c.Disk.MountPoint, time.Date(2020, 1, day, 0, 0, 0, 0, time.UTC)))
+		mustDo(t, disk.Snapshot(ctx, c.Disk.MountPoint, time.Date(2020, 1, day, 0, 0, 0, 0, time.UTC), false))
 	}
 	before := snapshots(c)
 
@@ -214,6 +216,62 @@ func TestDiskCopySignal(t *testing.T) {
 	}
 	if len(n.calls) != 2 || n.calls[1] != (ping{notify.CheckDisk, n.calls[0].rid, code}) {
 		t.Errorf("pings %+v", n.calls)
+	}
+}
+
+// run-due finishes what was cut, without waiting for the schedule, and never repeats what failed.
+func TestRunDueGoesOnWithACutDiskCopy(t *testing.T) {
+	c, fakes := diskFixture(t)
+	base, src := c.General.BaseDir, c.Sets[0].Paths[0]
+	c.Disk.Schedule = "0 0 1 1 *"
+	tickOnce := func(ctx context.Context) (st disk.State, ran bool) {
+		t.Helper()
+		before, err := disk.ReadState(base)
+		mustDo(t, err)
+		_ = tickDisk(ctx, c, io.Discard, time.Now())
+		st, err = disk.ReadState(base)
+		mustDo(t, err)
+		return st, !st.LastStart.Equal(before.LastStart)
+	}
+
+	limit := disk.CloudLimit
+	t.Cleanup(func() { disk.CloudLimit = limit })
+	disk.CloudLimit = 200 * time.Millisecond
+	mustDo(t, os.WriteFile(filepath.Join(fakes, "slow"), nil, 0o600))
+	st, ran := tickOnce(t.Context())
+	if rec := st.Disks["u1"]; !ran || !st.Cut || st.LastResult != exitcode.OK || !rec.LastCopy.IsZero() || !rec.LastScrub.IsZero() {
+		t.Fatalf("an account out of time: ran %v, %+v", ran, st)
+	}
+
+	disk.CloudLimit = limit
+	mustDo(t, os.Remove(filepath.Join(fakes, "slow")))
+	mustDo(t, os.WriteFile(filepath.Join(src, "later"), nil, 0o600))
+	ctx, cancel := context.WithCancel(t.Context())
+	onWrite(t, filepath.Join(fakes, "scrubbing"), cancel)
+	st, ran = tickOnce(ctx)
+	if rec := st.Disks["u1"]; !ran || !st.Cut || st.LastResult != exitcode.OK || rec.LastCopy.IsZero() || !rec.LastScrub.IsZero() {
+		t.Fatalf("a scrub cut after the copy: ran %v, %+v", ran, st)
+	}
+	if snaps := snapshots(c); !exists(filepath.Join(snaps[len(snaps)-1], "nas", src, "later")) {
+		t.Error("the day's snapshot is still the one of the cut copy")
+	}
+
+	st, ran = tickOnce(t.Context())
+	if !ran || st.Cut || st.Disks["u1"].LastScrub.IsZero() {
+		t.Fatalf("the rest of the scrub: ran %v, %+v", ran, st)
+	}
+	if _, ran = tickOnce(t.Context()); ran {
+		t.Error("a complete copy ran again")
+	}
+
+	st.LastStart = time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	mustDo(t, st.Save(base))
+	c.Disk.CloudAccounts = []string{"empty:"}
+	if st, ran = tickOnce(t.Context()); !ran || st.LastResult != exitcode.Partial {
+		t.Fatalf("a failed copy: ran %v, %+v", ran, st)
+	}
+	if _, ran = tickOnce(t.Context()); ran {
+		t.Error("a failed copy ran again before its time")
 	}
 }
 

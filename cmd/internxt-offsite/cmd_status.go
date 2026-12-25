@@ -90,6 +90,8 @@ func statusDisk(ctx context.Context, c *config.Config, w io.Writer) error {
 	case st.LastStart.IsZero():
 	case st.LastFinish.Before(st.LastStart):
 		line += ", not finished"
+	case st.Cut:
+		line += fmt.Sprintf(", %s, not complete: run-due goes on with it", st.LastFinish.Sub(st.LastStart).Round(time.Second))
 	default:
 		line += fmt.Sprintf(", %s, exit %d (%s)", st.LastFinish.Sub(st.LastStart).Round(time.Second), st.LastResult, exitcode.Text(st.LastResult))
 	}
