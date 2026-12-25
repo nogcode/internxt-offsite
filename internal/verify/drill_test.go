@@ -79,22 +79,24 @@ func TestSampleFilesStaysWithinItsLimits(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := sampleFiles(context.Background(), roots, tt.n, tt.maxBytes)
-			if err != nil || len(got) != tt.wantCount {
-				t.Fatalf("sampled %d files (%v), want %d", len(got), err, tt.wantCount)
-			}
-			seen := map[string]bool{}
-			var total int64
-			for _, s := range got {
-				rel := strings.TrimPrefix(s.src, root)
-				if seen[s.src] || s.restic != "/snap/0"+rel || strings.Contains(rel, ".offsite-snap") || strings.HasSuffix(rel, "link") {
-					t.Errorf("bad sample %+v", s)
+			for range 50 { // it draws at random: one draw can miss a wrong limit
+				got, err := sampleFiles(context.Background(), roots, tt.n, tt.maxBytes)
+				if err != nil || len(got) != tt.wantCount {
+					t.Fatalf("sampled %d files (%v), want %d", len(got), err, tt.wantCount)
 				}
-				seen[s.src] = true
-				total += s.size
-			}
-			if total > tt.maxBytes {
-				t.Errorf("sampled %d bytes, cap %d", total, tt.maxBytes)
+				seen := map[string]bool{}
+				var total int64
+				for _, s := range got {
+					rel := strings.TrimPrefix(s.src, root)
+					if seen[s.src] || s.restic != "/snap/0"+rel || strings.Contains(rel, ".offsite-snap") || strings.HasSuffix(rel, "link") {
+						t.Errorf("bad sample %+v", s)
+					}
+					seen[s.src] = true
+					total += s.size
+				}
+				if total > tt.maxBytes {
+					t.Errorf("sampled %d bytes, cap %d", total, tt.maxBytes)
+				}
 			}
 		})
 	}
