@@ -303,7 +303,8 @@ repos seeding at once, a cap that changes during the run, and a seed long enough
 Run on 2026-12-25 on the NAS of section 3, with a Btrfs image on a loop device instead of a disk and a folder
 instead of a cloud account: all of the table but `eject` of a real disk, `run-due` and the restore on
 another machine (done on the NAS), plus damage in the image and its repair. It found that the copy, and the restore of the guide, failed on the SMACK labels; both
-are fixed since 0.6.0. Still to do with a real disk: `eject`, a cloud account and the swap of two disks.
+are fixed since 0.6.0. The same day, a copy to a real disk with a cloud account: equal to the source, but a SIGTERM
+during its scrub was not obeyed for 1 h 38 min; fixed since 0.6.1. Still to do with a real disk: `eject` and the swap of two disks.
 
 `make test` and `make integration` cover a copy end to end with fake `lsblk`, `findmnt`, `mount`,
 `umount` and `btrfs scrub` on a Btrfs folder. By hand, as root, with a spare USB disk
@@ -321,4 +322,5 @@ test cloud account (guide §15):
 | `disk` and `eject` at once | `WAIT  eject: ...`, then `OK    eject: ...` when the copy ends; the disk is gone from `lsblk` |
 | `run-due` with `schedule` due, disk in, a `start` running | the disk copy runs anyway |
 | SIGTERM during rsync | post hook ran, no `snap/<today>`, unmounted, exit 1 |
+| SIGTERM right after `START scrub`, and later in it | unmounted and exit 1 within seconds; `dmesg`: `scrub: not finished ... status: -125` |
 | Restore of guide §15.4 on another machine | files equal to the source |

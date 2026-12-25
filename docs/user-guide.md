@@ -692,6 +692,8 @@ nothing under `base_dir` reaches it.
 2. `rsync`, `btrfs`, `lsblk`, `findmnt`, `nice` and `ionice` in the scheduler's `PATH` (section 5).
 3. Cloud accounts: `$BASE/bin/internxt-offsite rclone config` writes `secrets/rclone-cloud.conf`
    (`rclone <args>` runs the tool's rclone on that file; the remote's `rclone.conf` is never used).
+   OneDrive: add `delta = true` and `global.fast_list = true` to the account's section, by hand: rclone then asks
+   for the whole list at once, not folder by folder (35,000 files: 3 min instead of 8, measured).
 4. `[disk]` in `etc/config.toml`, by hand (`config` keeps it):
 
 ```toml
