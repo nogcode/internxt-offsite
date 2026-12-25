@@ -106,7 +106,7 @@ func Due(now time.Time, c *config.Config, st State, seeding bool) ([]Action, err
 // schedule between 02:00 and 03:00 local is ever needed.
 func slotPassed(sched cron.Schedule, firstWeek bool, last, now time.Time) bool {
 	// recorded under a clock far ahead: as never run, else nothing is due until then. Up to a day
-	// ahead is kept: the seed run records its Sunday verify at the window end (≤ 23 h ahead).
+	// ahead is kept: the seed run records its verify at the window end (≤ 23 h ahead).
 	if last.After(now.Add(futureSlack)) {
 		last = time.Time{}
 	}

@@ -619,7 +619,7 @@ func (e *env) watch(ctx context.Context, fn func(context.Context) error) error {
 				if exitcode.Code(err) == exitcode.Auth {
 					code = exitcode.Auth
 				}
-				// the cause carries code and Ping: a nested watch (the seed's Sunday verify) inherits both
+				// the cause carries code and Ping: a nested watch (the seed's verify) inherits both
 				cancel(&exitcode.Error{Code: code, Err: fmt.Errorf("%w for %s (%s)", errRemoteDown, after, firstLine(err))})
 				return
 			}

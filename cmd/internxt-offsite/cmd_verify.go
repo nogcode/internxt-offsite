@@ -41,7 +41,7 @@ func manualAction(c *config.Config, name string, fn func(context.Context, *env) 
 	return codeErr(label(name), e.session(ctx, name, "", withRemote(fn)))
 }
 
-// verifyAction is the weekly verification of every repo: read-back of the
+// verifyAction is the scheduled verification of every repo: read-back of the
 // unverified packs (a spot check while any set still seeds), restic's
 // structural check and the rotation subset (the whole data of full_reread_repos repos).
 func verifyAction(ctx context.Context, e *env) int {

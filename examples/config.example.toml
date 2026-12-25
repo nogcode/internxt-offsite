@@ -15,7 +15,7 @@ remote = "offsite/restic-main"
 
 [schedule]
 backup = "30 4 * * *"
-verify = "0 6 * * 0"
+verify = "0 6 * * *"
 maintenance = "0 7 * * 0"  # forget, prune and restore-test; only on the first Sunday of the month
 
 [bandwidth]
@@ -33,8 +33,8 @@ yearly = 2
 
 [verify]
 max_unverified_weeks = 4  # alert when a pack stays unverified longer
-reread_cycle_weeks = 52   # weeks to reread all the data, a part each week; pick clamp(ceil(repo_bytes / (rate * 21600)), 52, 256); changing it restarts the cycle
-full_reread_repos = ["crit"]  # repos reread in full every week instead
+reread_cycle_weeks = 52   # parts of the data; each verify rereads the next one: 52 days with a daily verify, 52 weeks with a weekly one; pick clamp(ceil(repo_bytes / (rate * 21600)), 52, 256); changing it restarts the cycle
+full_reread_repos = ["crit"]  # repos every verify rereads in full instead: keep them small
 restore_test_files = 20   # random files restored per set by restore-test
 restore_test_max_bytes = 2147483648  # cap on their total size per set (2 GiB)
 
@@ -64,5 +64,4 @@ sets = ["photos"]  # sets copied to the disk; a [[set]] without repo goes only t
 # cloud_accounts = ["<account>:", "<account2>:<folder>"]  # remotes of secrets/rclone-cloud.conf
 # cloud_exclude = ["/<private-folder>/**"]                # rclone --exclude, every account
 # schedule = "0 1 * * *"                  # empty: only "disk" by hand
-# ping_urls_file = "secrets/hc-disk.url"  # checks "disk" and "rotation"
 retention = { daily = 30, weekly = 12, monthly = 6 }

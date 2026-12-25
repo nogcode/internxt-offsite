@@ -15,7 +15,7 @@ import (
 func (e *env) session(ctx context.Context, action, check string, fn func(context.Context, *env) int) int {
 	rid := runID()
 	prev, prevProg := e.report, e.prog
-	defer func() { // a session nested in the run (the seed's Sunday verify) keeps the run's report
+	defer func() { // a session nested in the run (the seed's verify) keeps the run's report
 		e.report, e.prog = prev, prevProg
 		e.saveProgress()
 	}()

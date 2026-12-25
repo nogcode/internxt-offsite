@@ -129,7 +129,7 @@ func tick(ctx context.Context, c *config.Config, w io.Writer, now time.Time) err
 	// do runs a as its own session and records it; notBefore is the earliest start recorded
 	do := func(ctx context.Context, a schedule.Action, notBefore time.Time) int {
 		done[a.Name] = true
-		prev, prevFatal := e.c, e.fatal // the seed's Sunday verify runs nested in the run
+		prev, prevFatal := e.c, e.fatal // the seed's verify runs nested in the run
 		defer func() { e.c, e.fatal = prev, prevFatal }()
 		e.fatal = false
 		cc := *c
@@ -162,7 +162,7 @@ func tick(ctx context.Context, c *config.Config, w io.Writer, now time.Time) err
 		if a.Name == schedule.Run {
 			dailyGrace(ctx, c, w) // before its start ping: a new seed's long run needs the longer grace
 			if seeding {
-				e.beforeSeeds = func(ctx context.Context) { sundayVerify(ctx, c, st, clock(), do) }
+				e.beforeSeeds = func(ctx context.Context) { seedVerify(ctx, c, st, clock(), do) }
 			}
 		}
 		code := do(ctx, a, time.Time{})
@@ -229,11 +229,11 @@ func dailyGrace(ctx context.Context, c *config.Config, w io.Writer) {
 	fmt.Fprintf(w, "OK    alerts: the daily alert now waits %.0fh: %s\n", grace.Hours(), why)
 }
 
-// sundayVerify runs, inside the seed run before its tranches, the verify that
+// seedVerify runs, inside the seed run before its tranches, the verify that
 // falls due before the seed window ends: after the run it
 // would hold the lock across the next run's slot. It is recorded as started at
 // the window end, so the slot it covered is not due again.
-func sundayVerify(ctx context.Context, c *config.Config, st schedule.State, now time.Time, do func(context.Context, schedule.Action, time.Time) int) {
+func seedVerify(ctx context.Context, c *config.Config, st schedule.State, now time.Time, do func(context.Context, schedule.Action, time.Time) int) {
 	end, err := schedule.WindowEnd(now, c)
 	if err != nil || !end.After(now) {
 		return

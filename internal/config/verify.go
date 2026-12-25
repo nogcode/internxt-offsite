@@ -5,11 +5,11 @@ import (
 	"slices"
 )
 
-// Verify tunes read-back, the weekly reread and the restore test.
+// Verify tunes read-back, the reread and the restore test.
 type Verify struct {
 	SeedLagWeeks int      `toml:"max_unverified_weeks"`        // alert when a pack stays unverified longer
-	SubsetT      int      `toml:"reread_cycle_weeks"`          // weekly check reads subset n/T
-	FullRead     []string `toml:"full_reread_repos,omitempty"` // repos checked with --read-data every week instead
+	SubsetT      int      `toml:"reread_cycle_weeks"`          // parts of the data; each verify reads the next one
+	FullRead     []string `toml:"full_reread_repos,omitempty"` // repos every verify checks with --read-data instead
 	DrillFiles   int      `toml:"restore_test_files"`          // random files restored per set
 	DrillBytes   int64    `toml:"restore_test_max_bytes"`      // cap on their total size per set
 }
