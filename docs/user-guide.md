@@ -783,9 +783,11 @@ last copy started:
 ```sh
 mount -o ro /dev/sdX1 /mnt
 ls /mnt/snap                    # one read-only snapshot a day; data/ is the latest copy
-rsync -aHAX --numeric-ids /mnt/snap/<date>/nas/<path>/ <destination>/
+rsync -aHAX --numeric-ids '--filter=-x security.*' /mnt/snap/<date>/nas/<path>/ <destination>/
 ```
 
+The filter leaves out the security labels some NAS kernels put on every file, which rsync cannot copy
+back (exit 23).
 The accounts are in `snap/<date>/cloud/<name>/<folder>/`. If ransomware or an intruder is suspected,
 never plug the stored disk into the NAS: mount it `ro` on another machine.
 
@@ -803,7 +805,7 @@ never plug the stored disk into the NAS: mount it `ro` on another machine.
   Do it between copies: a copy that ends meanwhile unmounts the disk.
 
 - **Damage found by the scrub.** `dmesg` names the files. Delete them from `data/`, and the read-only
-  snapshots that hold them (`btrfs subvolume delete /mnt/offline/snap/<date>`); the next copy rewrites
+  snapshots that hold them (`btrfs subvolume delete /mnt/offline/snap/<date>`, then `btrfs subvolume sync /mnt/offline`); the next copy rewrites
   the files. Every copy to that disk fails until a scrub ends clean: `disk` by hand scrubs at once,
   `run-due` 7 days after the last scrub.
 

@@ -194,7 +194,7 @@ internxt-offsite. Nothing is encrypted: any Linux machine can read it.
 
 To restore, on any Linux machine with Btrfs support:
   mount -o ro /dev/sdX1 /mnt
-  rsync -aHAX --numeric-ids /mnt/snap/<date>/nas/<path>/ <destination>/
+  rsync -aHAX --numeric-ids '--filter=-x security.*' /mnt/snap/<date>/nas/<path>/ <destination>/
 Pick the newest date before the loss; cp works too.
 
 If ransomware or an intruder is suspected, do not plug this disk into the

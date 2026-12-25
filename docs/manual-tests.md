@@ -298,7 +298,12 @@ What it means:
 Not covered: `tick` and the scheduler, a window that ends during the spot check, several sets or
 repos seeding at once, a cap that changes during the run, and a seed long enough for the lag alarm.
 
-## 5. Disk copy (not run yet)
+## 5. Disk copy
+
+Run on 2026-12-25 on the NAS of section 3, with a Btrfs image on a loop device instead of a disk and a folder
+instead of a cloud account: all of the table but `eject` of a real disk, `run-due` and the restore on
+another machine (done on the NAS), plus damage in the image and its repair. It found that the copy, and the restore of the guide, failed on the SMACK labels; both
+are fixed since 0.6.0. Still to do with a real disk: `eject`, a cloud account and the swap of two disks.
 
 `make test` and `make integration` cover a copy end to end with fake `lsblk`, `findmnt`, `mount`,
 `umount` and `btrfs scrub` on a Btrfs folder. By hand, as root, with a spare USB disk
