@@ -369,6 +369,14 @@ func TestGreenNeedsTheLastCheckAndTheLastRereadToPass(t *testing.T) {
 		{"check passed again", func() { setExit(r, "0"); _ = r.Check(ctx) }, true},
 		{"reread failed", func() { setExit(r, "1"); _, _ = r.Rotate(ctx, at(1)) }, false},
 		{"reread passed again", func() { setExit(r, "0"); _, _ = r.Rotate(ctx, at(2)) }, true},
+		{"a locked repo stops both", func() { setExit(r, "11"); _ = r.Check(ctx); _, _ = r.Rotate(ctx, at(3)) }, true},
+		{"a signal stops both", func() {
+			setExit(r, "1")
+			gone, cancel := context.WithCancel(ctx)
+			cancel()
+			_ = r.Check(gone)
+			_, _ = r.Rotate(gone, at(3))
+		}, true},
 		{"another repo's reread failed", func() {
 			other := *r
 			other.Name = "crit"

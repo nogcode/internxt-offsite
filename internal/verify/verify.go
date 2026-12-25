@@ -1,5 +1,5 @@
 // Package verify proves what reached Internxt: read-back of every uploaded
-// file (sha256 == name), restic's structural check, the weekly data-subset
+// file (sha256 == name), restic's structural check, the data-subset
 // rotation and the restore drill. Nothing here deletes remote data.
 package verify
 
@@ -444,10 +444,26 @@ func (r *Repo) Check(ctx context.Context) error {
 	if err != nil {
 		err = fmt.Errorf("check %s: %w", r.Name, err)
 	}
+	if cut(ctx, err) {
+		return err
+	}
 	if werr := state.Write(r.checkPath(), checked{Time: time.Now().UTC(), OK: err == nil}); werr != nil {
 		return errors.Join(err, werr)
 	}
 	return err
+}
+
+// cut reports whether err only stopped a check: it says nothing about the
+// data, so it is not recorded, as a recorded failure holds every delete.
+func cut(ctx context.Context, err error) bool {
+	if err == nil {
+		return false
+	}
+	switch exitcode.Code(err) {
+	case exitcode.Transport, exitcode.Auth, exitcode.Locked:
+		return true
+	}
+	return ctx.Err() != nil
 }
 
 // checked is state/check-<repo>.json: the repo's last structural check.
