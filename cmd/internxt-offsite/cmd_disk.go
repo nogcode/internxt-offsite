@@ -74,7 +74,6 @@ type diskRun struct {
 	fails   []string
 	failed  bool // something other than a cut went wrong: run-due must not try again on its own
 	stopped bool // rsync was interrupted: the action stops
-	paused  bool // an account ran out of time
 	copied  bool // the files are all on the disk; the scrub may still be cut
 }
 
@@ -95,10 +94,6 @@ func diskAction(ctx context.Context, c *config.Config, w io.Writer, dev disk.Dev
 		if n, err = newDiskNotifier(c.Notify, c.Disk.URLFile, base); err != nil {
 			fmt.Fprintf(w, "WARN  alerts: %v; no alerts are sent this time\n", err)
 		}
-		if !x.st.WasCut() {
-			x.st.Tries = 0
-		}
-		x.st.Tries++
 		x.st.LastStart, x.st.LastError = time.Now(), ""
 		x.warn("disk state", x.st.Save(base))
 		if n != nil {
@@ -118,15 +113,13 @@ func diskAction(ctx context.Context, c *config.Config, w io.Writer, dev disk.Dev
 	if dryRun {
 		return x.worst
 	}
-	x.save(ctx, (x.halted(ctx) || x.paused) && !x.failed)
+	x.save(ctx, x.halted(ctx) && !x.failed)
 	if n != nil { // also after a signal
 		ctx := context.WithoutCancel(ctx)
 		if x.copied && x.worst == exitcode.OK && last != dev.UUID {
 			x.warn("alerts", n.Finish(ctx, notify.CheckRotation, runID(), exitcode.OK))
 		}
-		if !x.paused || x.worst != exitcode.OK { // only paused is neither good nor bad: the copy that goes on says
-			x.warn("alerts", n.Finish(ctx, notify.CheckDisk, rid, x.worst))
-		}
+		x.warn("alerts", n.Finish(ctx, notify.CheckDisk, rid, x.worst))
 	}
 	return x.worst
 }
@@ -194,12 +187,6 @@ func (x *diskRun) copy(ctx context.Context) {
 		}
 		name, folder, _ := strings.Cut(a, ":")
 		err := disk.Cloud(ctx, filepath.Join(base, "bin", "rclone"), cloudConf(base), a, filepath.Join(mp, "data", "cloud", name, folder), d.CloudExclude, x.dryRun)
-		if errors.Is(err, disk.ErrPaused) {
-			x.paused = true
-			fmt.Fprintf(x.w, "PAUSE account %s: %v: the next copy goes on with it\n", a, err)
-			x.fails = append(x.fails, "account "+a+": "+err.Error())
-			continue
-		}
 		if err != nil {
 			x.fail(ctx, exitcode.Partial, "account "+a, err)
 			continue
@@ -210,14 +197,11 @@ func (x *diskRun) copy(ctx context.Context) {
 		return
 	}
 
-	complete := x.worst == exitcode.OK && !x.paused
 	now, before := time.Now(), x.rec.LastCopy
-	// a snapshot of today without a complete copy today is of one that failed or was cut
-	replace := complete && before.Format(time.DateOnly) != now.Format(time.DateOnly)
-	if err := disk.Snapshot(ctx, mp, now, replace); err != nil {
+	if err := disk.Snapshot(ctx, mp, now); err != nil {
 		x.fail(ctx, exitcode.Fail, "snapshot", err)
 	}
-	if x.worst == exitcode.OK && complete && !x.rec.Damaged { // a failure may be what a prune would make permanent
+	if x.worst == exitcode.OK && !x.rec.Damaged { // a failure may be what a prune would make permanent
 		deleted, err := disk.Prune(ctx, mp, d.Retention.Daily, d.Retention.Weekly, d.Retention.Monthly)
 		if len(deleted) > 0 {
 			fmt.Fprintf(x.w, "OK    prune: deleted the snapshots of %s\n", strings.Join(deleted, ", "))
@@ -226,7 +210,7 @@ func (x *diskRun) copy(ctx context.Context) {
 			x.fail(ctx, exitcode.Fail, "prune", err)
 		}
 	}
-	if x.halted(ctx) || x.paused { // the rest of the account goes before the scrub
+	if x.halted(ctx) {
 		return
 	}
 	x.copied = x.worst == exitcode.OK

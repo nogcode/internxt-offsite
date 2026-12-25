@@ -24,18 +24,11 @@ var ErrDamaged = errors.New("the last scrub of this disk found uncorrectable err
 	"delete them from data/ and from the snapshots holding them, and the next copy rewrites them; " +
 	"copies fail until a scrub ends clean, and the disk command scrubs again at once")
 
-// Snapshot makes snap/<date of now>, a read-only snapshot of data. One that
-// exists stays, unless replace: it is then of a copy that was not complete.
-func Snapshot(ctx context.Context, mp string, now time.Time, replace bool) error {
+// Snapshot makes snap/<date of now>, a read-only snapshot of data, unless it exists.
+func Snapshot(ctx context.Context, mp string, now time.Time) error {
 	day := filepath.Join(mp, "snap", now.Format(time.DateOnly))
-	switch _, err := os.Lstat(day); {
-	case errors.Is(err, fs.ErrNotExist):
-	case err != nil || !replace:
+	if _, err := os.Lstat(day); !errors.Is(err, fs.ErrNotExist) {
 		return err
-	default:
-		if err := (&snapshot.Btrfs{}).Remove(ctx, day); err != nil {
-			return err
-		}
 	}
 	if err := os.MkdirAll(filepath.Dir(day), 0o750); err != nil {
 		return err

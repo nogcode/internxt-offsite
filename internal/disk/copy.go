@@ -10,17 +10,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 )
 
 // ErrInterrupted means the copy was stopped by a signal: the action stops.
 var ErrInterrupted = errors.New("interrupted")
-
-// ErrPaused means an account did not fit in CloudLimit: what was copied stays, the next copy goes on.
-var ErrPaused = errors.New("paused")
-
-// CloudLimit is the time an account has in one copy; tests shorten it.
-var CloudLimit = 6 * time.Hour
 
 const (
 	massShare = 4   // more than a quarter of the files rewritten or deleted is a mass change
@@ -112,11 +105,9 @@ func parseStats(out []byte) Stats {
 }
 
 // Cloud syncs account ("name:" or "name:Folder") to dst with the rclone
-// binary and its config conf, excluding exclude, within CloudLimit. An
-// account that lists nothing is not synced: that would empty its copy.
+// binary and its config conf, excluding exclude. An account
+// that lists nothing is not synced: that would empty its copy.
 func Cloud(ctx context.Context, rclone, conf, account, dst string, exclude []string, dryRun bool) error {
-	ctx, cancel := context.WithTimeout(ctx, CloudLimit)
-	defer cancel()
 	if err := Listed(ctx, rclone, conf, account); err != nil {
 		return err
 	}
@@ -130,11 +121,8 @@ func Cloud(ctx context.Context, rclone, conf, account, dst string, exclude []str
 	if err == nil && !dryRun {
 		_, err = run(ctx, true, rclone, args...)
 	}
-	switch {
-	case err != nil && strings.Contains(err.Error(), "max-delete threshold reached"):
+	if err != nil && strings.Contains(err.Error(), "max-delete threshold reached") {
 		return fmt.Errorf("%s: the sync would delete more than %d files, so it stopped: check the account, then sync it by hand with the rclone command: %w", account, maxDelete, err)
-	case errors.Is(ctx.Err(), context.DeadlineExceeded):
-		return fmt.Errorf("%w after %v", ErrPaused, CloudLimit)
 	}
 	return err
 }
