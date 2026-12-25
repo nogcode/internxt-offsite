@@ -36,7 +36,8 @@ jobs:
           export TMPDIR="$HOME/.cache/internxt-offsite-tests" PATH="$PWD/.tools/bin:$PATH"
           mkdir out
           go test -list Test -json ./internal/... ./cmd/... > out/tests.json
-          make mutation SANDBOX= ARGS="--silent -o out/gremlins.json ./internal/... ./cmd/..."
+          # a test that fails by chance looks like a catch, and the next week like a loss: try each catch twice
+          make mutation SANDBOX= ARGS="--silent --confirm-kills 1 -o out/gremlins.json ./internal/... ./cmd/..."
       - name: Compare with the last run
         id: report
         env:

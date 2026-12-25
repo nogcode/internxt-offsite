@@ -20,6 +20,7 @@ Build, test and lint commands: [README](README.md#build-and-test). Commit one st
 1. **A break no test notices.** Read the code. If the break would lose data, leak a secret, hide a failure or
    stop a backup, extend the closest test, then prove it: `make mutation ARGS="--mutant <id>"` must end in KILLED.
    Leave it alone if it changes nothing a user can see, only a constant or a message, or if `make integration` covers it.
+   `flaky`: a test noticed it once and not the next time. Make that test check it every time.
 2. **A test to look at.** Break by hand what the test claims to protect. If it fails, keep it. If it still
    passes, fix it, or delete it when another test covers the same behaviour.
 3. Change only tests. Close the issue with one line for each thing left alone and why.
