@@ -184,7 +184,7 @@ func TestHooksRunAroundALiveBackup(t *testing.T) {
 		t.Error("post ran before the backup of a live set")
 	}
 	ex := read(t, p.ExcludeFile)
-	for _, want := range []string{"\n[#]recycle\n", "\n" + s.Paths[0] + "/**/.offsite-snap\n", "\n" + s.Paths[0] + "/a/f\n*.tmp\n"} {
+	for _, want := range []string{"\n[#]recycle\n", "\n" + s.Paths[0] + "/**/.offsite-snap\n", "\n" + s.Paths[0] + "/a/f\n" + s.Paths[0] + "/**/*.tmp\n"} {
 		if !strings.Contains(ex, want) {
 			t.Errorf("exclude file lacks %q:\n%s", want, ex)
 		}
@@ -337,7 +337,9 @@ func snapFixture(t *testing.T) (*Runner, config.Set, string) {
 	if out, err := exec.Command("cp", "-a", s.Paths[0], live).CombinedOutput(); err != nil { // rename cannot cross subvolumes
 		t.Fatalf("cp: %v %s", err, out)
 	}
-	must(t, os.WriteFile(filepath.Join(r.BaseDir, "etc", "x.exclude"), []byte(live+"/a/f\n"), 0o600))
+	// docs and src are also directories above the files (<vol>/.offsite-snap/docs/0/src): as bare
+	// lines they must not leave the set empty, and neither must a variable that is not set
+	must(t, os.WriteFile(filepath.Join(r.BaseDir, "etc", "x.exclude"), []byte(live+"/a/f\ndocs\nsrc\n$IXO_NOT_SET\n"), 0o600))
 	s.Paths, s.Snapshot = []string{live}, "btrfs"
 	r.Snap.Bin = filepath.Join(vol, "fakebtrfs")
 	must(t, os.WriteFile(r.Snap.Bin, []byte("#!/bin/sh\ncase \"$1 $2\" in\n\"subvolume list\") ;;\n"+

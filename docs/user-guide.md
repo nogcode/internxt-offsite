@@ -226,6 +226,11 @@ A source with fewer files or bytes than `min_files`/`min_bytes`, or that shrinks
 `FAIL  set X: smaller than expected: ...` (exit 3, so the alert fires): the earlier versions stay in the repo.
 A shrink is reported once: the next backup compares with this backup.
 
+Excludes (`exclude_file`, a file under `BASE`): one restic pattern per line. A line applies only below the paths
+of its set: `cache` leaves out every `cache` inside the set, and not the set itself when a folder above it has that name.
+A line that starts with `/` or `$` goes to restic as written: if it names a path of the set or a folder above it, the whole set is left out.
+The disk copy takes fewer kinds of line (15.2).
+
 ## 4. First start
 
 ### 4.1 Preflight: `doctor`
