@@ -50,13 +50,14 @@ func cmdDisk(c *config.Config, args []string) error {
 	return codeErr("disk", diskAction(ctx, c, os.Stdout, dev, *dryRun, true))
 }
 
-// findAndLock finds the one disk with the label, then takes disk.lock without waiting.
+// findAndLock finds the one disk with the label, then takes disk.lock. It tries
+// once more a second later: status holds the lock for an instant to see if a copy runs.
 func findAndLock(ctx context.Context, c *config.Config) (disk.Device, *schedule.Lock, error) {
 	dev, err := disk.Find(ctx, c.Disk.Label)
 	if err != nil {
 		return dev, nil, err
 	}
-	lock, err := schedule.Hold(ctx, c.General.BaseDir, "disk", 0)
+	lock, err := schedule.Hold(ctx, c.General.BaseDir, "disk", time.Second)
 	return dev, lock, err
 }
 

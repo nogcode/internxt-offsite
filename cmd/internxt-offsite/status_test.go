@@ -10,11 +10,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nogcode/internxt-offsite/internal/config"
 	"github.com/nogcode/internxt-offsite/internal/disk"
 	"github.com/nogcode/internxt-offsite/internal/exitcode"
+	"github.com/nogcode/internxt-offsite/internal/schedule"
 	"github.com/nogcode/internxt-offsite/internal/state"
 )
 
@@ -99,6 +101,43 @@ func TestStatusShowsThePartWithoutErrors(t *testing.T) {
 			}
 		})
 	}
+}
+
+// status tells a disk copy that runs from one that was cut, and its look at the
+// lock does not make a copy that starts at that moment skip.
+func TestStatusAndARunningDiskCopy(t *testing.T) {
+	dir := t.TempDir()
+	script(t, dir, "lsblk", `echo '{"blockdevices":[{"name":"/dev/sdz1","label":"offline","uuid":"u1","type":"part","pkname":"/dev/sdz"}]}'`)
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	c := testConfig(t)
+	c.Disk = &config.Disk{Label: "offline", Schedule: "0 1 * * *"}
+	base := c.General.BaseDir
+	mustDo(t, disk.State{LastStart: t0}.Save(base)) // started and not finished
+	out := func() string {
+		var b bytes.Buffer
+		mustDo(t, statusDisk(t.Context(), c, &b))
+		return b.String()
+	}
+	cut := out()
+	if !strings.Contains(cut, when(t0)) {
+		t.Fatalf("status lacks the start of the copy:\n%s", cut)
+	}
+	synctest.Test(t, func(t *testing.T) { // its clock is fake
+		l, err := schedule.Hold(t.Context(), base, "disk", 0)
+		mustDo(t, err)
+		running := out()
+		for line := range strings.Lines(cut) {
+			if strings.Contains(line, when(t0)) && strings.Contains(running, line) {
+				t.Errorf("a running copy is shown as one that was cut: %q", line)
+			}
+		}
+		time.AfterFunc(time.Millisecond, func() { _ = l.Close() }) // as status lets go of it
+		_, started, err := findAndLock(t.Context(), c)
+		if err != nil {
+			t.Fatalf("a copy that starts while the lock is looked at: %v", err)
+		}
+		_ = started.Close()
+	})
 }
 
 func TestLatestReports(t *testing.T) {

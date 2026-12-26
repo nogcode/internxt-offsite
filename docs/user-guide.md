@@ -813,7 +813,7 @@ reboot), at most `schedule.max_retries` times. One that failed waits for `schedu
 
 ### 15.3 `status`, `doctor` and `eject`
 
-- `status` adds `disk copy:`: `running now`, the last copy (start, duration, exit code and its first
+- `status` adds `disk copy:`: `running now` and when it started, or the last copy (start, duration, exit code and its first
   `FAIL` line; `not complete` when it was cut), each disk by UUID with its last clean copy
   and last scrub, and the disk plugged in now.
 - `doctor` adds `disk config`, `disk alerts` (`WARN` until the checks exist), `disk tools`, `disk` (none plugged in is `WARN`), `cloud account A`

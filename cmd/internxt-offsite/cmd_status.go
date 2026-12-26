@@ -77,8 +77,9 @@ func statusDisk(ctx context.Context, c *config.Config, w io.Writer) error {
 	}
 	fmt.Fprintln(w, "disk copy:")
 	l, err := schedule.Hold(ctx, base, "disk", 0)
+	busy := errors.Is(err, schedule.ErrBusy)
 	switch {
-	case errors.Is(err, schedule.ErrBusy):
+	case busy:
 		fmt.Fprintln(w, "  running now")
 	case err != nil:
 		return err
@@ -88,6 +89,8 @@ func statusDisk(ctx context.Context, c *config.Config, w io.Writer) error {
 	line := "  last " + when(st.LastStart)
 	switch {
 	case st.LastStart.IsZero():
+	case busy && st.LastFinish.Before(st.LastStart): // the copy that runs now, not one that was cut
+		line = "  started " + when(st.LastStart)
 	case st.WasCut():
 		line += ", not complete"
 		if c.Disk.Schedule != "" && st.Retries < c.Schedule.MaxRetries {
