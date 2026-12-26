@@ -207,8 +207,13 @@ func TestAlertsFollowTheSeedAndTheConfig(t *testing.T) {
 	c.Notify = config.Notify{Type: "healthchecks", URLFile: "secrets/hc.url"}
 	savedSync, savedDone, savedSeeded := syncChecks, seedDone, seeded
 	t.Cleanup(func() { syncChecks, seedDone, seeded = savedSync, savedDone, savedSeeded })
-	readBack, uploaded, apiErr := true, true, error(nil)
-	seedDone = func(context.Context, *config.Config) (bool, error) { return uploaded && readBack, nil }
+	readBack, uploaded, apiErr, diskHalf := true, true, error(nil), false
+	seedDone = func(context.Context, *config.Config) (bool, error) {
+		if diskHalf {
+			t.Error("the disk half asked the remote")
+		}
+		return uploaded && readBack, nil
+	}
 	seeded = func(*config.Config) (bool, error) { return uploaded, nil }
 	var graces []time.Duration // asked of the API
 	syncChecks = func(_ context.Context, _ string, c *config.Config, want map[string]notify.Times) error {
@@ -221,7 +226,7 @@ func TestAlertsFollowTheSeedAndTheConfig(t *testing.T) {
 	step := func(name string, want ...time.Duration) {
 		t.Helper()
 		graces = nil
-		syncAlerts(context.Background(), c, io.Discard)
+		syncAlerts(context.Background(), c, io.Discard, !diskHalf)
 		if !slices.Equal(graces, want) {
 			t.Fatalf("%s: set %v, want %v", name, graces, want)
 		}
@@ -247,6 +252,14 @@ func TestAlertsFollowTheSeedAndTheConfig(t *testing.T) {
 	step("seeded again", notify.DailyGrace)
 	c.Schedule.Verify = "0 6 * * 0"
 	step("another schedule", notify.DailyGrace)
+	// the disk half keeps the grace the remote half decided, and does not lower one it does not know
+	diskHalf, uploaded = true, false
+	c.Schedule.Verify = "0 6 * * *"
+	step("disk half, a folder added", notify.DailyGrace)
+	uploaded = true
+	mustDo(t, os.Remove(filepath.Join(base, notify.Synced)))
+	step("disk half, no record", notify.SeedGrace)
+	diskHalf = false
 	c.Schedule.Verify = "0 7 * * 0"
 	c.Notify.Type = "none"
 	step("alerts turned off")

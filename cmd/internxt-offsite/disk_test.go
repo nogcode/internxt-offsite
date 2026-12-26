@@ -224,6 +224,18 @@ func TestRunDueGoesOnWithACutDiskCopy(t *testing.T) {
 	c, fakes := diskFixture(t)
 	base := c.General.BaseDir
 	c.Disk.Schedule, c.Schedule.MaxRetries = "0 0 1 1 *", 2
+	// the remote may be slow or down: the disk half fits the alerts without asking it
+	c.Notify = config.Notify{Type: "healthchecks", URLFile: "secrets/hc.url"}
+	mustDo(t, os.MkdirAll(filepath.Join(base, "secrets"), 0o700))
+	mustDo(t, os.WriteFile(filepath.Join(base, notify.KeyFile), []byte("k\n"), 0o600))
+	savedSync, savedDone, savedNotifier := syncChecks, seedDone, newDiskNotifier
+	t.Cleanup(func() { syncChecks, seedDone, newDiskNotifier = savedSync, savedDone, savedNotifier })
+	syncChecks = func(context.Context, string, *config.Config, map[string]notify.Times) error { return nil }
+	seedDone = func(context.Context, *config.Config) (bool, error) {
+		t.Error("the disk half asked the remote")
+		return false, nil
+	}
+	newDiskNotifier = func(config.Notify, string, string) (notify.Notifier, error) { return &fakeNotifier{}, nil }
 	tickOnce := func(ctx context.Context) (st disk.State, ran bool) {
 		t.Helper()
 		before, err := disk.ReadState(base)

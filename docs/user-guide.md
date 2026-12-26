@@ -384,7 +384,8 @@ Exit 14 if the last failure was a login one; 10 otherwise.
 
 With `secrets/hc.key` (`setup` writes it) `run-due` keeps them so, before its backup and its disk copy: it creates
 the missing ones, `disk` and `rotation` too once `[disk]` has a `schedule`, sets the periods to those of the
-config's schedules and the `daily` grace to the state of the initial backup, and writes the URLs to 6.2.
+config's schedules and the `daily` grace to the state of the initial backup (before the backup only: the disk copy
+keeps that grace and does not ask the remote), and writes the URLs to 6.2.
 
 - It calls Healthchecks only when one of those changes (`OK    alerts: N Healthchecks checks fit the config; ...`), so a
   period you change on the website stays until then; delete `state/hc-checks.json` to set them all again.

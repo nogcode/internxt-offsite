@@ -165,7 +165,7 @@ func tick(ctx context.Context, c *config.Config, w io.Writer, now time.Time) err
 		}
 		e.beforeSeeds = nil
 		if a.Name == schedule.Run {
-			syncAlerts(ctx, c, w) // before its start ping: a new seed's long run needs the longer grace
+			syncAlerts(ctx, c, w, true) // before its start ping: a new seed's long run needs the longer grace
 			if seeding {
 				e.beforeSeeds = func(ctx context.Context) { seedVerify(ctx, c, st, clock(), do) }
 			}
@@ -194,7 +194,9 @@ var (
 // uploaded and read back, 30 h again when a set has a seed to upload (folders
 // added; a new set has no plan yet). It asks Healthchecks only when something
 // changed; a failure warns and is tried again before the next copy.
-func syncAlerts(ctx context.Context, c *config.Config, w io.Writer) {
+// The disk half passes remote false: it keeps the daily grace on record (the
+// longer one with no record) and does not ask the remote, which may be slow or down.
+func syncAlerts(ctx context.Context, c *config.Config, w io.Writer, remote bool) {
 	base := c.General.BaseDir
 	if c.Notify.Type != "healthchecks" {
 		return
@@ -208,7 +210,7 @@ func syncAlerts(ctx context.Context, c *config.Config, w io.Writer) {
 		fmt.Fprintf(w, "WARN  alerts: %v; the checks are set again\n", err)
 	}
 	grace := cmp.Or(have[notify.CheckDaily].Grace, notify.SeedGrace)
-	if c.RemoteErr == nil { // errors in these are the run's and verify's to report
+	if remote && c.RemoteErr == nil { // errors in these are the run's and verify's to report
 		if grace == notify.DailyGrace {
 			// a seed plan, not packs a run left to read back: those come and go daily
 			if done, err := seeded(c); err == nil && !done {
