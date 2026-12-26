@@ -54,6 +54,7 @@ $BASE/bin/internxt-offsite status
   `Keep these folders?` keeps the sets as they are, edits made with `config` included; choosing
   again rebuilds sets, repos, `monitored_folders` and `unmonitored_paths` (per-set excludes, expected size, retention and own hooks are lost).
 - Ctrl-C stops it; every step is safe to repeat.
+- One install per machine: `setup` or `doctor --fix` of a second install takes over the scheduled task of the first, which then never runs.
 - Without root it warns and goes on (tests); on the NAS, run it as root.
 - Schedule, bandwidth, retention, expected size and recovery kit keep their defaults: change them with `config` (3.1).
 - The rest of this section and sections 3 to 5 describe what `setup` does, and the manual way.
@@ -230,6 +231,7 @@ Excludes (`exclude_file`, a file under `BASE`): one restic pattern per line. A l
 of its set: `cache` leaves out every `cache` inside the set, and not the set itself when a folder above it has that name.
 A line that starts with `/` or `$` goes to restic as written: if it names a path of the set or a folder above it, the whole set is left out.
 The disk copy takes fewer kinds of line (15.2).
+A folder that holds a valid `CACHEDIR.TAG` file is not copied to the remote, only that file (restic `--exclude-caches`); the disk copy holds all of it.
 
 ## 4. First start
 
@@ -731,6 +733,7 @@ nothing under `base_dir` reaches it.
    (`rclone <args>` runs the tool's rclone on that file; the remote's `rclone.conf` is never used).
    OneDrive: add `delta = true` and `global.fast_list = true` to the account's section, by hand: rclone then asks
    for the whole list at once, not folder by folder (35,000 files: 3 min instead of 8, measured).
+   OneNote notebooks in OneDrive are not copied: rclone hides them.
 4. `[disk]` in `etc/config.toml`, by hand (`config` keeps it):
 
 ```toml
