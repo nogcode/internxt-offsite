@@ -48,7 +48,7 @@ $BASE/bin/internxt-offsite status
 | 3 Backup password | whether there are backups from an earlier install. No: to paste the password it shows back, as proof that it is saved. Yes: their password, twice (checked at step 6 against the repos that exist; if it is wrong, delete `secrets/restic.pw` and run setup again) | `secrets/restic.pw` (new: 26 base32 characters, 130 bits) when there is none; an existing one is never replaced |
 | 4 What to back up | the folders, one per line; which are the most important; that what lies next to them is not backed up | one set per folder, named after it. Important ones: repo `crit`, first in order and the only ones backed up above 95 % of the quota; the rest: `main`. `btrfs` snapshot when the folder passes the check of `doctor`, otherwise live files (it shows why). `monitored_folders`: the parent folders; `unmonitored_paths`: what lies next to the chosen folders. A running docker compose project with its compose files inside a folder gets `etc/hooks/<set>-pre.sh` (the project's running services to `state/hook-<set>-<project>.running`, then `docker compose -p <project> stop`) and `-post.sh` (`start` of those services only: not one-shot ones, nor ones stopped on purpose; a list it could not start stays for the next backup); without a snapshot it asks first, since the apps then stay stopped for the whole backup |
 | 5 Alerts | a Healthchecks API key (read-write, from the project's Settings › API Access); skipping takes a second answer | creates the checks `ixo-daily`, `ixo-seed`, `ixo-verify`, `ixo-monthly` and `ixo-tripwire` (name and slug) with the periods of 6.1 and every integration of the project; a check with one of those slugs, hand-made too, is updated in place (same ping URL), not duplicated; writes `secrets/hc.url` and `secrets/hc.key`. With a valid `hc.url` and no `hc.key` (alerts made by hand) it asks for the key to recreate them; Enter keeps them as they are. |
-| 6 Finish | nothing | validates and writes the config; `init` of each repo that does not exist; `doctor`, showing only what is not `OK` and stopping on a `FAIL`; the line of section 5 in root's crontab, in place of any earlier `internxt-offsite … run-due` (or `… tick`) line (if `crontab` fails, setup ends with an error that prints the line for the NAS scheduler). Nothing has run yet, so the first `run-due`, within 15 minutes, starts the first backup (output in `logs/tick.log`) |
+| 6 Finish | nothing | validates and writes the config; `init` of each repo that does not exist; `doctor`, showing only what is not `OK` and stopping on a `FAIL`; the task of section 5, in place of any earlier `internxt-offsite … run-due` (or `… tick`) line of the crontab (if that fails, setup ends with an error that prints the command for the NAS scheduler). Nothing has run yet, so the first `run-due`, within 15 minutes, starts the first backup (output in `logs/tick.log`) |
 
 - Run it again at any time: a step already done shows `✓` and is skipped. At step 4,
   `Keep these folders?` keeps the sets as they are, edits made with `config` included; choosing
@@ -80,7 +80,7 @@ if it first passes `sha256sum -c SHA256SUMS --ignore-missing` and
 - prints the next steps.
 
 To update, run the new binary's `install` on the same `BASE` while nothing runs (`status`), then `doctor`: it
-replaces the three binaries and keeps the config, the secrets and the state. Then create the recovery kit again (11).
+replaces the three binaries and keeps the config, the secrets and the state. If `doctor` shows `WARN  schedule`, run `doctor --fix` (5). Then create the recovery kit again (11).
 
 `BASE` is absolute and has no spaces, quotes, `\` or commas: restic splits the path of `bin/rclone` on them.
 
@@ -233,6 +233,7 @@ A shrink is reported once: the next backup compares with this backup.
 | Line | Checks |
 |---|---|
 | `config`, `restic`, `rclone` | valid config; versions 0.20.0 and 1.76.1 |
+| `schedule` | cron is running, starts `run-due` every 15 minutes and still will after a reboot (section 5). `WARN` when not: ignore it if another scheduler starts `run-due`. Not shown without root |
 | `secrets` | `secrets/` 0700, files owned by root no more open than 0600; requires `restic.pw` and the ping URLs file |
 | `base_dir` | binaries, `etc/config.toml` and their directories writable only by root. If it fails, `restic`, `rclone` and `login` show `SKIP ... base_dir failed` (nothing in `bin/` is run), and every other command refuses with exit 1 before running anything |
 | `alerts` | `OK    alerts: Healthchecks ping_urls_file valid`, and `WARN  alerts: no ping URL for <check>: Healthchecks cannot alert about it` for each check without a URL. A missing file, another mode, a non-https URL or no `daily` gives `FAIL` |
@@ -314,12 +315,23 @@ nohup $BASE/bin/internxt-offsite start > "$BASE/logs/first-run.txt" 2>&1 &
 
 ## 5. Task scheduler
 
-One task as root every 15 minutes (cron, systemd timer or the NAS scheduler). `setup` adds it to root's crontab; `install` prints the line with your path:
+One task as root every 15 minutes (cron, systemd timer or the NAS scheduler). `setup` and `doctor --fix` add it to cron, as below; `install` prints the command with your path:
 
 ```sh
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /srv/internxt-offsite/bin/internxt-offsite -c /srv/internxt-offsite/etc/config.toml run-due >> /srv/internxt-offsite/logs/tick.log 2>&1
 ```
 
+- Many NAS lose root's crontab at a reboot, so the task goes to the first of these that the running cron reads and that is not in memory (other lines stay):
+
+  | Where | Systems |
+  |---|---|
+  | `/etc/cron.d/internxt-offsite` | Ubuntu, Debian and NAS built on them (TOS 7), Fedora, Rocky, Arch |
+  | `/etc/config/crontab` or `/etc/crontabs/root`, and the crontab | QNAP QTS; busybox systems (Alpine, TOS before 7) |
+  | root's crontab | the rest; `WARN  schedule` if a reboot loses it |
+
+- Where `doctor --fix` fails or the `WARN` stays (Synology DSM, Unraid), add the command to the NAS's own scheduler. On TrueNAS use its Cron Jobs too: an update replaces `/etc`.
+- Run `doctor` after a system update: it may delete the task. To stop the schedule, delete it.
+- With a systemd timer, a long disk copy delays the backup: a timer does not start `run-due` again while one runs, and cron does.
 - Check `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin command -v btrfs`, and `docker` if your hooks use it.
 - `logs/tick.log` keeps the `FAIL`, `CRIT` and `ALERT` lines, each with its local date and time; it does not rotate. A `run-due` with nothing to do neither writes nor pings and exits with 0.
 - With another action in progress it exits with 0 and logs nothing; at a terminal it prints `SKIP  run-due: another task is still running, ...` with what is running.
@@ -596,7 +608,7 @@ and the deletion check. Reports live in `logs/runs/` (last 200).
 ### 12.4 Names before 0.5.0
 
 The old names still work. Back up `etc/config.toml` before you save it with 0.5.0 (`config` or `setup`):
-saving writes the new names, which 0.4.0 does not read. `setup` also puts `run-due` in the crontab line; a line
+saving writes the new names, which 0.4.0 does not read. `setup` and `doctor --fix` also put `run-due` in the scheduled task; a line
 with `tick` keeps working.
 
 | Before | Now |

@@ -174,7 +174,7 @@ restic -r <disk>/<repo> restore <id>:<subpath> --target <target> --exclude-xattr
 5. If `secrets/rclone.conf` does not come along: log in with `config`, `Internxt login` (guide, 2.3).
    With `[disk]`: `secrets/rclone-cloud.conf` is not in the kit either: `internxt-offsite rclone config` again (guide 15.1).
 6. `doctor` green.
-7. Schedule `run-due` every 15 min (cron, a systemd timer or the NAS's task scheduler) with the line `install` prints.
+7. Schedule `run-due` every 15 min: `doctor --fix`, or a systemd timer or the NAS's task scheduler with the line `install` prints.
 8. New `recovery-kit create`, `recovery-kit test` with both YubiKeys, and `restore-test`.
 9. Delete the temporary material: `rm -rf "$K" ~/yk-id.txt` and `shred -u "$D/rclone.conf"`.
 

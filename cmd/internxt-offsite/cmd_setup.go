@@ -102,8 +102,8 @@ func installedBase() string {
 }
 
 // finishSetup creates the repos that are missing, runs doctor (showing only
-// what is not OK) and schedules tick in root's crontab; the first tick starts
-// the first backup, as nothing has run yet.
+// what is not OK) and schedules run-due; the first one starts the first backup,
+// as nothing has run yet.
 func finishSetup(ctx context.Context, c *config.Config, w io.Writer) error {
 	base := c.General.BaseDir
 	lock, err := schedule.Acquire(base)
@@ -131,9 +131,12 @@ func finishSetup(ctx context.Context, c *config.Config, w io.Writer) error {
 		return fmt.Errorf("a check failed (lines above): fix it and run setup again: %w", err)
 	}
 	fmt.Fprintln(w, "  ✓ Everything checked")
-	line := "*/15 * * * * " + tickCommand(base)
-	if err := addCron(ctx, line); err != nil {
-		return fmt.Errorf("not scheduled (%w); the rest is done. Add this line to the NAS task scheduler, as root, every 15 minutes:\n    %s", err, line)
+	if err := addTask(ctx, base); err != nil {
+		return fmt.Errorf("the checks passed, but %w", err)
+	}
+	var task bytes.Buffer
+	if doctorTask(ctx, &checks{w: &task}, base); bytes.HasPrefix(task.Bytes(), []byte("WARN")) {
+		fmt.Fprintf(w, "  %s", &task)
 	}
 	if st, err := schedule.Load(base); err == nil && st[schedule.Run].LastStart.IsZero() {
 		fmt.Fprintln(w, "  ✓ Scheduled: the first backup starts within 15 minutes, in the background")
@@ -163,47 +166,6 @@ func createRepos(ctx context.Context, c *config.Config, w io.Writer) error {
 			return fmt.Errorf("repo %s: %w", name, err)
 		}
 		fmt.Fprintf(w, "  ✓ Repo %q created\n", name)
-	}
-	return nil
-}
-
-// tickCommand is what the scheduler runs: run-due with a fixed PATH (btrfs, and docker for hooks), output kept in logs/tick.log.
-// shortcut: logs/tick.log is not rotated (a tick with nothing due, or the lock held, prints nothing); add rotation if it ever grows large.
-func tickCommand(base string) string {
-	return fmt.Sprintf("PATH=%s %s -c %s run-due >> %s 2>&1", hooks.MinimalPath,
-		filepath.Join(base, "bin", "internxt-offsite"), filepath.Join(base, "etc", "config.toml"), filepath.Join(base, "logs", "tick.log"))
-}
-
-// addCron puts line in the crontab in place of any earlier run-due line (tick in 0.4.0) of
-// internxt-offsite (an install moved or copied), keeping every other line.
-func addCron(ctx context.Context, line string) error {
-	cur, err := exec.CommandContext(ctx, "crontab", "-l").Output()
-	var ee *exec.ExitError
-	// only a missing table is empty: cron, cronie say "no crontab for", busybox "can't open 'root': No such file or directory"
-	if errors.As(err, &ee) && (bytes.Contains(ee.Stderr, []byte("no crontab")) || bytes.Contains(ee.Stderr, []byte("No such file"))) {
-		cur, err = nil, nil
-	}
-	if err != nil {
-		return fmt.Errorf("crontab -l: %w", err) // never rewrite a crontab that could not be read
-	}
-	var b strings.Builder
-	for l := range strings.Lines(string(cur)) {
-		if strings.Contains(l, "/internxt-offsite ") && (strings.Contains(l, " run-due") || strings.Contains(l, " tick")) {
-			continue
-		}
-		b.WriteString(l)
-		if !strings.HasSuffix(l, "\n") {
-			b.WriteString("\n")
-		}
-	}
-	b.WriteString(line + "\n")
-	if b.String() == string(cur) {
-		return nil
-	}
-	cmd := exec.CommandContext(ctx, "crontab", "-")
-	cmd.Stdin = strings.NewReader(b.String())
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("crontab: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }

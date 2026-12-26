@@ -28,7 +28,8 @@ commands:
                          create the install folder, download restic and rclone and write a first
                          config (setup does this too)
   config                 create or edit the config, log in to Internxt (wizard)
-  doctor                 check that everything is ready to back up; repairs nothing
+  doctor [--fix]         check that everything is ready to back up; --fix first schedules run-due
+                         every 15 minutes again, where a reboot does not lose it
   init <repo>            create a repo (once; start never creates one)
   run-due                run what the schedule says is due (for cron)
   start [set...]         back up now (all sets in order when none are named)

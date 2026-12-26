@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"io/fs"
@@ -30,11 +31,22 @@ import (
 var wantVersions = map[string]string{"restic": "0.20.0", "rclone": "1.76.1"}
 
 func cmdDoctor(c *config.Config, args []string) error {
-	if len(args) > 0 {
-		return usageError("usage: doctor")
+	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fix := fs.Bool("fix", false, "")
+	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
+		return usageError("usage: doctor [--fix]")
 	}
 	ctx, stop := signalContext()
 	defer stop()
+	if *fix {
+		if err := checkTree(c.General.BaseDir); err != nil { // cron would run it as root
+			return fmt.Errorf("base_dir: %w", err)
+		}
+		if err := addTask(ctx, c.General.BaseDir); err != nil {
+			return err
+		}
+	}
 	return doctor(ctx, c, os.Stdout)
 }
 
@@ -82,6 +94,7 @@ func doctor(ctx context.Context, c *config.Config, w io.Writer) error {
 	if warn != "" {
 		k.note("WARN", "secrets", warn)
 	}
+	doctorTask(ctx, k, base)
 	if c.RemoteErr == nil {
 		doctorRemote(ctx, k, c, treeOK)
 	}

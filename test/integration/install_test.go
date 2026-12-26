@@ -47,6 +47,9 @@ func TestInstallThenDoctor(t *testing.T) {
 
 // Setup over a prepared base creates the repos and a crontab line, and that line backs up as cron runs it.
 func TestSetupSchedulesTheFirstBackup(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("as root, setup would write to this machine's /etc/cron.d")
+	}
 	t.Parallel()
 	x := newThreeSets(t)
 	dir := t.TempDir()

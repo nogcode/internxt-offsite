@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"os"
+	"os/user"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -23,6 +25,7 @@ func fakeCrontab(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	script(t, dir, "crontab", `d=$(dirname "$0")
+[ "$1" = -V ] && { cat "$d/version"; exit 0; }
 if [ "$1" = -l ]; then
 	[ -e "$d/broken" ] && { cat "$d/broken" >&2; exit 1; }
 	[ -e "$d/table" ] || { cat "$d/missing" >&2 2>/dev/null || echo "no crontab for root" >&2; exit 1; }
@@ -68,6 +71,114 @@ func TestAddCron(t *testing.T) {
 		if err := addCron(ctx, "* * * * * other"); err == nil || read("table") != before {
 			t.Fatalf("%s: %v %q", msg, err, read("table"))
 		}
+	}
+}
+
+// doctor --fix puts the task where the cron of each system reads it and a reboot keeps it.
+func TestDoctorFixSchedulesOnEachSystem(t *testing.T) {
+	const other = "0 3 * * * /usr/local/bin/cleanup\n"
+	saved := cronSys
+	t.Cleanup(func() { cronSys = saved })
+	for name, tt := range map[string]struct {
+		daemon, version string   // the cron running and what crontab -V says
+		etc             []string // what /etc has
+		want            string   // the file that gets the task, besides or instead of the crontab
+		system          bool     // want has a user column, and the crontab loses the task
+		level           string   // of doctor afterwards, with the crontab in memory
+		etcInMemory     bool
+	}{
+		"Debian, Ubuntu":        {"cron", "", []string{"cron.d/", "crontabs/root"}, "cron.d/internxt-offsite", true, "OK", false},
+		"cronie":                {"crond", "cronie 1.7.2", []string{"cron.d/"}, "cron.d/internxt-offsite", true, "OK", false},
+		"busybox":               {"crond", "", []string{"cron.d/", "crontabs/root"}, "crontabs/root", false, "OK", false},
+		"QTS":                   {"crond", "", []string{"config/crontab"}, "config/crontab", false, "OK", false},
+		"only a crontab":        {"crond", "", []string{"cron.d/"}, "", false, "WARN", false},
+		"Unraid":                {"cron", "", []string{"cron.d/", "crontabs/root"}, "", false, "WARN", true},
+		"cron in no process":    {"", "", []string{"cron.d/", "crontabs/root"}, "crontabs/root", false, "WARN", false},
+		"cron only in a docker": {"docker", "", []string{"cron.d/", "crontabs/root"}, "crontabs/root", false, "WARN", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, _ := readyConfig(t)
+			base, dir, sys := c.General.BaseDir, fakeCrontab(t), t.TempDir()
+			mustDo(t, os.WriteFile(filepath.Join(dir, "version"), []byte(tt.version), 0o600))
+			cronSys = cronSystem{
+				etc: filepath.Join(sys, "etc"), spool: "/spool", proc: filepath.Join(sys, "proc"), root: true,
+				inMemory: func(p string) bool { return p == "/spool" || tt.etcInMemory },
+			}
+			put := func(p, s string) {
+				t.Helper()
+				p = filepath.Join(sys, p)
+				mustDo(t, os.MkdirAll(filepath.Dir(p), 0o700))
+				mustDo(t, os.WriteFile(p, []byte(s), 0o600))
+			}
+			for _, f := range tt.etc {
+				if strings.HasSuffix(f, "/") {
+					mustDo(t, os.MkdirAll(filepath.Join(sys, "etc", f), 0o700))
+				} else {
+					put("etc/"+f, other)
+				}
+			}
+			switch tt.daemon {
+			case "":
+			case "docker":
+				put("proc/7/comm", "cron\n")
+				mustDo(t, os.Mkdir(filepath.Join(sys, "proc/7/ns"), 0o700))
+				mustDo(t, os.Symlink("pid:[1]", filepath.Join(sys, "proc/7/ns/pid")))
+			default:
+				put("proc/7/comm", tt.daemon+"\n")
+			}
+			line := "*/15 * * * * " + tickCommand(base) + "\n"
+			table := filepath.Join(dir, "table")
+			mustDo(t, os.WriteFile(table, []byte(other+strings.Replace(line, "run-due", "tick", 1)), 0o600))
+			level := func() string {
+				var b strings.Builder
+				doctorTask(context.Background(), &checks{w: &b}, base)
+				return strings.Fields(b.String())[0]
+			}
+
+			if level() != "WARN" {
+				t.Error("no warning before the fix, with the crontab in memory")
+			}
+			before := tree(t, sys)
+			mustDo(t, os.Chmod(filepath.Join(base, "bin"), 0o775)) //nolint:gosec // others could write what cron would run as root
+			if err := cmdDoctor(c, []string{"--fix"}); err == nil || !maps.Equal(before, tree(t, sys)) {
+				t.Fatalf("scheduled from an untrusted tree: %v", err)
+			}
+			mustDo(t, os.Chmod(filepath.Join(base, "bin"), 0o755)) //nolint:gosec // as installed
+			for range 2 {                                          // again: the same
+				if err := cmdDoctor(c, []string{"--fix"}); err != nil {
+					t.Fatal(err)
+				}
+				wantTable := other + line
+				if tt.system {
+					wantTable = other
+				}
+				if got, _ := os.ReadFile(table); string(got) != wantTable {
+					t.Fatalf("crontab = %q, want %q", got, wantTable)
+				}
+				got, _ := os.ReadFile(filepath.Join(sys, "etc", tt.want))
+				if tt.system {
+					lines := strings.Split(strings.TrimSpace(string(got)), "\n")
+					f := strings.SplitN(lines[len(lines)-1]+"      ", " ", 7)
+					if u, err := user.Lookup(f[5]); err != nil || u.Uid != "0" || strings.TrimSpace(f[6]) != tickCommand(base) {
+						t.Fatalf("task %q: %v", f, err)
+					}
+				} else if tt.want != "" && string(got) != other+line {
+					t.Fatalf("%s = %q", tt.want, got)
+				}
+				if _, err := os.Stat(filepath.Join(sys, "etc/cron.d/internxt-offsite")); err == nil && !tt.system {
+					t.Fatal("wrote a file that this cron does not read")
+				}
+				if level() != tt.level {
+					t.Fatalf("doctor says %s, want %s", level(), tt.level)
+				}
+			}
+		})
+	}
+}
+
+func TestInMemory(t *testing.T) {
+	if !inMemory("/dev/shm") || inMemory("/proc") || inMemory("/nonexistent") {
+		t.Error("want only the tmpfs")
 	}
 }
 
