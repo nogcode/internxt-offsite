@@ -339,8 +339,8 @@ func TestIncludePatternMatchesOnlyThePath(t *testing.T) {
 		"/a/sp ace/ñ.md":  "/a/sp ace/ñ.md",
 		"/a/caf\xe9[.txt": "/a/caf\xe9\\[.txt", // Latin-1, not UTF-8: the bytes pass through
 	} {
-		if got := escapePattern(in); got != want {
-			t.Errorf("escapePattern(%q) = %q, want %q", in, got, want)
+		if got := EscapePattern(in); got != want {
+			t.Errorf("EscapePattern(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

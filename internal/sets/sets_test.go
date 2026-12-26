@@ -383,6 +383,24 @@ func TestSnapshotSetIsBackedUpFromItsSnapshot(t *testing.T) {
 	}
 }
 
+// A folder's name may hold what restic reads as a pattern or a variable: the excludes still apply.
+func TestExcludesBelowAnOddFolderName(t *testing.T) {
+	r, s := fixture(t, "0")
+	odd := filepath.Join(t.TempDir(), "a[1] *$HOME")
+	must(t, os.Rename(s.Paths[0], odd))
+	s.Paths = []string{odd}
+	must(t, os.WriteFile(filepath.Join(r.BaseDir, "etc", "x.exclude"), []byte(odd+"/a/f\n*.tmp\n"), 0o600))
+	for _, f := range []string{"g", "x.tmp"} {
+		must(t, os.WriteFile(filepath.Join(odd, f), []byte(f), 0o600))
+	}
+	p, err := r.Prepare(t.Context(), s)
+	must(t, err)
+	if got := resticFiles(t, p); got != 1 { // only g
+		t.Errorf("restic processed %d files, want 1", got)
+	}
+	must(t, r.Finish(t.Context(), p, nil))
+}
+
 // A SIGTERM during the post hook that follows the snapshot must not kill it:
 // Finish skips post afterwards, so whatever pre stopped would stay stopped.
 func TestEarlyPostSurvivesCancel(t *testing.T) {

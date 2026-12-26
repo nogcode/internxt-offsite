@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nogcode/internxt-offsite/internal/config"
+	"github.com/nogcode/internxt-offsite/internal/engine"
 	"github.com/nogcode/internxt-offsite/internal/hooks"
 	"github.com/nogcode/internxt-offsite/internal/schedule"
 	"github.com/nogcode/internxt-offsite/internal/snapshot"
@@ -327,9 +328,12 @@ func (r *Runner) writeExcludes(s config.Set, paths []string) (string, error) {
 	}
 	// Anchored below each path: a bare pattern also matches the snapshot path itself
 	// (<mnt>/.offsite-snap/<set>/<i>) and would exclude the whole set.
-	// shortcut: paths with glob metacharacters or $ are not escaped, here, below and in mapPattern: their
-	// anchored lines match nothing; escape them if a share name has any.
-	for _, p := range paths {
+	// Escaped: a [ or $ in a folder's name is not a pattern or a variable.
+	esc := make([]string, len(paths))
+	for i, p := range paths {
+		esc[i] = strings.ReplaceAll(engine.EscapePattern(p), "$", "$$")
+	}
+	for _, p := range esc {
 		b.WriteString(p + "/**/" + snapshot.Dir + "\n")
 	}
 	if s.ExcludeFile != "" {
@@ -338,7 +342,7 @@ func (r *Runner) writeExcludes(s config.Set, paths []string) (string, error) {
 			return "", fmt.Errorf("exclude_file: %w", err)
 		}
 		for line := range strings.Lines(string(data)) {
-			pat := strings.TrimSpace(mapPattern(strings.TrimRight(line, "\r\n"), s.Paths, paths))
+			pat := strings.TrimSpace(mapPattern(strings.TrimRight(line, "\r\n"), s.Paths, esc))
 			neg := ""
 			if strings.HasPrefix(pat, "!") {
 				neg, pat = "!", pat[1:]
@@ -351,7 +355,7 @@ func (r *Runner) writeExcludes(s config.Set, paths []string) (string, error) {
 			}
 			// Anchored too: a bare name also matches a directory above the set's path
 			// and restic would save the set empty.
-			for _, p := range paths {
+			for _, p := range esc {
 				b.WriteString(neg + p + "/**/" + pat + "\n")
 			}
 		}

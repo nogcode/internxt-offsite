@@ -345,14 +345,14 @@ func (e *Engine) Restore(ctx context.Context, snapshot, target string, include .
 	// SMACK labels (security.SMACK64*), set by some NAS systems, make restore fail even as root
 	a := []string{"restore", "--target", target, "--exclude-xattr", "security.*", "--verify"}
 	for _, i := range include {
-		a = append(a, "--include", escapePattern(i))
+		a = append(a, "--include", EscapePattern(i))
 	}
 	return e.run(ctx, false, io.Discard, append(a, "--", snapshot)...)
 }
 
-// escapePattern quotes restic pattern metacharacters so the include matches
+// EscapePattern quotes restic pattern metacharacters so the pattern matches
 // only path. It works on bytes: a name that is not UTF-8 must pass through as it is.
-func escapePattern(path string) string {
+func EscapePattern(path string) string {
 	return strings.NewReplacer(`\`, `\\`, `*`, `\*`, `?`, `\?`, `[`, `\[`).Replace(path)
 }
 
