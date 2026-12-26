@@ -115,8 +115,10 @@ rs -r rclone:inxt:<remote> snapshots --host nas  # Tags = set (--tag <set> filte
 - If 429s appear, change `rclone.connections=4` to `2`.
 - If the NAS holds the exclusive lock (check after the daily backup, daily `verify`, `forget`/`prune`),
   restic waits and only prints `repo already locked, waiting up to 3h0m0s for the lock`: do not interrupt it.
-  If it exits with 11 after 3 h, rerun the command. Never `unlock` from here: it does not remove the NAS's live lock
-  (only stale ones), and `unlock --remove-all` would remove it.
+  If it exits with 11 after 3 h, rerun the command.
+- A NAS that died during such a task leaves its lock, and the restore then exits with 11 every time. When the NAS is gone
+  or has been off for more than 30 minutes, run `rs -r rclone:inxt:<remote> unlock` once: it removes only locks older
+  than 30 minutes. While the NAS may still be running, do not unlock. Never `unlock --remove-all`: it removes a live lock too.
 
 ## 6. Restore
 

@@ -443,7 +443,10 @@ keeps them apart.
    Every restic call: --retry-lock 3h -o rclone.connections=4
    -o "rclone.args=$A". Restore only: no backup, forget or prune from this
    machine. "repo already locked, waiting": the NAS holds an exclusive lock;
-   let it wait, rerun if it exits 11 after 3 h, never unlock from here.
+   let it wait, rerun if it exits 11 after 3 h. NAS gone, or off for more
+   than 30 minutes: run restic unlock once (it removes only locks older than
+   30 minutes). Do not unlock while the NAS may be running; never
+   unlock --remove-all.
 4. restic -r rclone:inxt:<remote> snapshots --host nas. Tags = set name; add
    --tag <set> to filter. Tag seed-partial = set never finished its initial backup.
 5. Restore by snapshot subpath (the Paths column of step 4; restic ls <id>
