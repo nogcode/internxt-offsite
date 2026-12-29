@@ -46,13 +46,13 @@ $BASE/bin/internxt-offsite status
 | 1 Install folder | the folder (`/srv/internxt-offsite` by default): new, empty (or holding only this program or `lost+found`) or an earlier install, only letters, digits and `/._-` (`install` sets its owner and mode); not asked when it runs as `$BASE/bin/internxt-offsite` | `install` (2.1). If `base_dir` in the config names another folder (it was moved), sets it to this one |
 | 2 Internxt account | email, password and 2FA code, only when the login does not work | the login of 2.3 |
 | 3 Backup password | whether there are backups from an earlier install. No: to paste the password it shows back, as proof that it is saved. Yes: their password, twice (checked at step 6 against the repos that exist; if it is wrong, delete `secrets/restic.pw` and run setup again) | `secrets/restic.pw` (new: 26 base32 characters, 130 bits) when there is none; an existing one is never replaced |
-| 4 What to back up | the folders, one per line; which are the most important; that what lies next to them is not backed up | one set per folder, named after it. Important ones: repo `crit`, first in order and the only ones backed up above 95 % of the quota; the rest: `main`. `btrfs` snapshot when the folder passes the check of `doctor`, otherwise live files (it shows why). `monitored_folders`: the parent folders; `unmonitored_paths`: what lies next to the chosen folders. A running docker compose project with its compose files inside a folder gets `etc/hooks/<set>-pre.sh` (the project's running services to `state/hook-<set>-<project>.running`, then `docker compose -p <project> stop`) and `-post.sh` (`start` of those services only: not one-shot ones, nor ones stopped on purpose; a list it could not start stays for the next backup); without a snapshot it asks first, since the apps then stay stopped for the whole backup |
+| 4 What to back up | the folders, one per line; which are the most important | one set per folder, named after it. Important ones: repo `crit`, first in order and the only ones backed up above 95 % of the quota; the rest: `main`. `btrfs` snapshot when the folder passes the check of `doctor`, otherwise live files (it shows why). A running docker compose project with its compose files inside a folder gets `etc/hooks/<set>-pre.sh` (the project's running services to `state/hook-<set>-<project>.running`, then `docker compose -p <project> stop`) and `-post.sh` (`start` of those services only: not one-shot ones, nor ones stopped on purpose; a list it could not start stays for the next backup); without a snapshot it asks first, since the apps then stay stopped for the whole backup |
 | 5 Alerts | a Healthchecks API key (read-write, from the project's Settings › API Access); skipping takes a second answer | creates the checks `ixo-daily`, `ixo-seed`, `ixo-verify`, `ixo-monthly` and `ixo-tripwire` (name and slug) with the periods of 6.1 and every integration of the project; a check with one of those slugs, hand-made too, is updated in place (same ping URL), not duplicated; writes `secrets/hc.url` and `secrets/hc.key`. With a valid `hc.url` and no `hc.key` (alerts made by hand) it asks for the key to recreate them; Enter keeps them as they are. |
 | 6 Finish | nothing | validates and writes the config; `init` of each repo that does not exist; `doctor`, showing only what is not `OK` and stopping on a `FAIL`; the task of section 5, in place of any earlier `internxt-offsite … run-due` (or `… tick`) line of the crontab (if that fails, setup ends with an error that prints the command for the NAS scheduler). Nothing has run yet, so the first `run-due`, within 15 minutes, starts the first backup (output in `logs/tick.log`) |
 
 - Run it again at any time: a step already done shows `✓` and is skipped. At step 4,
   `Keep these folders?` keeps the sets as they are, edits made with `config` included; choosing
-  again rebuilds sets, repos, `monitored_folders` and `unmonitored_paths` (per-set excludes, expected size, retention and own hooks are lost).
+  again rebuilds sets and repos (per-set excludes, expected size, retention and own hooks are lost).
 - Ctrl-C stops it; every step is safe to repeat.
 - One install per machine: `setup` or `doctor --fix` of a second install takes over the scheduled task of the first, which then never runs.
 - Without root it warns and goes on (tests); on the NAS, run it as root.
@@ -175,7 +175,7 @@ go back. In the main menu, `Esc` only moves the cursor to `Quit without saving`.
 
 | Menu | Edits |
 |---|---|
-| `General` | install folder (`base_dir`), monitored folders, unmonitored paths, time per batch of the initial backup, default retention |
+| `General` | install folder (`base_dir`), time per batch of the initial backup, default retention |
 | `Repos` | repos: name and folder inside the remote (e.g. `offsite/restic-crit`); `+ Add repo`, `Remove repo` |
 | `Backup sets` | sets: name, repo, order, paths, excludes, `btrfs`, hooks, minimum files and bytes, shrink limit, custom retention; `+ Add backup set`, `Remove backup set` |
 | `Schedule` | cron of the backup, the verification and the maintenance |
@@ -189,7 +189,7 @@ go back. In the main menu, `Esc` only moves the cursor to `Quit without saving`.
 - Choosing a field prompts on one line: a blank Enter leaves it as it was, `-` clears an
   optional value. A value that does not validate is asked again.
 - `Btrfs snapshot` and `Custom retention` are `[ ]`/`[x]` checkboxes: `Space` toggles them.
-- Lists (paths, monitored folders, unmonitored paths, public keys) show one value per row:
+- Lists (paths, public keys) show one value per row:
   choose one to change it (Enter keeps it, `-` removes it) or `+ add` to add another.
 - `+ Add repo` and `+ Add backup set` ask for the name; blank cancels. Removing asks for confirmation and only
   changes the configuration: nothing is deleted from the remote.
@@ -206,7 +206,6 @@ go back. In the main menu, `Esc` only moves the cursor to `Quit without saving`.
 | Key | Example value | Note |
 |---|---|---|
 | `general.base_dir` | `BASE` | absolute, no spaces, quotes, `\` or commas; never backed up |
-| `general.monitored_folders` | `["/srv"]` | every top-level entry must be in a set, in the never-backed-up list or in `unmonitored_paths`; otherwise you get an alert |
 | `repos.crit` / `repos.main` | `offsite/restic-crit` / `offsite/restic-main` | two repos, one password |
 | `bandwidth.speed_limits` | `"00:00,25M"` | cap; `[Day-]HH:MM,RATE` entries (`Mon`…`Sun`) separated by spaces, `M` = MiB/s, `upload:download` |
 | `bandwidth.connections` | `4` | default; if 429s show up, lower it to 2 |
@@ -625,7 +624,7 @@ with `tick` keeps working.
 | `run`, `tick`, `drill` | `start`, `run-due`, `restore-test` |
 | `escrow export`, `escrow test` | `recovery-kit create`, `recovery-kit test` |
 | `forget --force` | `forget --ask` |
-| `[general]` `drift_roots`, `drift_ignore` | `monitored_folders`, `unmonitored_paths` |
+| `[general]` `drift_roots`, `drift_ignore`, later `monitored_folders`, `unmonitored_paths` | none: they do nothing and can be deleted. Only the folders of the sets are looked at |
 | `[seed]` `tranche_target` | `[initial_backup]` `batch_upload_time` |
 | `[schedule]` `run` | `backup` |
 | `[bandwidth]` `timetable` | `speed_limits` |

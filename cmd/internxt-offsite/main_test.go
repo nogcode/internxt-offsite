@@ -42,7 +42,6 @@ func testConfig(t *testing.T, sets ...string) *config.Config {
 func configTOML(base string) string {
 	return `[general]
 base_dir = "` + base + `"
-monitored_folders = ["/srv"]
 [repos.main]
 remote = "offsite/restic-main"
 [[set]]

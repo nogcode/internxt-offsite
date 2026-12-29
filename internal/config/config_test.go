@@ -11,7 +11,6 @@ import (
 
 const valid = `[general]
 base_dir = "/srv/internxt-offsite"
-monitored_folders = ["/srv"]
 
 [repos.crit]
 remote = "offsite/restic-crit"
@@ -88,12 +87,12 @@ func TestLoadDecodeErrors(t *testing.T) {
 
 func TestLoadValidationPosition(t *testing.T) {
 	tests := []struct{ name, doc, want string }{
-		{"in file", strings.Replace(valid, `repo = "crit"`, `repo = "nope"`, 1), ":22: set[1].repo:"},
-		{"list item: the line of its list", strings.Replace(valid, `["/srv/backups"]`, `["/etc"]`, 1), ":23: set[1].paths[0]:"},
+		{"in file", strings.Replace(valid, `repo = "crit"`, `repo = "nope"`, 1), ":21: set[1].repo:"},
+		{"list item: the line of its list", strings.Replace(valid, `["/srv/backups"]`, `["/etc"]`, 1), ":22: set[1].paths[0]:"},
 		{"not in file", "", ": general.base_dir:"},
-		{"unknown key", valid + "bogus = 1\n", ":29:1: "},
+		{"unknown key", valid + "bogus = 1\n", ":28:1: "},
 		{"inline password", "[general]\nbase_dir = \"/x\"\npassword = \"p\"\n", ":3:1: "},
-		{"explicit zero hook timeout", valid + "[[set]]\nname = \"x\"\nrepo = \"crit\"\npaths = [\"/srv/x\"]\nhook_timeout = \"0s\"\n", ":33: set[2].hook_timeout:"},
+		{"explicit zero hook timeout", valid + "[[set]]\nname = \"x\"\nrepo = \"crit\"\npaths = [\"/srv/x\"]\nhook_timeout = \"0s\"\n", ":32: set[2].hook_timeout:"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -111,8 +110,6 @@ func TestWriteRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.General.DriftRoots = []string{"/srv"}
-	c.General.DriftIgnore = []string{"/srv/media"}
 	c.Bandwidth.Timetable = "00:00,25M 08:00,10M:off"
 	c.Seed.TrancheTarget = Duration(90 * time.Minute)
 	c.Escrow.Recipients = []string{"age1yubikey1qexample", "age1yubikey1qexample2"}
@@ -154,7 +151,7 @@ func TestDurationSurvivesWriting(t *testing.T) {
 	}
 }
 
-// old is a config with every key that 0.5.0 renamed.
+// old is a config with every key that 0.5.0 renamed, two of them removed since.
 const old = `[general]
 base_dir = "/srv/internxt-offsite"
 drift_roots = ["/srv"]
@@ -198,7 +195,7 @@ func TestLoadOldKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := Default()
-	want.General = General{BaseDir: "/srv/internxt-offsite", DriftRoots: []string{"/srv"}, DriftIgnore: []string{"/srv/media"}}
+	want.General = General{BaseDir: "/srv/internxt-offsite"}
 	want.Repos = map[string]Repo{"seed": {Remote: "offsite/seed"}}
 	want.Schedule.Run, want.Bandwidth.Timetable, want.Seed.TrancheTarget = "15 3 * * *", "5M", Duration(8*time.Hour)
 	want.Verify = Verify{SeedLagWeeks: 6, SubsetT: 104, FullRead: []string{"seed"}, DrillFiles: 3, DrillBytes: 100}

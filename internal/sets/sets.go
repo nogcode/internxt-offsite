@@ -1,5 +1,5 @@
 // Package sets resolves backup sets and prepares each one for restic: hooks,
-// snapshot, sanity band and excludes; it also checks classification drift.
+// snapshot, sanity band and excludes.
 package sets
 
 import (
@@ -422,31 +422,4 @@ func RsyncExcludes(baseDir string, s config.Set, i int) ([]string, error) {
 		return nil, err
 	}
 	return args, nil
-}
-
-// Drift returns the top-level entries of the drift roots that no set path,
-// never entry or unmonitored_paths path covers. An entry counts as covered when it
-// is inside such a path or holds one. The caller alerts and ends with exit 3.
-func Drift(c *config.Config) ([]string, error) {
-	covered := append([]string{c.General.BaseDir}, c.General.DriftIgnore...)
-	for _, s := range c.Sets {
-		covered = append(covered, s.Paths...)
-	}
-	var found []string
-	var errs []error
-	for _, root := range c.General.DriftRoots {
-		entries, err := os.ReadDir(root)
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		for _, e := range entries {
-			p := filepath.Join(root, e.Name())
-			if !slices.Contains(never, e.Name()) &&
-				!slices.ContainsFunc(covered, func(c string) bool { return config.Within(p, c) || config.Within(c, p) }) {
-				found = append(found, p)
-			}
-		}
-	}
-	return found, errors.Join(errs...)
 }

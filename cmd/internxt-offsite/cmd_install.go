@@ -288,7 +288,7 @@ func readCapped(r io.Reader) ([]byte, error) {
 	return b, err
 }
 
-// starterConfig has everything but sets, monitored folders and recovery kit public keys,
+// starterConfig has everything but sets and recovery kit public keys,
 // which the wizard asks for; it does not validate until then.
 func starterConfig(base string) *config.Config {
 	c := config.Default()

@@ -151,7 +151,6 @@ func TestSetupFromNothingAndAgain(t *testing.T) {
 		lines("/does/not/exist", photos, filepath.Join(photos, "2024"), "/etc", base, docs, "") + // only photos and docs are taken
 		keys(down, enter, down, enter) + // docs is important, continue
 		keys(enter) + // photos has no snapshot: stop web meanwhile
-		keys(enter) + // other is not backed up: right
 		lines(apiKey)
 	var out strings.Builder
 	if err := Setup(context.Background(), strings.NewReader(in), &out, "", f.deps(t)); err != nil {
@@ -172,9 +171,6 @@ func TestSetupFromNothingAndAgain(t *testing.T) {
 	}
 	if !reflect.DeepEqual(c.Sets, want) {
 		t.Errorf("sets = %+v\nwant %+v", c.Sets, want)
-	}
-	if !slices.Equal(c.General.DriftRoots, []string{root}) || !slices.Equal(c.General.DriftIgnore, []string{other}) {
-		t.Errorf("monitored %v, unmonitored %v", c.General.DriftRoots, c.General.DriftIgnore)
 	}
 	pw := filepath.Join(base, "secrets", "restic.pw")
 	wantSecret(t, pw, "NEW-PASSWORD\n")

@@ -16,7 +16,6 @@ import (
 
 const minimal = `[general]
 base_dir = "/srv/internxt-offsite"
-monitored_folders = ["/srv"]
 [repos.main]
 remote = "offsite/restic-main"
 [[set]]
@@ -75,7 +74,6 @@ func TestRunCreatesAConfig(t *testing.T) {
 	in := keys(
 		open(general),
 		enter, "relative\n", "/srv/my backup\n", "/srv/internxt-offsite\n", // refused twice
-		down, enter, enter, "/srv\n", back, // monitored folders: add
 		back,
 		open(repos), // crit, main
 		down, down, enter, "Bad_Name\n", "main\n", "extra\n", "\n",
@@ -98,7 +96,6 @@ func TestRunCreatesAConfig(t *testing.T) {
 	}
 	want := config.Default()
 	want.General.BaseDir = "/srv/internxt-offsite"
-	want.General.DriftRoots = []string{"/srv"}
 	want.Repos = map[string]config.Repo{"crit": {Remote: "offsite/restic-crit"}, "main": {Remote: "offsite/restic-main"}}
 	want.Sets = []config.Set{{Name: "data", Repo: "main", Order: 1, Paths: []string{"/srv/data"}, HookTimeout: config.DefaultHookTimeout}}
 	want.Bandwidth.Connections = 3
@@ -139,7 +136,7 @@ func TestRunEdits(t *testing.T) {
 		},
 		{
 			"an invalid value of the file can be fixed", minimal + "[retention.default]\nweekly = -1\n",
-			keys(open(general), rep(down, 4), enter, "\n", "-2\n", "4\n", "\n", "\n", back),
+			keys(open(general), rep(down, 2), enter, "\n", "-2\n", "4\n", "\n", "\n", back),
 			func(c *config.Config) { c.Retention.Default.Weekly, c.RemoteErr = 4, nil },
 		},
 		{

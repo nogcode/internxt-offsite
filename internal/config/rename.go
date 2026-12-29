@@ -25,6 +25,10 @@ var renamed = map[string]string{
 	"verify.drill_bytes":            "restore_test_max_bytes",
 }
 
+// removed are the keys of older versions that do nothing now. Load skips them, since an
+// error would stop the copies of an existing install; the wizard does not write them back.
+var removed = []string{"general.monitored_folders", "general.unmonitored_paths"}
+
 // renameKeys rewrites the old keys in data, line by line the same, so errors
 // still point into the file. With both names present the decoder finds the key twice.
 func renameKeys(data []byte) []byte {

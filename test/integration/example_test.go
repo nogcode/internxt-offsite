@@ -26,9 +26,9 @@ func TestExampleConfigInUse(t *testing.T) {
 		files[fmt.Sprintf("2025/%03d.jpg", i)] = 1
 	}
 	engWriteTree(t, photos, files)
-	engWriteTree(t, filepath.Join(x.src, "media"), map[string]int{"film.mkv": 1})
+	engWriteTree(t, filepath.Join(x.src, "other"), map[string]int{"film.mkv": 1}) // in no set: nobody's business
 	runWrite(t, x.path("etc/config.toml"), strings.NewReplacer(
-		"/srv/internxt-offsite", x.base, "/srv", x.src, "<re-obtainable-media>", "media",
+		"/srv/internxt-offsite", x.base, "/srv", x.src,
 		`snapshot = "btrfs"`, "", // the test's disk may be another file system
 		`"30 4 * * *"`, `"0 0 1 1 *"`, // or the upload window would depend on the hour of the test
 	).Replace(readFile(t, "../../examples/config.example.toml")), 0o600)
@@ -42,8 +42,7 @@ func TestExampleConfigInUse(t *testing.T) {
 	x.wantSets("photos ok")
 	x.expect(exitcode.OK, "restore-test")
 
-	// a folder in no set, and a fifth of the photos gone: backed up, but not in silence
-	engWriteTree(t, filepath.Join(x.src, "new-share"), map[string]int{"a": 1})
+	// a fifth of the photos gone: backed up, but not in silence
 	for i := 1; i <= 200; i++ {
 		if err := os.Remove(filepath.Join(photos, fmt.Sprintf("2025/%03d.jpg", i))); err != nil {
 			t.Fatal(err)
@@ -51,9 +50,6 @@ func TestExampleConfigInUse(t *testing.T) {
 	}
 	x.expect(exitcode.Partial, "start")
 	x.wantSets("photos ok", "photos fail")
-	if r, _ := x.report(); !strings.Contains(r.Error, filepath.Join(x.src, "new-share")) || strings.Contains(r.Error, filepath.Join(x.src, "media")) {
-		t.Errorf("error %q; want the folder in no set, and not the one the example leaves out", r.Error)
-	}
 
 	e := x.engine("main")
 	snaps, err := e.Snapshots(context.Background(), "--tag", "photos")

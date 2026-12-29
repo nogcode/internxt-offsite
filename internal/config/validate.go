@@ -56,7 +56,7 @@ const (
 // remoteKeys are the keys only the remote copy reads; disk.* only the disk copy.
 var remoteKeys = []string{
 	"repos", "schedule", "bandwidth", "initial_backup", "retention", "verify", "recovery_kit",
-	"alerts.ping_urls_file", "general.monitored_folders", "general.unmonitored_paths", "set.repo", "set.retention",
+	"alerts.ping_urls_file", "set.repo", "set.retention",
 }
 
 var indexRE = regexp.MustCompile(`\[\d+\]`)
@@ -114,21 +114,6 @@ func (c *Config) check(file string, lines map[string]int) *checker {
 	}
 	if err := SplitSafe(base); err != nil {
 		v.add("general.base_dir", "%v", err)
-	}
-
-	for _, f := range []struct {
-		key   string
-		paths []string
-	}{{"general.monitored_folders", c.General.DriftRoots}, {"general.unmonitored_paths", c.General.DriftIgnore}} {
-		for i, p := range f.paths {
-			if !isAbs(p) {
-				v.add(fmt.Sprintf("%s[%d]", f.key, i), "must be a full path like /srv/photos, without \"..\" or a final \"/\", got %q", p)
-			}
-		}
-	}
-
-	if len(c.General.DriftRoots) == 0 { // new top-level folders under these roots must be alerted
-		v.add("general.monitored_folders", "list at least one folder to monitor (e.g. /srv): you get an alert when something directly inside it is in no set")
 	}
 
 	names := slices.Sorted(maps.Keys(c.Repos))

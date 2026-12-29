@@ -141,8 +141,6 @@ func (w *wiz) general() (string, []item) {
 	c := w.c
 	return "General", []item{
 		w.text("general.base_dir", "Install folder (base_dir, full path)", &c.General.BaseDir),
-		w.many("general.monitored_folders", "Monitored folders", "monitored folder", &c.General.DriftRoots),
-		w.many("general.unmonitored_paths", "Unmonitored paths", "unmonitored path", &c.General.DriftIgnore),
 		w.duration("initial_backup.batch_upload_time", "Initial backup: time per batch", &c.Seed.TrancheTarget),
 		w.retention("retention.default", "Default retention", &c.Retention.Default),
 	}

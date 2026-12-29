@@ -2,10 +2,6 @@
 
 [general]
 base_dir = "/srv/internxt-offsite"  # absolute, no spaces, quotes, backslashes or commas; never backed up
-# You get an alert (and the backup ends with exit 3) when something directly inside a monitored
-# folder is in no set, unless it is listed in unmonitored_paths.
-monitored_folders = ["/srv"]
-unmonitored_paths = ["/srv/<re-obtainable-media>"]
 
 [repos.crit]
 remote = "offsite/restic-crit"  # folder inside the remote

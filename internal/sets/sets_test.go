@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -102,33 +101,6 @@ func TestExcludePatternsMoveToTheBackedUpPath(t *testing.T) {
 		if got := mapPattern(tt.in, from, to); got != tt.want {
 			t.Errorf("mapPattern(%q) = %q, want %q", tt.in, got, tt.want)
 		}
-	}
-}
-
-func TestDriftFindsUncoveredEntries(t *testing.T) {
-	root := t.TempDir()
-	for _, d := range []string{"photos", "docs", "media", "new", "@eaDir", ".offsite-snap", "app", "tool"} {
-		must(t, os.Mkdir(filepath.Join(root, d), 0o700))
-	}
-	must(t, os.WriteFile(filepath.Join(root, "stray.txt"), nil, 0o600))
-	c := &config.Config{
-		General: config.General{
-			BaseDir:     filepath.Join(root, "tool", "internxt-offsite"),
-			DriftRoots:  []string{root, filepath.Join(root, "missing")},
-			DriftIgnore: []string{filepath.Join(root, "media")},
-		},
-		Sets: []config.Set{{Paths: []string{filepath.Join(root, "photos")}}, {Paths: []string{root + "/docs", root + "/app/data"}}},
-	}
-	got, err := Drift(c)
-	if want := []string{root + "/new", root + "/stray.txt"}; !slices.Equal(got, want) {
-		t.Errorf("Drift = %q, want %q", got, want)
-	}
-	if !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("missing root: err = %v", err)
-	}
-	c.General.DriftRoots = nil
-	if got, err := Drift(c); got != nil || err != nil {
-		t.Errorf("no roots = %q %v", got, err)
 	}
 }
 

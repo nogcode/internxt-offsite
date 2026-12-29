@@ -16,7 +16,6 @@ import (
 
 	"github.com/nogcode/internxt-offsite/internal/config"
 	"github.com/nogcode/internxt-offsite/internal/notify"
-	"github.com/nogcode/internxt-offsite/internal/sets"
 	"github.com/nogcode/internxt-offsite/internal/state"
 	"github.com/nogcode/internxt-offsite/internal/transport"
 )
@@ -235,7 +234,7 @@ func (w *wiz) resticPassword(base string) error {
 }
 
 func (w *wiz) keepFolders() bool {
-	if len(w.c.Sets) == 0 || len(w.c.General.DriftRoots) == 0 {
+	if len(w.c.Sets) == 0 {
 		return false
 	}
 	fmt.Fprintln(w.out, "  Backed up now:")
@@ -246,28 +245,15 @@ func (w *wiz) keepFolders() bool {
 }
 
 // chooseFolders makes one set per folder, the important ones in repo crit and
-// first; their parent folders become monitored_folders and what lies next to them,
-// once confirmed, unmonitored_paths.
+// first.
 func (w *wiz) chooseFolders(ctx context.Context, d Deps) error {
-	var paths []string
-	for {
-		paths = w.askFolders(paths)
-		if err := w.buildSets(ctx, paths, w.markImportant(paths), d); err != nil {
-			return err
-		}
-		ignore, _ := sets.Drift(w.c) // an unreadable root alerts at each run instead
-		if w.confirmIgnore(ignore) {
-			w.c.General.DriftIgnore = ignore
-			return nil
-		}
-	}
+	paths := w.askFolders()
+	return w.buildSets(ctx, paths, w.markImportant(paths), d)
 }
 
-func (w *wiz) askFolders(paths []string) []string {
+func (w *wiz) askFolders() []string {
 	fmt.Fprintln(w.out, "  Type the folders to back up, one per line (full path). Enter on an empty line when done.")
-	for _, p := range paths {
-		fmt.Fprintf(w.out, "    %s\n", p)
-	}
+	var paths []string
 	for {
 		p := w.line("folder", "")
 		if p == "" {
@@ -335,7 +321,7 @@ func (w *wiz) markImportant(paths []string) []bool {
 
 var notName = regexp.MustCompile(`[^a-z0-9]+`)
 
-// buildSets replaces the sets, the repos they use and the monitored folders; a set
+// buildSets replaces the sets and the repos they use; a set
 // holding the compose files of running apps gets hooks that stop and start them.
 func (w *wiz) buildSets(ctx context.Context, paths []string, important []bool, d Deps) error {
 	c := w.c
@@ -373,15 +359,7 @@ func (w *wiz) buildSets(ctx context.Context, paths []string, important []bool, d
 			list = append(list, s)
 		}
 	}
-	var roots []string
-	for _, p := range paths {
-		if r := filepath.Dir(p); !slices.Contains(roots, r) {
-			roots = append(roots, r)
-		}
-	}
-	slices.Sort(roots)
 	c.Sets, c.Repos = append(list, diskOnly...), repos
-	c.General.DriftRoots, c.General.DriftIgnore = roots, nil
 	return nil
 }
 
@@ -456,22 +434,6 @@ func setName(p string, taken map[string]bool) string {
 	}
 	taken[name] = true
 	return name
-}
-
-func (w *wiz) confirmIgnore(ignore []string) bool {
-	if len(ignore) == 0 {
-		return true
-	}
-	fmt.Fprintln(w.out, "  Next to them, these will NOT be backed up:")
-	for i, p := range ignore {
-		if i == 12 {
-			fmt.Fprintf(w.out, "    ... and %d more\n", len(ignore)-i)
-			break
-		}
-		fmt.Fprintf(w.out, "    %s\n", p)
-	}
-	fmt.Fprintln(w.out, "  You will be told when a new folder appears there.")
-	return w.pick("Is that right?", []string{"Yes", "No, add folders"}, 0) != 1
 }
 
 // alerts creates the Healthchecks checks from an API key, so each backup that

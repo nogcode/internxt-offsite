@@ -9,7 +9,6 @@ import (
 func base() *Config {
 	c := Default()
 	c.General.BaseDir = "/srv/internxt-offsite"
-	c.General.DriftRoots = []string{"/srv"}
 	c.Repos = map[string]Repo{"crit": {Remote: "offsite/restic-crit"}, "main": {Remote: "offsite/restic-main"}}
 	c.Sets = []Set{
 		{Name: "photos", Repo: "main", Paths: []string{"/srv/photos"}, HookTimeout: DefaultHookTimeout},
@@ -67,10 +66,6 @@ func TestValidateNamesTheKeyInError(t *testing.T) {
 		{"shared remote", func(c *Config) { c.Repos["crit"] = Repo{Remote: "offsite/restic-main"} }, "repos.main.remote"},
 		{"nested remote", func(c *Config) { c.Repos["crit"] = Repo{Remote: "offsite"} }, "repos.main.remote"},
 		{"sibling remote", func(c *Config) { c.Repos["crit"] = Repo{Remote: "offsite/restic-main2"} }, ""},
-		{"drift ok", func(c *Config) { c.General.DriftIgnore = []string{"/srv/tmp"} }, ""},
-		{"no drift root", func(c *Config) { c.General.DriftRoots = nil }, "general.monitored_folders"},
-		{"relative drift root", func(c *Config) { c.General.DriftRoots = []string{"/srv", "srv"} }, "general.monitored_folders[1]"},
-		{"unclean drift ignore", func(c *Config) { c.General.DriftIgnore = []string{"/srv/"} }, "general.unmonitored_paths[0]"},
 		{"relative base", func(c *Config) { c.General.BaseDir = "base" }, "general.base_dir"},
 		{"empty base", func(c *Config) { c.General.BaseDir = "" }, "general.base_dir"},
 		{"space in base", func(c *Config) { c.General.BaseDir = "/srv/my backup" }, "general.base_dir"},

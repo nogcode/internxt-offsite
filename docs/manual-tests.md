@@ -61,7 +61,6 @@ Replace the one `install` writes, which points to `offsite/` and to Healthchecks
 cat > ~/ixo-test/etc/config.toml <<EOF
 [general]
 base_dir = "$HOME/ixo-test"
-drift_roots = ["$HOME/ixo-test-data"]
 
 [repos.crit]
 remote = "dev/ixo-test/restic-crit"

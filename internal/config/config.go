@@ -60,10 +60,6 @@ func (d *Disk) Name(uuid string) string {
 
 type General struct {
 	BaseDir string `toml:"base_dir"`
-	// DriftRoots (at least one) are dirs whose top-level entries must each be
-	// covered by a set path, a never path or DriftIgnore; others are alerted as drift.
-	DriftRoots  []string `toml:"monitored_folders,omitempty"`
-	DriftIgnore []string `toml:"unmonitored_paths,omitempty"`
 }
 
 type Repo struct {
@@ -184,7 +180,9 @@ func Load(path string) (*Config, error) {
 	var se *toml.StrictMissingError
 	if errors.As(toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields().Decode(Default()), &se) {
 		for _, e := range se.Errors {
-			c.unknown = append(c.unknown, keyErr{strings.Join(e.Key(), "."), unknownKey(path, &e)})
+			if key := strings.Join(e.Key(), "."); !slices.Contains(removed, key) {
+				c.unknown = append(c.unknown, keyErr{key, unknownKey(path, &e)})
+			}
 		}
 	}
 	if c.Notify.Payload == "exit-code" {

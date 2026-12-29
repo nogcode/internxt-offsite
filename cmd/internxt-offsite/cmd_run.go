@@ -100,14 +100,6 @@ func runAction(ctx context.Context, e *env, selected []config.Set) int {
 	x := &runState{env: e, r: &sets.Runner{BaseDir: base}, store: seed.Store{BaseDir: base}}
 	defer func() { x.report.Error = strings.Join(x.fails, "\n") }()
 
-	// before the remote: a remote failure must not hide the drift alert
-	drift, err := sets.Drift(e.c)
-	for _, d := range drift {
-		x.fail(exitcode.Partial, "not backed up", fmt.Errorf("%s: add it to a set, or to unmonitored_paths if that is on purpose", d))
-	}
-	if err != nil {
-		x.fail(exitcode.Partial, "monitored folders", err)
-	}
 	if err := e.remote.Ping(ctx); err != nil {
 		x.fail(exitcode.Code(err), "connection", err)
 		return x.worst // no set can run without the remote

@@ -122,7 +122,6 @@ func (x *cli) config(speed, rest string) {
 	x.t.Helper()
 	runWrite(x.t, x.path("etc/config.toml"), strings.NewReplacer("BASE", x.base, "SRC", x.src).Replace(`[general]
 base_dir = "BASE"
-monitored_folders = ["SRC"]
 [bandwidth]
 speed_limits = "`+speed+`"
 [schedule]
