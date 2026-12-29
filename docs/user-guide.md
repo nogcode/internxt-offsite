@@ -309,7 +309,7 @@ nohup $BASE/bin/internxt-offsite start > "$BASE/logs/first-run.txt" 2>&1 &
   The batch counts with its size on disk; only if that does not fit, a restic dry run reads it to leave out what is excluded
   or already uploaded (hours for a large batch; the result is kept for 7 days).
 - A cut leaves orphaned what was uploaded since the last index save (about 10 min); a prune frees it.
-- Complete when `status` shows no `initial backup` line and `unverified packs: 0`.
+- Complete when `status` shows no `initial backup` line and no `unverified packs` line.
 
 ### 4.6 During and at the end of the initial backup
 
@@ -373,7 +373,7 @@ Exit 14 if the last failure was a login one; 10 otherwise.
 
 | Check | Period / grace | Ping | Alerts if |
 |---|---|---|---|
-| `daily` | 1 d / 6 h (30 h during the initial backup and until `unverified packs: 0`: each backup then lasts almost a day) | start and result of the backup from `run-due` | result other than 0, or no ping arrives |
+| `daily` | 1 d / 6 h (30 h during the initial backup and while `status` shows `unverified packs`: each backup then lasts almost a day) | start and result of the backup from `run-due` | result other than 0, or no ping arrives |
 | `seed` | 1 d / 4 d | each batch; after the initial backup, each backup that creates a snapshot | 4 days without a ping |
 | `verify` | 1 d / 2 d | start and result of `verify` from `run-due` | check or read-back error, reread behind schedule |
 | `monthly` (`maintenance`) | 7 d / 7 d | start and result of `maintenance` | forget, prune or restore test with an error, or not run |
@@ -467,7 +467,7 @@ in `logs/tick.log`; `/13` on the `tripwire` check; `FAIL  deletion check: delete
    the alert alerts again and needs a new ack; with a failing listing the ack stays pending.
 4. The next backup applies it (so do `forget` and `prune`). Until then `status`
    shows `deletion check: deletes BLOCKED; your review is noted: the next backup unblocks them if it finds nothing new`;
-   afterwards, `deletion check: deletes allowed`.
+   afterwards the line is gone.
 
 ## 9. Verification and restore test
 
@@ -587,8 +587,8 @@ password and the 2FA, which you keep elsewhere.
 percentage, the speed over the last 10 minutes and when it would end at that speed, renewed every
 minute (a backup's percentage also counts what it only compares). The disk copy is shown there too. Then come the last run of each action with its
 `FAIL` lines, also a scheduled one that failed or was cut before it, and one by hand of `forget`, `prune` or `restore-test` until a maintenance ends well; the initial
-backup while a set has not finished it; the unverified packs, the quota as the last backup read it, and the deletion
-check. `status` never asks the remote: `doctor` shows the quota now. Reports live in `logs/runs/` (last 200),
+backup while a set has not finished it, and the quota as the last backup read it. The unverified packs and the deletion check
+show only when there is something to see: no line means all is well. `status` never asks the remote: `doctor` shows the quota now. Reports live in `logs/runs/` (last 200),
 and `logs/tick.log` has the whole of each error, with the damaged files restic names.
 
 ### 12.2 Internxt session

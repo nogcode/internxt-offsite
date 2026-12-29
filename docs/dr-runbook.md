@@ -172,7 +172,7 @@ restic -r <disk>/<repo> restore <id>:<subpath> --target <target> --exclude-xattr
    - `restic.pw` from the kit; `etc/config.toml`, the hooks and the exclude files from the kit, at the same paths under `BASE`, owned by root and the hooks `chmod 755` (check `base_dir`, the data paths and the container names in them); with a kit from before v0.3.1, `config.toml` rebuilt with `config`, with the same remotes and set names; `secrets/hc.url` created again (it is not in the kit; without it `doctor` fails with `missing hc.url`).
    - The initial backup of each set is measured and planned again: it rereads everything and uploads very little.
    - All packs are unverified again. `forget` and `prune` delete nothing until all of them are read back, and every backup and `verify` exits with 1 (`packs unverified longer than verify.max_unverified_weeks`) while any pack uploaded more than 4 weeks ago is left.
-   - Once the initial backups are planned again, every backup reads them back until its window ends (03:30); `status` shows `unverified packs: 0` when it is done.
+   - Once the initial backups are planned again, every backup reads them back until its window ends (03:30); the `unverified packs` line of `status` goes away when it is done.
 5. If `secrets/rclone.conf` does not come along: log in with `config`, `Internxt login` (guide, 2.3).
    With `[disk]`: `secrets/rclone-cloud.conf` is not in the kit either: `internxt-offsite rclone config` again (guide 15.1).
 6. `doctor` green.

@@ -35,7 +35,8 @@ func cmdStatus(c *config.Config, args []string) error {
 
 // status prints what the tasks recorded and the disk plugged in; it never asks the
 // remote, which may be slow or down. It names sets and repos but never secrets or URLs.
-// A config error of one part is printed in place of that part.
+// A config error of one part is printed in place of that part. A check with nothing to
+// tell prints nothing.
 func status(ctx context.Context, c *config.Config, w io.Writer) error {
 	base := c.General.BaseDir
 	action, step, err := running(base)
@@ -206,7 +207,7 @@ func statusRemote(c *config.Config, w io.Writer, runs bool) error {
 			fmt.Fprintf(w, "initial backup of set %s: %d of %d batches uploaded\n", s.Name, ss.K, ss.N)
 		}
 	}
-	if r := reports.verify; r != nil {
+	if r := reports.verify; r != nil && r.Verify.Unverified > 0 {
 		fmt.Fprintf(w, "unverified packs: %d at %s\n", r.Verify.Unverified, when(r.End))
 	}
 	if r := reports.quota; r != nil {
@@ -222,8 +223,6 @@ func statusRemote(c *config.Config, w io.Writer, runs bool) error {
 		for _, r := range reasons {
 			fmt.Fprintf(w, "  %s\n", r)
 		}
-	} else {
-		fmt.Fprintln(w, "deletion check: deletes allowed")
 	}
 	return nil
 }
