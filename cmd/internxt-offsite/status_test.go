@@ -79,15 +79,15 @@ func TestStatusShowsThePartWithoutErrors(t *testing.T) {
 		want               []string
 		hidden             string
 	}{
-		"remote": {bad, nil, []string{"first", "second", "uuid-a", "rsync-failed"}, "photos"},
-		"disk":   {nil, bad, []string{"first", "second", "photos"}, "uuid-a"},
+		"remote": {bad, nil, []string{"first", "second", "shelf", "docs", "4321", "acct:", "rsync-failed"}, "photos"},
+		"disk":   {nil, bad, []string{"first", "second", "photos"}, "shelf"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := testConfig(t, "photos")
-			c.RemoteErr, c.DiskErr, c.Disk = tt.remoteErr, tt.diskErr, &config.Disk{Label: "offline"}
+			c.RemoteErr, c.DiskErr, c.Disk = tt.remoteErr, tt.diskErr, &config.Disk{Label: "offline", Sets: []string{"docs"}, CloudAccounts: []string{"acct:"}, Names: map[string]string{"uuid-a": "shelf"}}
 			mustDo(t, disk.State{
 				LastStart: t0, LastFinish: t0.Add(time.Hour), LastResult: exitcode.Partial, LastError: "rsync-failed",
-				Disks: map[string]disk.Record{"uuid-a": {LastCopy: t0}},
+				Disks: map[string]disk.Record{"uuid-a": {LastCopy: t0, Sets: map[string]disk.Part{"docs": {Time: t0, Files: 4321}}}},
 			}.Save(c.General.BaseDir))
 			var b bytes.Buffer
 			mustDo(t, status(context.Background(), c, &b))
@@ -112,23 +112,32 @@ func TestStatusAndARunningDiskCopy(t *testing.T) {
 	c := testConfig(t)
 	c.Disk = &config.Disk{Label: "offline", Schedule: "0 1 * * *"}
 	base := c.General.BaseDir
-	mustDo(t, disk.State{LastStart: t0}.Save(base)) // started and not finished
-	out := func() string {
+	out := func(st disk.State) string {
+		mustDo(t, st.Save(base))
 		var b bytes.Buffer
 		mustDo(t, statusDisk(t.Context(), c, &b))
 		return b.String()
 	}
-	cut := out()
-	if !strings.Contains(cut, when(t0)) {
-		t.Fatalf("status lacks the start of the copy:\n%s", cut)
+	states := []disk.State{
+		{LastStart: t0}, // started and not finished
+		{LastStart: t0, LastFinish: t0.Add(time.Minute), Cut: true}, // copied, its scrub not finished
+	}
+	var cuts []string
+	for _, st := range states {
+		cuts = append(cuts, out(st))
+		if !strings.Contains(cuts[len(cuts)-1], when(t0)) {
+			t.Fatalf("status lacks the start of the copy:\n%s", cuts)
+		}
 	}
 	synctest.Test(t, func(t *testing.T) { // its clock is fake
 		l, err := schedule.Hold(t.Context(), base, "disk", 0)
 		mustDo(t, err)
-		running := out()
-		for line := range strings.Lines(cut) {
-			if strings.Contains(line, when(t0)) && strings.Contains(running, line) {
-				t.Errorf("a running copy is shown as one that was cut: %q", line)
+		for i, st := range states {
+			running := out(st)
+			for line := range strings.Lines(cuts[i]) {
+				if strings.Contains(line, when(t0)) && strings.Contains(running, line) {
+					t.Errorf("a running copy is shown as one that was cut: %q", line)
+				}
 			}
 		}
 		time.AfterFunc(time.Millisecond, func() { _ = l.Close() }) // as status lets go of it

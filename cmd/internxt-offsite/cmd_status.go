@@ -89,7 +89,9 @@ func statusDisk(ctx context.Context, c *config.Config, w io.Writer) error {
 	line := "  last " + when(st.LastStart)
 	switch {
 	case st.LastStart.IsZero():
-	case busy && st.LastFinish.Before(st.LastStart): // the copy that runs now, not one that was cut
+	case busy && st.Cut && !st.LastFinish.Before(st.LastStart): // saved so before the scrub, in case of a crash
+		line = "  started " + when(st.LastStart) + ": the copy is done, reading the whole disk to check it"
+	case busy && st.WasCut(): // the copy that runs now, not one that was cut
 		line = "  started " + when(st.LastStart)
 	case st.WasCut():
 		line += ", not complete"
@@ -105,11 +107,20 @@ func statusDisk(ctx context.Context, c *config.Config, w io.Writer) error {
 	}
 	for _, uuid := range slices.Sorted(maps.Keys(st.Disks)) {
 		r := st.Disks[uuid]
-		line := fmt.Sprintf("  disk %s: last clean copy %s, last scrub %s", uuid, when(r.LastCopy), when(r.LastScrub))
+		line := fmt.Sprintf("  disk %s: last clean copy %s, last scrub %s", c.Disk.Name(uuid), when(r.LastCopy), when(r.LastScrub))
 		if r.Damaged {
 			line += ", which found damage"
 		}
 		fmt.Fprintln(w, line)
+		for _, s := range c.Disk.Sets {
+			fmt.Fprintf(w, "    set %-20s %s\n", s, partText(r.Sets, s))
+		}
+		for _, a := range c.Disk.CloudAccounts {
+			fmt.Fprintf(w, "    account %-16s %s\n", a, partText(r.Accounts, a))
+		}
+		if n := len(r.Snapshots); n > 0 {
+			fmt.Fprintf(w, "    %d snapshots, %s to %s; %d%% of the disk free\n", n, r.Snapshots[0], r.Snapshots[n-1], r.Free)
+		}
 	}
 	// its own limit: the quota probe above may have used up ctx's
 	fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -120,9 +131,19 @@ func statusDisk(ctx context.Context, c *config.Config, w io.Writer) error {
 	case err != nil:
 		fmt.Fprintln(w, "  plugged in: unknown:", firstLine(err))
 	default:
-		fmt.Fprintf(w, "  plugged in: disk %s (%s)\n", dev.UUID, dev.Path)
+		fmt.Fprintf(w, "  plugged in: disk %s (%s)\n", c.Disk.Name(dev.UUID), dev.Path)
 	}
 	return nil
+}
+
+// partText is what a disk holds of a set or account. A copy made before the
+// tool kept this, or none, leaves nothing to show.
+func partText(parts map[string]disk.Part, name string) string {
+	p, ok := parts[name]
+	if !ok {
+		return "no details yet: the next copy to this disk records them"
+	}
+	return fmt.Sprintf("copied %s, %d files, %s", when(p.Time), p.Files, size(p.Bytes))
 }
 
 func statusRemote(ctx context.Context, c *config.Config, w io.Writer) error {

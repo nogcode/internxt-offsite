@@ -100,7 +100,7 @@ func diskAction(ctx context.Context, c *config.Config, w io.Writer, dev disk.Dev
 			x.warn("alerts", n.Start(ctx, notify.CheckDisk, rid))
 		}
 	}
-	fmt.Fprintf(w, "START disk %s at %s\n", dev.UUID, c.Disk.MountPoint)
+	fmt.Fprintf(w, "START disk %s at %s\n", c.Disk.Name(dev.UUID), c.Disk.MountPoint)
 	x.rec = x.st.Disks[dev.UUID]
 	last := lastClean(x.st.Disks)
 	x.copy(ctx)
@@ -186,12 +186,22 @@ func (x *diskRun) copy(ctx context.Context) {
 			return
 		}
 		name, folder, _ := strings.Cut(a, ":")
-		err := disk.Cloud(ctx, filepath.Join(base, "bin", "rclone"), cloudConf(base), a, filepath.Join(mp, "data", "cloud", name, folder), d.CloudExclude, x.dryRun)
+		dst := filepath.Join(mp, "data", "cloud", name, folder)
+		err := disk.Cloud(ctx, filepath.Join(base, "bin", "rclone"), cloudConf(base), a, dst, d.CloudExclude, x.dryRun)
 		if err != nil {
 			x.fail(ctx, exitcode.Partial, "account "+a, err)
 			continue
 		}
-		fmt.Fprintf(x.w, "OK    account %s\n", a)
+		if x.dryRun {
+			fmt.Fprintf(x.w, "OK    account %s\n", a)
+			continue
+		}
+		files, bytes, err := disk.Count(ctx, dst)
+		x.warn("account "+a+": count", err) // only status needs it
+		if err == nil {
+			setPart(&x.rec.Accounts, a, disk.Part{Time: time.Now(), Files: files, Bytes: bytes})
+		}
+		fmt.Fprintf(x.w, "OK    account %s: %d files, %s\n", a, files, size(bytes))
 	}
 	if x.dryRun || x.halted(ctx) {
 		return
@@ -210,6 +220,10 @@ func (x *diskRun) copy(ctx context.Context) {
 			x.fail(ctx, exitcode.Fail, "prune", err)
 		}
 	}
+	if x.rec.Snapshots, err = disk.Snapshots(mp); err == nil {
+		x.rec.Free, err = disk.Free(mp)
+	}
+	x.warn("disk", err) // only status needs them
 	if x.halted(ctx) {
 		return
 	}
@@ -252,6 +266,7 @@ func (x *diskRun) set(ctx context.Context, r *sets.Runner, s config.Set) {
 		return
 	}
 	var errs []error
+	part := disk.Part{}
 	for i, src := range p.Paths {
 		excludes, err := sets.RsyncExcludes(x.c.General.BaseDir, s, i)
 		var st disk.Stats
@@ -269,13 +284,25 @@ func (x *diskRun) set(ctx context.Context, r *sets.Runner, s config.Set) {
 			break
 		}
 		if err == nil {
+			part.Files += st.Files
+			part.Bytes += st.Bytes
 			fmt.Fprintf(x.w, "OK    set %s, %s: %d files, %d written, %d deleted\n", s.Name, s.Paths[i], st.Files, st.Transferred, st.Deleted)
 		}
 	}
 	copyErr := errors.Join(errs...)
 	if err := errors.Join(copyErr, r.Finish(ctx, p, copyErr)); err != nil {
 		x.fail(ctx, exitcode.Partial, "set "+s.Name, err)
+		return
 	}
+	part.Time = time.Now()
+	setPart(&x.rec.Sets, s.Name, part)
+}
+
+func setPart(m *map[string]disk.Part, name string, p disk.Part) {
+	if *m == nil {
+		*m = map[string]disk.Part{}
+	}
+	(*m)[name] = p
 }
 
 func (x *diskRun) halted(ctx context.Context) bool { return x.stopped || ctx.Err() != nil }

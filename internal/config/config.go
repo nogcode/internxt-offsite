@@ -45,6 +45,17 @@ type Disk struct {
 	Schedule      string   `toml:"schedule,omitempty"`       // cron; empty: only by hand
 	URLFile       string   `toml:"ping_urls_file,omitempty"` // checks disk and rotation
 	Retention     Keep     `toml:"retention,inline"`         // of the day snapshots; no yearly
+
+	Names map[string]string `toml:"names,omitempty"` // filesystem UUID -> the name shown for that disk
+}
+
+// Name is how the disk with that filesystem UUID is shown: its name and the
+// start of the UUID, or the whole UUID, which disk.names needs, when it has no name.
+func (d *Disk) Name(uuid string) string {
+	if n := d.Names[uuid]; n != "" {
+		return fmt.Sprintf("%q (%s)", n, uuid[:min(8, len(uuid))])
+	}
+	return uuid
 }
 
 type General struct {

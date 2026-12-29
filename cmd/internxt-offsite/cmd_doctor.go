@@ -189,7 +189,7 @@ func doctorDisk(ctx context.Context, k *checks, c *config.Config, treeOK bool) {
 	if errors.Is(err, disk.ErrNone) {
 		k.note("WARN", "disk", firstLine(err)+": the copy waits until one is plugged in")
 	} else {
-		k.report("disk", dev.Path+", filesystem "+dev.UUID, err)
+		k.report("disk", dev.Path+", filesystem "+d.Name(dev.UUID), err)
 	}
 
 	for _, acct := range d.CloudAccounts {

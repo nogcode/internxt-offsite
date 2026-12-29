@@ -6,6 +6,8 @@ import (
 	"testing"
 )
 
+const uuidA, uuidB = "0a0a0a0a-1111-2222-3333-444444444444", "0b0b0b0b-1111-2222-3333-444444444444"
+
 func base() *Config {
 	c := Default()
 	c.General.BaseDir = "/srv/internxt-offsite"
@@ -52,6 +54,10 @@ func TestValidateNamesTheKeyInError(t *testing.T) {
 		{"disk account folder", withDisk(func(c *Config) { c.Disk.CloudAccounts = []string{"acct:", "my-acct2:Docs/A"} }), ""},
 		{"disk cron", withDisk(func(c *Config) { c.Disk.Schedule = "0 1 * *" }), "disk.schedule"},
 		{"disk ping file", withDisk(func(c *Config) { c.Disk.URLFile = "/x" }), "disk.ping_urls_file"},
+		{"disk names", withDisk(func(c *Config) { c.Disk.Names = map[string]string{uuidA: "one", uuidB: "two"} }), ""},
+		{"disk name of half a UUID", withDisk(func(c *Config) { c.Disk.Names = map[string]string{uuidA[:8]: "one"} }), "disk.names." + uuidA[:8]},
+		{"disk name twice", withDisk(func(c *Config) { c.Disk.Names = map[string]string{uuidA: "one", uuidB: "one"} }), "disk.names." + uuidB},
+		{"disk name empty", withDisk(func(c *Config) { c.Disk.Names = map[string]string{uuidA: " "} }), "disk.names." + uuidA},
 		{"disk yearly", withDisk(func(c *Config) { c.Disk.Retention.Yearly = 1 }), "disk.retention.yearly"},
 		{"disk no retention", withDisk(func(c *Config) { c.Disk.Retention = Keep{} }), "disk.retention"},
 		{"no sets", func(c *Config) { c.Sets = nil }, "set"},

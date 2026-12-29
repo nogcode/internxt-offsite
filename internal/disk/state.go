@@ -24,6 +24,18 @@ type Record struct {
 	LastCopy  time.Time `json:"last_copy"` // last clean copy
 	LastScrub time.Time `json:"last_scrub"`
 	Damaged   bool      `json:"damaged,omitempty"` // the last scrub found uncorrectable errors
+
+	Sets      map[string]Part `json:"sets,omitempty"`      // by set name
+	Accounts  map[string]Part `json:"accounts,omitempty"`  // by cloud account, as in the config
+	Snapshots []string        `json:"snapshots,omitempty"` // dates, oldest first
+	Free      int             `json:"free,omitempty"`      // percent
+}
+
+// Part is the last copy without errors of one set or cloud account to a disk.
+type Part struct {
+	Time  time.Time `json:"time"`
+	Files int64     `json:"files"`
+	Bytes int64     `json:"bytes"`
 }
 
 // WasCut reports whether the last copy was cut, also by a crash, which leaves it without a finish.

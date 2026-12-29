@@ -122,13 +122,13 @@ func TestRsyncMirrorsTheSource(t *testing.T) {
 		must(t, os.WriteFile(filepath.Join(src, f), []byte(f), 0o600))
 	}
 	excl := []string{"--exclude=*.log"}
-	if st, err := Rsync(ctx, src, dst, excl, false); err != nil || st != (Stats{Files: 2, Created: 2, Transferred: 2}) {
+	if st, err := Rsync(ctx, src, dst, excl, false); err != nil || st != (Stats{Files: 2, Created: 2, Transferred: 2, Bytes: 2}) {
 		t.Fatalf("first copy: %+v, %v", st, err)
 	}
 	must(t, os.WriteFile(filepath.Join(dst, "old.log"), nil, 0o600)) // excluded: deleted from the disk too
 	must(t, os.Remove(filepath.Join(src, "b")))
 	must(t, os.WriteFile(filepath.Join(src, "a"), []byte("changed"), 0o600))
-	if st, err := Rsync(ctx, src, dst, excl, false); err != nil || st != (Stats{Files: 1, Deleted: 2, Transferred: 1}) {
+	if st, err := Rsync(ctx, src, dst, excl, false); err != nil || st != (Stats{Files: 1, Deleted: 2, Transferred: 1, Bytes: 7}) {
 		t.Fatalf("second copy: %+v, %v", st, err)
 	}
 	if got, _ := os.ReadDir(dst); len(got) != 1 || got[0].Name() != "a" {

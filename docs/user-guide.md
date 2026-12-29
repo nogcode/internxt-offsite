@@ -746,6 +746,9 @@ cloud_accounts = ["<account>:", "<account2>:<folder>"]
 cloud_exclude = ["/<private-folder>/**"]
 schedule = "0 1 * * *"
 retention = { daily = 30, weekly = 12, monthly = 6 }
+
+[disk.names]                                     # optional
+"<UUID of a disk, from status>" = "blue disk"
 ```
 
 | Key | Note |
@@ -758,6 +761,7 @@ retention = { daily = 30, weekly = 12, monthly = 6 }
 | `schedule` | cron, 5 fields; empty: only `disk` by hand |
 | `ping_urls_file` | optional: `secrets/hc-disk.url` if that file exists; format of 6.2, `disk <url>` (required) and `rotation <url>` |
 | `retention` | daily / weekly / monthly snapshots of the disk; no yearly |
+| `names` | a name for each disk, by its whole UUID: `status`, `doctor` and the log then show `"blue disk" (1234abcd)` |
 
 - An error in `[disk]` stops only `disk`, `eject` and the disk half of `run-due`, which logs one
   `WARN  disk: ...` line per tick and keeps the remote half's exit code. An error in a key of the
@@ -814,8 +818,9 @@ reboot), at most `schedule.max_retries` times. One that failed waits for `schedu
 ### 15.3 `status`, `doctor` and `eject`
 
 - `status` adds `disk copy:`: `running now` and when it started, or the last copy (start, duration, exit code and its first
-  `FAIL` line; `not complete` when it was cut), each disk by UUID with its last clean copy
-  and last scrub, and the disk plugged in now.
+  `FAIL` line; `not complete` when it was cut), and the disk plugged in now. For each disk, by its name or UUID: its last clean
+  copy and last scrub; the last copy without errors of each set and account, with its files and size; its
+  snapshots and free space. A disk gets those details at its first copy with a version that records them.
 - `doctor` adds `disk config`, `disk alerts` (`WARN` until the checks exist), `disk tools`, `disk` (none plugged in is `WARN`), `cloud account A`
   (lists something within 1 min) and `disk set X` (its `exclude_file` fits rsync). It mounts nothing.
 - `eject` waits for a copy in progress (up to 24 h), unmounts the disk and powers it off:

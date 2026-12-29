@@ -37,19 +37,28 @@ func Snapshot(ctx context.Context, mp string, now time.Time) error {
 	return err
 }
 
-// Prune deletes, oldest first, the snapshots the retention does not keep: at
-// most maxPrune, never leaving fewer than minSnapshots, and only read-only
-// snapshots. It returns the dates deleted.
-func Prune(ctx context.Context, mp string, daily, weekly, monthly int) (deleted []string, err error) {
-	entries, err := os.ReadDir(filepath.Join(mp, "snap"))
+// Snapshots returns the dates of the disk's day snapshots, oldest first.
+func Snapshots(mp string) ([]string, error) {
+	entries, err := os.ReadDir(filepath.Join(mp, "snap")) // sorted by name
 	if err != nil {
 		return nil, err
 	}
-	var snaps []string // ReadDir sorts by name: oldest first
+	var snaps []string
 	for _, e := range entries {
 		if isDate(e.Name()) {
 			snaps = append(snaps, e.Name())
 		}
+	}
+	return snaps, nil
+}
+
+// Prune deletes, oldest first, the snapshots the retention does not keep: at
+// most maxPrune, never leaving fewer than minSnapshots, and only read-only
+// snapshots. It returns the dates deleted.
+func Prune(ctx context.Context, mp string, daily, weekly, monthly int) (deleted []string, err error) {
+	snaps, err := Snapshots(mp)
+	if err != nil {
+		return nil, err
 	}
 	kept := keep(snaps, daily, weekly, monthly)
 	if len(kept) == 0 {

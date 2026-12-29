@@ -51,7 +51,7 @@ func diskFixture(t *testing.T) (c *config.Config, fakes string) {
 	script(t, fakes, "umount", `rm `+fakes+`/mounted`)
 	script(t, fakes, "btrfs", `case "$1 $2" in "scrub resume") exit 2;; "scrub status") echo "uncorrectable_errors: 0";; "scrub start") [ -e `+fakes+`/damaged ] && exit 3; [ -p `+fakes+`/scrubbing ] || exit 0; echo > `+fakes+`/scrubbing; while [ -p `+fakes+`/scrubbing ]; do sleep 0.05; done; exit 1;; "scrub cancel") exec rm `+fakes+`/scrubbing;; "subvolume delete") `+btrfs+
 		` property set "$3" ro false && exec rm -rf "$3";; esac; exec `+btrfs+` "$@"`)
-	script(t, filepath.Join(base, "bin"), "rclone", `case "$*" in *" sync over: "*--dry-run*) exit 7;; *--dry-run*) ;; *" lsf "*empty:) ;; *" lsf "*) echo file;; *" sync "*" --max-delete "*) [ -p `+fakes+`/syncing ] && { echo > `+fakes+`/syncing; exec sleep 60; }; echo "$4" >> `+base+`/synced;; esac`)
+	script(t, filepath.Join(base, "bin"), "rclone", `case "$*" in *" sync over: "*--dry-run*) exit 7;; *--dry-run*) ;; *" lsf "*empty:) ;; *" lsf "*) echo file;; *" sync "*" --max-delete "*) mkdir -p "$5"; echo 12345 > "$5/file"; [ -p `+fakes+`/syncing ] && { echo > `+fakes+`/syncing; exec sleep 60; }; echo "$4" >> `+base+`/synced;; esac`)
 	t.Setenv("PATH", fakes+":"+os.Getenv("PATH"))
 	mustDo(t, os.WriteFile(filepath.Join(src, "a"), []byte("a"), 0o600))
 	mustDo(t, os.WriteFile(filepath.Join(src, "b.tmp"), []byte("b"), 0o600))
@@ -112,8 +112,20 @@ func TestDiskCopy(t *testing.T) {
 	if err != nil || st.LastFinish.IsZero() || st.LastResult != exitcode.OK || st.Disks["u1"].LastCopy.IsZero() || st.Disks["u1"].LastScrub.IsZero() {
 		t.Errorf("state %+v, %v", st, err)
 	}
+	rec := st.Disks["u1"]
+	if set, acct := rec.Sets["data"], rec.Accounts["acct:"]; set.Files != 1 || set.Bytes != 1 || set.Time.IsZero() || acct.Files != 1 || acct.Bytes != 6 || acct.Time.IsZero() || len(rec.Snapshots) != 1 {
+		t.Errorf("what the disk holds: %+v", rec)
+	}
 	if exists(filepath.Join(fakes, "mounted")) {
 		t.Error("the disk was left mounted")
+	}
+	// a set that fails keeps what the last copy without errors held
+	mustDo(t, os.Rename(c.Sets[0].Paths[0], c.Sets[0].Paths[0]+".gone"))
+	if code := diskAction(context.Background(), c, io.Discard, testDev, false, false); code != exitcode.Partial {
+		t.Fatalf("a missing source: exit %d", code)
+	}
+	if st, err = disk.ReadState(c.General.BaseDir); err != nil || st.Disks["u1"].Sets["data"] != rec.Sets["data"] || !st.Disks["u1"].Accounts["acct:"].Time.After(rec.Accounts["acct:"].Time) {
+		t.Errorf("after a set failed: %+v, %v", st.Disks["u1"], err)
 	}
 }
 

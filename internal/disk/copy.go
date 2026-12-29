@@ -2,9 +2,11 @@ package disk
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -27,6 +29,7 @@ type Stats struct {
 	Created     int64 // new on the disk
 	Deleted     int64 // deleted from the disk
 	Transferred int64 // written: new or changed
+	Bytes       int64 // of the files in the source
 }
 
 // MassChange is an error when the copy rewrote or deleted more than a
@@ -99,6 +102,8 @@ func parseStats(out []byte) Stats {
 			s.Deleted = reg(v)
 		case "Number of regular files transferred":
 			s.Transferred = num(v)
+		case "Total file size":
+			s.Bytes = num(v)
 		}
 	}
 	return s
@@ -125,6 +130,22 @@ func Cloud(ctx context.Context, rclone, conf, account, dst string, exclude []str
 		return fmt.Errorf("%s: the sync would delete more than %d files, so it stopped: check the account, then sync it by hand with the rclone command: %w", account, maxDelete, err)
 	}
 	return err
+}
+
+// Count returns the regular files below dir and their bytes.
+func Count(ctx context.Context, dir string) (files, bytes int64, err error) {
+	err = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if err = cmp.Or(err, ctx.Err()); err != nil || !d.Type().IsRegular() {
+			return err
+		}
+		fi, err := d.Info()
+		if err == nil {
+			files++
+			bytes += fi.Size()
+		}
+		return err
+	})
+	return files, bytes, err
 }
 
 // Listed is an error when account lists nothing: it is then not synced, since
