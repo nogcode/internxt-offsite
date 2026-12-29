@@ -269,8 +269,6 @@ func (c *Config) check(file string, lines map[string]int) *checker {
 	return v
 }
 
-var uuidRE = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
-
 var accountRE = regexp.MustCompile(`^[A-Za-z0-9_-]+:(.*)$`)
 
 func (v *checker) disk(c *Config) {
@@ -325,19 +323,6 @@ func (v *checker) disk(c *Config) {
 	}
 	if f := d.URLFile; f != "" && !filepath.IsLocal(f) {
 		v.add("disk.ping_urls_file", "must be a path relative to base_dir without \"..\", got %q", f)
-	}
-	named := map[string]string{} // name -> UUID
-	for _, uuid := range slices.Sorted(maps.Keys(d.Names)) {
-		name, key := d.Names[uuid], "disk.names."+uuid
-		if !uuidRE.MatchString(uuid) {
-			v.add(key, "write the disk's whole UUID, as status shows it")
-		}
-		if strings.TrimSpace(name) == "" || strings.ContainsFunc(name, unicode.IsControl) {
-			v.add(key, "write a name on one line, got %q", name)
-		} else if other, ok := named[name]; ok {
-			v.add(key, "%q is already the name of %s", name, other)
-		}
-		named[name] = uuid
 	}
 	v.keep("disk.retention", d.Retention)
 	if d.Retention.Yearly != 0 {
