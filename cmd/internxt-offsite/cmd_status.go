@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,11 +21,7 @@ import (
 	"github.com/nogcode/internxt-offsite/internal/state"
 	"github.com/nogcode/internxt-offsite/internal/transport"
 	"github.com/nogcode/internxt-offsite/internal/tripwire"
-	"github.com/nogcode/internxt-offsite/internal/verify"
 )
-
-// quotaTimeout bounds the one live probe; status must answer when the remote is down.
-const quotaTimeout = 30 * time.Second
 
 func cmdStatus(c *config.Config, args []string) error {
 	if len(args) > 0 {
@@ -35,22 +30,41 @@ func cmdStatus(c *config.Config, args []string) error {
 	if _, err := os.Stat(c.General.BaseDir); err != nil { //nolint:gosec // base_dir from the validated config
 		return fmt.Errorf("status: base_dir: %w", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), quotaTimeout)
-	defer cancel()
-	return status(ctx, c, os.Stdout)
+	return status(context.Background(), c, os.Stdout)
 }
 
-// status prints local state only, plus the live quota (rclone about) and
-// the disk plugged in. It names sets and repos but never secrets or URLs.
+// status prints what the tasks recorded and the disk plugged in; it never asks the
+// remote, which may be slow or down. It names sets and repos but never secrets or URLs.
 // A config error of one part is printed in place of that part.
 func status(ctx context.Context, c *config.Config, w io.Writer) error {
-	var err error
+	base := c.General.BaseDir
+	action, step, err := running(base)
+	var st disk.State
+	var copying, copyStep string
+	var diskErr error
+	if c.Disk != nil {
+		st, copying, copyStep, diskErr = runningDisk(ctx, base)
+	}
+	for _, r := range [][2]string{{action, step}, {copying, copyStep}} {
+		if r[0] != "" {
+			fmt.Fprintln(w, "running:", r[0])
+		}
+		if r[1] != "" {
+			fmt.Fprintln(w, " ", r[1])
+		}
+	}
+	if action+copying == "" && errors.Join(err, diskErr) == nil {
+		fmt.Fprintln(w, "running: nothing")
+	}
 	if c.RemoteErr != nil {
 		configLines(w, "remote", c.RemoteErr)
-	} else {
-		err = statusRemote(ctx, c, w)
+	} else if err == nil {
+		err = statusRemote(c, w, action != "")
 	}
-	return errors.Join(err, statusDisk(ctx, c, w))
+	if diskErr == nil { // an unreadable state of one copy does not hide the other
+		statusDisk(ctx, c, w, st, copying != "")
+	}
+	return errors.Join(err, diskErr)
 }
 
 func configLines(w io.Writer, part string, err error) {
@@ -60,50 +74,48 @@ func configLines(w io.Writer, part string, err error) {
 	}
 }
 
-// statusDisk prints the disk copy: whether it runs, its last result, each
-// disk seen and the one plugged in now. Nothing without [disk].
-func statusDisk(ctx context.Context, c *config.Config, w io.Writer) error {
+// errorLines prints the FAIL lines a task recorded.
+func errorLines(w io.Writer, errs string) {
+	for l := range strings.Lines(errs) {
+		fmt.Fprintf(w, "    %s\n", strings.TrimSuffix(l, "\n"))
+	}
+}
+
+// result is how a task ended: OK, or its exit code, which the guide explains, in words.
+func result(code int) string {
+	if code == exitcode.OK {
+		return "OK"
+	}
+	return fmt.Sprintf("exit %d (%s)", code, exitcode.Text(code))
+}
+
+// statusDisk prints the disk copy: its last result unless it runs, each disk
+// seen and the one plugged in now. Nothing without [disk].
+func statusDisk(ctx context.Context, c *config.Config, w io.Writer, st disk.State, runs bool) {
 	if c.DiskErr != nil {
 		configLines(w, "disk copy", c.DiskErr)
-		return nil
+		return
 	}
 	if c.Disk == nil {
-		return nil
-	}
-	base := c.General.BaseDir
-	st, err := disk.ReadState(base)
-	if err != nil {
-		return err
+		return
 	}
 	fmt.Fprintln(w, "disk copy:")
-	l, err := schedule.Hold(ctx, base, "disk", 0)
-	busy := errors.Is(err, schedule.ErrBusy)
-	switch {
-	case busy:
-		fmt.Fprintln(w, "  running now")
-	case err != nil:
-		return err
-	default:
-		_ = l.Close()
-	}
-	line := "  last " + when(st.LastStart)
-	switch {
-	case st.LastStart.IsZero():
-	case busy && st.Cut && !st.LastFinish.Before(st.LastStart): // saved so before the scrub, in case of a crash
-		line = "  started " + when(st.LastStart) + ": the copy is done, reading the whole disk to check it"
-	case busy && st.WasCut(): // the copy that runs now, not one that was cut
-		line = "  started " + when(st.LastStart)
-	case st.WasCut():
-		line += ", not complete"
-		if c.Disk.Schedule != "" && st.Retries < c.Schedule.MaxRetries {
-			line += ": run-due goes on with it"
+	if !runs || !st.WasCut() { // what runs has no result yet
+		line := "  last " + when(st.LastStart)
+		switch {
+		case st.LastStart.IsZero():
+		case st.OnlyScrubLeft():
+			line += ": the copy is done, its scrub was cut"
+		case st.WasCut():
+			line += ", cut before its end"
+		default:
+			line += fmt.Sprintf(", %s, %s", st.LastFinish.Sub(st.LastStart).Round(time.Second), result(st.LastResult))
 		}
-	default:
-		line += fmt.Sprintf(", %s, exit %d (%s)", st.LastFinish.Sub(st.LastStart).Round(time.Second), st.LastResult, exitcode.Text(st.LastResult))
-	}
-	fmt.Fprintln(w, line)
-	if e, _, _ := strings.Cut(st.LastError, "\n"); e != "" {
-		fmt.Fprintln(w, "   ", e)
+		if st.WasCut() && c.Disk.Schedule != "" && st.Retries < c.Schedule.MaxRetries {
+			line += "; run-due goes on with it"
+		}
+		fmt.Fprintln(w, line)
+		errorLines(w, st.LastError)
 	}
 	for _, uuid := range slices.Sorted(maps.Keys(st.Disks)) {
 		r := st.Disks[uuid]
@@ -119,13 +131,14 @@ func statusDisk(ctx context.Context, c *config.Config, w io.Writer) error {
 			fmt.Fprintf(w, "    account %-16s %s\n", a, partText(r.Accounts, a))
 		}
 		if n := len(r.Snapshots); n > 0 {
-			fmt.Fprintf(w, "    %d snapshots, %s to %s; %d%% of the disk free\n", n, r.Snapshots[0], r.Snapshots[n-1], r.Free)
+			fmt.Fprintf(w, "    %d snapshots, %s to %s; %s of %s free\n", n, r.Snapshots[0], r.Snapshots[n-1], transport.Size(r.Free), transport.Size(r.Size))
 		}
 	}
-	// its own limit: the quota probe above may have used up ctx's
-	fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	switch dev, err := disk.Find(fctx, c.Disk.Label); {
+	switch dev, err := disk.Find(ctx, c.Disk.Label); {
+	case errors.Is(err, disk.ErrNone) && c.Disk.Schedule != "" && st.Due(c.Disk.Schedule, time.Now(), c.Schedule.MaxRetries):
+		fmt.Fprintln(w, "  plugged in: none; a copy is due and starts when a disk is plugged in")
 	case errors.Is(err, disk.ErrNone):
 		fmt.Fprintln(w, "  plugged in: none")
 	case err != nil:
@@ -133,117 +146,71 @@ func statusDisk(ctx context.Context, c *config.Config, w io.Writer) error {
 	default:
 		fmt.Fprintf(w, "  plugged in: disk %s (%s)\n", c.Disk.Name(dev.UUID), dev.Path)
 	}
-	return nil
 }
 
-// partText is what a disk holds of a set or account. A copy made before the
-// tool kept this, or none, leaves nothing to show.
+// partText is what a disk holds of a set or account.
 func partText(parts map[string]disk.Part, name string) string {
 	p, ok := parts[name]
 	if !ok {
-		return "no details yet: the next copy to this disk records them"
+		return "no details recorded yet"
 	}
-	return fmt.Sprintf("copied %s, %d files, %s", when(p.Time), p.Files, size(p.Bytes))
+	return fmt.Sprintf("copied %s, %d files, %s", when(p.Time), p.Files, transport.Size(p.Bytes))
 }
 
-func statusRemote(ctx context.Context, c *config.Config, w io.Writer) error {
+func statusRemote(c *config.Config, w io.Writer, runs bool) error {
 	base := c.General.BaseDir
-	now := time.Now()
-	action, step, err := running(base)
-	if err != nil {
-		return err
-	}
-	fmt.Fprintln(w, "running:", cmp.Or(action, "nothing"))
-	if step != "" {
-		fmt.Fprintln(w, " ", step)
-	}
 	st, err := schedule.Load(base)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintln(w, "schedule:")
-	for _, a := range []string{schedule.Run, schedule.Verify, schedule.Maintenance} {
-		s := st[a]
-		line := fmt.Sprintf("  %-12s last %s", label(a), when(s.LastStart))
-		switch {
-		case s.LastStart.IsZero():
-		case s.LastFinish.IsZero(): // it runs now, or it was cut
-			line += ", not finished"
-		case s.LastFinish.Before(s.LastStart): // the seed's nested verify is recorded as started at the window end
-			line = fmt.Sprintf("  %-12s last %s, exit %d (%s), also counts for the runs due until %s", label(a), when(s.LastFinish), s.LastResult, exitcode.Text(s.LastResult), when(s.LastStart))
-		default:
-			line += fmt.Sprintf(", %s, exit %d (%s)", s.LastFinish.Sub(s.LastStart).Round(time.Second), s.LastResult, exitcode.Text(s.LastResult))
-		}
-		if !s.NextRetry.IsZero() && !s.LastFinish.IsZero() {
-			line += fmt.Sprintf(", retry at %s with %d connection(s)", when(s.NextRetry), s.RetryConnections)
-		}
-		fmt.Fprintln(w, line)
-	}
-
 	reports, err := latestReports(base)
 	if err != nil {
 		return err
 	}
 	fmt.Fprintln(w, "last runs:")
-	for _, a := range slices.Sorted(maps.Keys(reports.byAction)) {
-		r := reports.byAction[a]
-		fmt.Fprintf(w, "  %-12s %s, exit %d (%s)\n", label(a), when(r.End), r.ExitCode, exitcode.Text(r.ExitCode))
-		if r.ExitCode != 0 && r.Error != "" { // a scheduled tick's FAIL lines live only here
-			for l := range strings.SplitSeq(r.Error, "\n") {
-				fmt.Fprintf(w, "    %s\n", l)
-			}
+	for i, a := range []string{schedule.Run, schedule.Verify, schedule.Maintenance, "forget", "prune", "drill"} {
+		r, s, m := reports.byAction[a], st[a], reports.byAction[schedule.Maintenance]
+		if i > 2 && (r.End.IsZero() || m.ExitCode == exitcode.OK && m.End.After(r.End)) {
+			continue // by hand, or never: a good maintenance has done the same since
 		}
+		line := fmt.Sprintf("  %-12s %s", label(a), when(r.Start))
+		if !r.End.IsZero() {
+			line += fmt.Sprintf(", %s, %s", r.End.Sub(r.Start).Round(time.Second), result(r.ExitCode))
+		}
+		switch {
+		case runs: // the lines above say what
+		case s.LastFinish.IsZero() && s.LastStart.After(r.End): // a crash or a power cut leaves no report
+			line += fmt.Sprintf("; the one of %s was cut", when(s.LastStart))
+		case !s.LastFinish.IsZero() && s.LastResult != exitcode.OK && r.Start.After(s.LastFinish): // r was by hand, maybe of some sets only
+			line += fmt.Sprintf("; the scheduled one of %s: %s", when(s.LastStart), result(s.LastResult))
+		}
+		if !runs && s.NextRetry.After(time.Now()) {
+			line += "; run-due tries again at " + when(s.NextRetry)
+		} else if !runs && !s.NextRetry.IsZero() {
+			line += "; run-due tries again"
+		}
+		fmt.Fprintln(w, line)
+		errorLines(w, r.Error)
 	}
 
-	fmt.Fprintln(w, "initial backup:")
 	store := seed.Store{BaseDir: base}
-	var orphans int64
 	for _, s := range c.RemoteSets() {
 		ss, err := store.State(s.Name)
 		if err != nil {
 			return err
 		}
-		orphans += ss.OrphanBytes
-		if ss.N == 0 {
-			fmt.Fprintf(w, "  set %-10s not started\n", s.Name)
-		} else {
-			fmt.Fprintf(w, "  set %-10s %d of %d batches uploaded\n", s.Name, ss.K, ss.N)
+		switch {
+		case ss.N == 0:
+			fmt.Fprintf(w, "initial backup of set %s: not started\n", s.Name)
+		case ss.K < ss.N:
+			fmt.Fprintf(w, "initial backup of set %s: %d of %d batches uploaded\n", s.Name, ss.K, ss.N)
 		}
 	}
-	fmt.Fprintf(w, "  leftovers from interrupted uploads: about %.1f GiB (total so far; prune frees it)\n", transport.GiB(orphans))
-
-	// shortcut: quota from a live rclone about or the newest report; add a cached probe if status must work offline with fresh numbers.
-	u, err := newRemote(c).Usage(ctx)
-	if err == nil {
-		fmt.Fprintf(w, "quota: %.1f of %.1f GiB used (%d%%)\n", transport.GiB(u.Used), transport.GiB(u.Limit), percent(u.Used, u.Limit))
-	} else {
-		if q := reports.quota; q != nil {
-			fmt.Fprintf(w, "quota: %.1f of %.1f GiB used (%d%%) at %s; the remote did not answer now: %s\n", transport.GiB(q.Quota.Used), transport.GiB(q.Quota.Limit), percent(q.Quota.Used, q.Quota.Limit), when(q.End), firstLine(err))
-		} else {
-			fmt.Fprintf(w, "quota: unknown; no report has it and the remote did not answer: %s\n", firstLine(err))
-		}
+	if r := reports.verify; r != nil {
+		fmt.Fprintf(w, "unverified packs: %d at %s\n", r.Verify.Unverified, when(r.End))
 	}
-
-	fmt.Fprintln(w, "verify:")
-	for _, name := range slices.Sorted(maps.Keys(c.Repos)) {
-		r, err := verify.New(c, name)
-		if err != nil {
-			return err
-		}
-		weeks, err := r.CoverageWeeks(now)
-		if err != nil {
-			return err
-		}
-		if weeks < 0 {
-			fmt.Fprintf(w, "  repo %-9s no reread yet\n", name)
-			continue
-		}
-		fmt.Fprintf(w, "  repo %-9s oldest reread: %d weeks (limit %d)\n", name, weeks, r.T())
-	}
-	if v := reports.verify; v != nil {
-		fmt.Fprintf(w, "  unverified packs: %d at %s (%d damaged)\n", v.Verify.Unverified, when(v.End), v.Verify.Mismatches)
-	} else {
-		fmt.Fprintln(w, "  unverified packs: unknown, no read-back yet")
+	if r := reports.quota; r != nil {
+		fmt.Fprintf(w, "quota: %s of %s used (%d%%) at %s\n", transport.Size(r.Quota.Used), transport.Size(r.Quota.Limit), percent(r.Quota.Used, r.Quota.Limit), when(r.Start)) // asked before the uploads
 	}
 
 	if blocked, reasons, pending := tripwire.Peek(base); blocked {
@@ -263,13 +230,13 @@ func statusRemote(ctx context.Context, c *config.Config, w io.Writer) error {
 
 // reportSummary holds the newest report per action, the newest with quota data and the last to end with verify data.
 type reportSummary struct {
-	byAction      map[string]*state.Report
+	byAction      map[string]state.Report
 	quota, verify *state.Report
 }
 
 // latestReports reads logs/runs newest first; an unreadable report is skipped.
 func latestReports(base string) (reportSummary, error) {
-	s := reportSummary{byAction: map[string]*state.Report{}}
+	s := reportSummary{byAction: map[string]state.Report{}}
 	entries, err := os.ReadDir(state.ReportDir(base))
 	if os.IsNotExist(err) {
 		return s, nil
@@ -290,7 +257,7 @@ func latestReports(base string) (reportSummary, error) {
 			continue
 		}
 		if _, ok := s.byAction[r.Action]; !ok {
-			s.byAction[r.Action] = r
+			s.byAction[r.Action] = *r
 		}
 		if s.quota == nil && r.Quota != nil {
 			s.quota = r

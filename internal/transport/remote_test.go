@@ -164,3 +164,11 @@ func TestCheckConf(t *testing.T) {
 		})
 	}
 }
+
+func TestSizeUsesTheLargestUnitThatFits(t *testing.T) {
+	for n, unit := range map[int64]string{1 << 10: " KiB", 1<<40 - 1<<30: " GiB", 1 << 40: " TiB"} {
+		if got := Size(n); !strings.HasSuffix(got, unit) {
+			t.Errorf("Size(%d) = %q, want%s", n, got, unit)
+		}
+	}
+}

@@ -325,7 +325,7 @@ test cloud account (guide §15):
 | `disk` and `eject` at once | `WAIT  eject: ...`, then `OK    eject: ...` when the copy ends; the disk is gone from `lsblk` |
 | `run-due` with `schedule` due, disk in, a `start` running | the disk copy runs anyway |
 | SIGTERM during rsync | post hook ran, no `snap/<today>`, unmounted, exit 1 |
-| SIGTERM right after `START scrub`, and later in it | `PAUSE scrub`, unmounted within seconds; `status`: `not complete`, with a clean copy of today; the next `run-due` ends the scrub (`btrfs scrub status`: `finished`) |
+| SIGTERM right after `START scrub`, and later in it | `PAUSE scrub`, unmounted within seconds; `status`: the copy is done and its scrub was cut; the next `run-due` ends the scrub (`btrfs scrub status`: `finished`) |
 | The same, with a file of the disk broken before the part that was read (`uncorrectable_errors: 1` after the cut) | the next `run-due` reports the damage, exit 3 |
 | SIGKILL during rsync, then `run-due` | it copies again at once, exit 0 |
 | Delete over 1000 files of the test account, `disk` | `FAIL  account A: ...`, its copy untouched |

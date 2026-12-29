@@ -45,7 +45,7 @@ commands:
                          them with the originals
   restore                browse the sets, their versions (snapshots) and folders, and restore a
                          file or folder into base_dir/restore after a confirmation (interactive)
-  status                 what is running, last runs and their errors, initial backup, quota, checks
+  status                 what is running, last runs and their errors, quota, checks, and the disk copy
   disk [--dry-run]       copy the sets and cloud accounts of [disk] to the rotated disk plugged in
   eject                  unmount the disk once its copy ends, and power it off to pull it out
   rclone <args>          run rclone with the cloud accounts' config (secrets/rclone-cloud.conf)

@@ -24,6 +24,7 @@ import (
 	"github.com/nogcode/internxt-offsite/internal/notify"
 	"github.com/nogcode/internxt-offsite/internal/sets"
 	"github.com/nogcode/internxt-offsite/internal/snapshot"
+	"github.com/nogcode/internxt-offsite/internal/state"
 	"github.com/nogcode/internxt-offsite/internal/transport"
 )
 
@@ -53,13 +54,18 @@ func cmdDoctor(c *config.Config, args []string) error {
 // checks prints one OK/WARN/FAIL/SKIP line per check and keeps the worst exit code.
 type checks struct {
 	w     io.Writer
+	rep   *state.Report // of the action whose checks these are; nil: doctor
 	worst int
 }
 
 func (k *checks) report(name, detail string, err error) bool {
 	if err != nil {
-		// one line: restic errors carry a stderr tail after the first line
-		fmt.Fprintf(k.w, "FAIL  %s: %s\n", name, firstLine(err))
+		msg := firstLine(err) // restic errors carry a stderr tail after it
+		if k.rep != nil {     // status shows the first line, the log has it all: restic names the damaged files there
+			k.rep.Error = strings.TrimPrefix(k.rep.Error+"\n"+name+": "+msg, "\n")
+			msg = err.Error()
+		}
+		fmt.Fprintf(k.w, "FAIL  %s: %s\n", name, msg)
 		k.worst = worse(k.worst, exitcode.Code(err))
 		return false
 	}
@@ -247,7 +253,7 @@ func remoteChecks(ctx context.Context, k *checks, r *transport.Remote) bool {
 		return false
 	}
 	u, err := r.Usage(ctx)
-	k.report("quota", fmt.Sprintf("%.1f GiB used of %.1f GiB (%d%%)", transport.GiB(u.Used), transport.GiB(u.Limit), percent(u.Used, u.Limit)), err)
+	k.report("quota", fmt.Sprintf("%s used of %s (%d%%)", transport.Size(u.Used), transport.Size(u.Limit), percent(u.Used, u.Limit)), err)
 	return true
 }
 

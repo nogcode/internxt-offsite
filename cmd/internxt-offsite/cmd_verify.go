@@ -14,6 +14,7 @@ import (
 	"github.com/nogcode/internxt-offsite/internal/schedule"
 	"github.com/nogcode/internxt-offsite/internal/seed"
 	"github.com/nogcode/internxt-offsite/internal/state"
+	"github.com/nogcode/internxt-offsite/internal/transport"
 	"github.com/nogcode/internxt-offsite/internal/verify"
 )
 
@@ -45,17 +46,10 @@ func manualAction(c *config.Config, name string, fn func(context.Context, *env) 
 // unverified packs (a spot check while any set still seeds), restic's
 // structural check and the rotation subset (the whole data of full_reread_repos repos).
 func verifyAction(ctx context.Context, e *env) int {
-	k := &checks{w: e.w}
+	k := &checks{w: e.w, rep: e.report}
 	now := time.Now()
 	vr, read := &state.VerifyReport{}, 0
-	var fails []string
-	note := func(name, detail string, err error) bool {
-		if !k.report(name, detail, err) {
-			fails = append(fails, name+": "+firstLine(err))
-			return !aborts(ctx, err)
-		}
-		return true
-	}
+	note := func(name, detail string, err error) bool { return k.report(name, detail, err) || !aborts(ctx, err) }
 	repos := slices.Sorted(maps.Keys(e.c.Repos))
 	seeded, _ := allSeeded(e.c) // an unreadable seed state counts as not seeded
 	for i, name := range repos {
@@ -69,7 +63,6 @@ func verifyAction(ctx context.Context, e *env) int {
 	if read == len(repos) { // a partial count would pass for the whole: status keeps the last complete one
 		e.report.Verify = vr
 	}
-	e.report.Error = strings.Join(fails, "\n")
 	return k.worst
 }
 
@@ -94,7 +87,7 @@ func verifyRepo(ctx context.Context, e *env, k *checks, note func(string, string
 	}
 	detail := ""
 	if rb != nil {
-		detail = fmt.Sprintf(readBackMsg, rb.Packs, size(rb.Bytes), rb.Meta, rb.Unverified) + readBackNote(rb, spot)
+		detail = fmt.Sprintf(readBackMsg, rb.Packs, transport.Size(rb.Bytes), rb.Meta, rb.Unverified) + readBackNote(rb, spot)
 	}
 	if !note("repo "+name+" read-back", detail, err) {
 		return false

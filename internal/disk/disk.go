@@ -171,16 +171,16 @@ func Eject(ctx context.Context, dev Device, mp string) error {
 	return os.WriteFile(filepath.Join("/sys/block", dev.Whole, "device", "delete"), []byte("1"), 0)
 }
 
-// Free returns the share of the filesystem at mp still free, in percent.
-func Free(mp string) (int, error) {
+// Free returns the free bytes of the filesystem at mp, and its size.
+func Free(mp string) (free, size int64, err error) {
 	var st syscall.Statfs_t
 	if err := syscall.Statfs(mp, &st); err != nil {
-		return 0, fmt.Errorf("free space of %s: %w", mp, err)
+		return 0, 0, fmt.Errorf("free space of %s: %w", mp, err)
 	}
 	if st.Blocks == 0 {
-		return 0, fmt.Errorf("free space of %s: the filesystem reports no size", mp)
+		return 0, 0, fmt.Errorf("free space of %s: the filesystem reports no size", mp)
 	}
-	return int(st.Bavail * 100 / st.Blocks), nil //nolint:gosec // at most 100
+	return int64(st.Bavail) * st.Bsize, int64(st.Blocks) * st.Bsize, nil //nolint:gosec // a disk has fewer bytes
 }
 
 // RestoreText is RESTORE.txt at the top of the disk, and the disk part of the recovery kit.

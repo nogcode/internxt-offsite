@@ -18,6 +18,7 @@ import (
 	"github.com/nogcode/internxt-offsite/internal/notify"
 	"github.com/nogcode/internxt-offsite/internal/schedule"
 	"github.com/nogcode/internxt-offsite/internal/sets"
+	"github.com/nogcode/internxt-offsite/internal/transport"
 )
 
 const minFree = 5 // percent of the disk free, or nothing is copied
@@ -163,9 +164,9 @@ func (x *diskRun) copy(ctx context.Context) {
 		err = disk.WriteRestore(mp)
 	}
 	if err == nil {
-		var pct int
-		if pct, err = disk.Free(mp); err == nil && pct < minFree {
-			err = fmt.Errorf("only %d%% of the disk is free, under %d%%: nothing was copied and no snapshot was deleted to make room", pct, minFree)
+		var free, total int64
+		if free, total, err = disk.Free(mp); err == nil && percent(free, total) < minFree {
+			err = fmt.Errorf("only %s of the disk is free, under %d%%: nothing was copied and no snapshot was deleted to make room", transport.Size(free), minFree)
 		}
 	}
 	if err != nil {
@@ -201,7 +202,7 @@ func (x *diskRun) copy(ctx context.Context) {
 		if err == nil {
 			setPart(&x.rec.Accounts, a, disk.Part{Time: time.Now(), Files: files, Bytes: bytes})
 		}
-		fmt.Fprintf(x.w, "OK    account %s: %d files, %s\n", a, files, size(bytes))
+		fmt.Fprintf(x.w, "OK    account %s: %d files, %s\n", a, files, transport.Size(bytes))
 	}
 	if x.dryRun || x.halted(ctx) {
 		return
@@ -221,7 +222,7 @@ func (x *diskRun) copy(ctx context.Context) {
 		}
 	}
 	if x.rec.Snapshots, err = disk.Snapshots(mp); err == nil {
-		x.rec.Free, err = disk.Free(mp)
+		x.rec.Free, x.rec.Size, err = disk.Free(mp)
 	}
 	x.warn("disk", err) // only status needs them
 	if x.halted(ctx) {

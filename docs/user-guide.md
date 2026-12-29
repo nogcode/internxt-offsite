@@ -247,7 +247,7 @@ A folder that holds a valid `CACHEDIR.TAG` file is not copied to the remote, onl
 | `recovery kit` | `WARN  recovery kit: no public keys, ...` while `recovery_kit.public_keys` is empty: no recovery kit can be created (section 11) |
 | `rclone conf` | `OK    rclone conf: mode 0600, [inxt] type = internxt`. If it fails, `login` and `quota` show `SKIP ... rclone conf failed` |
 | `login` | `OK    login: Internxt answers`. If it fails: exit 14 (login rejected) or 10 (network), and `SKIP  repo <r>: login failed` |
-| `quota` | `OK    quota: X GiB used of Y GiB (N%)` (`rclone about`) |
+| `quota` | `OK    quota: X used of Y (N%)` (`rclone about`) |
 | `repo <r>` | `N snapshots`; before `init`, `FAIL ... not created in the remote yet` and exit 1 |
 | `btrfs set <s>` | paths on btrfs, with no nested subvolumes or mounts below |
 
@@ -309,8 +309,8 @@ nohup $BASE/bin/internxt-offsite start > "$BASE/logs/first-run.txt" 2>&1 &
   Before each batch the quota is read again: if used space plus the batch goes past 85 %, the initial backup continues on the next one.
   The batch counts with its size on disk; only if that does not fit, a restic dry run reads it to leave out what is excluded
   or already uploaded (hours for a large batch; the result is kept for 7 days).
-- A cut leaves orphaned what was uploaded since the last index save (about 10 min); `status` adds it up (`leftovers from interrupted uploads`): the figure is the total so far and does not go down after a prune.
-- Complete when `status` shows `N of N batches uploaded` on every set and `unverified packs: 0`.
+- A cut leaves orphaned what was uploaded since the last index save (about 10 min); a prune frees it.
+- Complete when `status` shows no `initial backup` line and `unverified packs: 0`.
 
 ### 4.6 During and at the end of the initial backup
 
@@ -318,7 +318,7 @@ nohup $BASE/bin/internxt-offsite start > "$BASE/logs/first-run.txt" 2>&1 &
 - [ ] Do not change the paths of a set: incremental and batches refuse (`the paths of set X changed after its initial backup was planned ...`)
   until you delete the `.plan` it names; the next backup still fails the incremental (`no plan`) and starts again from batch 1 (what is already uploaded is not repeated).
 - [ ] Do not run `forget` or `prune`: they are refused until the initial backup is finished.
-- [ ] `status` every week: quota, batches, leftovers.
+- [ ] `status` every week: quota, batches.
 
 ## 5. Task scheduler
 
@@ -447,7 +447,7 @@ seed https://hc-ping.com/<uuid>
 | `repo R: snapshot ... does not match this config: ...` (future date, `host "x"`, `unknown tag`, `paths ... are not set X's`) | if you renamed, removed or changed that set, or deleted its `repo` (13.1), acknowledge (ack); otherwise, incident until explained |
 | `repo R: N of M recorded snapshots of set "X" are missing and this tool did not delete them` | investigate; if it was your own action, acknowledge (ack) |
 | `repo R: packs fell from A to B and this tool did not delete them` (more than 2 %) | investigate |
-| `used space fell from A to B GiB and no prune of this tool explains it` (more than 2 % and 50 GiB) | slow signal: `rclone about` takes hours to reflect a delete; it does not count until 72 h after the tool's own last `forget`/`prune` |
+| `used space fell by D, from A to B, and no prune of this tool explains it` (more than 2 % and 50 GiB) | slow signal: `rclone about` takes hours to reflect a delete; it does not count until 72 h after the tool's own last `forget`/`prune` |
 
 Where it shows: `ALERT deletion check: <reason>` and `WARN  deletion check: deletes BLOCKED (forget and prune), needs your review: ...`
 in `logs/tick.log`; `/13` on the `tripwire` check; `FAIL  deletion check: deletes BLOCKED, needs your review: ...`
@@ -586,10 +586,11 @@ password and the 2FA, which you keep elsewhere.
 
 `status` starts with what is running: the action, its step and, for a backup or a read-back, the
 percentage, the speed over the last 10 minutes and when it would end at that speed, renewed every
-minute (a backup's percentage also counts what it only compares). Then it shows the last run and the code of each action, the last runs
-with their error, the initial backup per set, what interrupted uploads left over, the quota (`rclone about`; if the
-probe fails, `the remote did not answer now: <reason>`), the oldest reread, unverified packs
-and the deletion check. Reports live in `logs/runs/` (last 200).
+minute (a backup's percentage also counts what it only compares). The disk copy is shown there too. Then come the last run of each action with its
+`FAIL` lines, also a scheduled one that failed or was cut before it, and one by hand of `forget`, `prune` or `restore-test` until a maintenance ends well; the initial
+backup while a set has not finished it; the unverified packs, the quota as the last backup read it, and the deletion
+check. `status` never asks the remote: `doctor` shows the quota now. Reports live in `logs/runs/` (last 200),
+and `logs/tick.log` has the whole of each error, with the damaged files restic names.
 
 ### 12.2 Internxt session
 
@@ -761,7 +762,7 @@ retention = { daily = 30, weekly = 12, monthly = 6 }
 | `schedule` | cron, 5 fields; empty: only `disk` by hand |
 | `ping_urls_file` | optional: `secrets/hc-disk.url` if that file exists; format of 6.2, `disk <url>` (required) and `rotation <url>` |
 | `retention` | daily / weekly / monthly snapshots of the disk; no yearly |
-| `names` | a name for each disk, by its whole UUID: `status`, `doctor` and the log then show `"blue disk" (1234abcd)` |
+| `names` | a name for each disk, by its whole UUID: `status`, `doctor` and the log then show `"blue disk" (1234abcd)`. Write both in quotes and run `doctor` afterwards |
 
 - An error in `[disk]` stops only `disk`, `eject` and the disk half of `run-due`, which logs one
   `WARN  disk: ...` line per tick and keeps the remote half's exit code. An error in a key of the
@@ -817,8 +818,8 @@ reboot), at most `schedule.max_retries` times. One that failed waits for `schedu
 
 ### 15.3 `status`, `doctor` and `eject`
 
-- `status` adds `disk copy:`: `running now` and when it started, or the last copy (start, duration, exit code and its first
-  `FAIL` line; `not complete` when it was cut), and the disk plugged in now. For each disk, by its name or UUID: its last clean
+- `status` adds `disk copy:`: the last copy (start, duration, exit code and `FAIL` lines, or what was cut: the copy
+  or only its scrub), and the disk plugged in now, or that a copy is due and waits for one. For each disk, by its name or UUID: its last clean
   copy and last scrub; the last copy without errors of each set and account, with its files and size; its
   snapshots and free space. A disk gets those details at its first copy with a version that records them.
 - `doctor` adds `disk config`, `disk alerts` (`WARN` until the checks exist), `disk tools`, `disk` (none plugged in is `WARN`), `cloud account A`

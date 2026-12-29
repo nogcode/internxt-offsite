@@ -140,18 +140,19 @@ func (x *cli) cmd(args ...string) *exec.Cmd {
 }
 
 // expect runs a command and wants its exit code.
-func (x *cli) expect(want int, args ...string) {
+func (x *cli) expect(want int, args ...string) (output string) {
 	x.t.Helper()
-	x.expectCmd(want, x.cmd(args...))
+	return x.expectCmd(want, x.cmd(args...))
 }
 
-func (x *cli) expectCmd(want int, cmd *exec.Cmd) {
+func (x *cli) expectCmd(want int, cmd *exec.Cmd) (output string) {
 	x.t.Helper()
 	out, err := cmd.CombinedOutput()
 	x.t.Logf("%q -> %v\n%s", cmd.Args[1:], err, out)
 	if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != want {
 		x.t.Fatalf("%q: %v, want exit %d", cmd.Args[1:], err, want)
 	}
+	return string(out)
 }
 
 // midUpload runs cmd, calls at once ready holds and a pack is on its way to the

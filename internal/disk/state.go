@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/nogcode/internxt-offsite/internal/exitcode"
 	"github.com/nogcode/internxt-offsite/internal/state"
 	"github.com/robfig/cron/v3"
 )
@@ -28,7 +29,8 @@ type Record struct {
 	Sets      map[string]Part `json:"sets,omitempty"`      // by set name
 	Accounts  map[string]Part `json:"accounts,omitempty"`  // by cloud account, as in the config
 	Snapshots []string        `json:"snapshots,omitempty"` // dates, oldest first
-	Free      int             `json:"free,omitempty"`      // percent
+	Free      int64           `json:"free,omitempty"`      // bytes, of Size
+	Size      int64           `json:"size,omitempty"`
 }
 
 // Part is the last copy without errors of one set or cloud account to a disk.
@@ -40,6 +42,11 @@ type Part struct {
 
 // WasCut reports whether the last copy was cut, also by a crash, which leaves it without a finish.
 func (s State) WasCut() bool { return s.Cut || s.LastFinish.Before(s.LastStart) }
+
+// OnlyScrubLeft reports whether the last copy is whole on the disk and only its scrub was cut, or still runs.
+func (s State) OnlyScrubLeft() bool {
+	return s.Cut && s.LastResult == exitcode.OK && !s.LastFinish.Before(s.LastStart)
+}
 
 // Due reports whether run-due copies at now: a time of the cron expression has
 // passed since the last start, or the last copy was cut and has retries left.

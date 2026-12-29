@@ -344,7 +344,7 @@ func (x *runState) tranches(ctx context.Context, eng *engine.Engine, s config.Se
 		}
 		if pct := percent(u.Used+up, u.Limit); pct > quotaNoTranches {
 			fmt.Fprintf(x.w, "SKIP  set %s: batch %d/%d (about %s) waits: it would fill the remote to %d%% (limit %d%%, now %s of %s used); free up space or upgrade the plan\n",
-				s.Name, k, n, size(up), pct, quotaNoTranches, size(u.Used), size(u.Limit))
+				s.Name, k, n, transport.Size(up), pct, quotaNoTranches, transport.Size(u.Used), transport.Size(u.Limit))
 			x.closed = true
 			return nil
 		}
@@ -355,7 +355,7 @@ func (x *runState) tranches(ctx context.Context, eng *engine.Engine, s config.Se
 			x.closed = true
 			return nil
 		}
-		fmt.Fprintf(x.w, "BATCH set %s: batch %d/%d started, about %s in %s\n", s.Name, k, n, size(up), short(est))
+		fmt.Fprintf(x.w, "BATCH set %s: batch %d/%d started, about %s in %s\n", s.Name, k, n, transport.Size(up), short(est))
 		var last engine.Status
 		start := time.Now()
 		sum, err := x.backup(wctx, eng, s, o, func(st engine.Status) { last = st }, &state.Seed{K: k, N: n})
@@ -376,7 +376,7 @@ func (x *runState) tranches(ctx context.Context, eng *engine.Engine, s config.Se
 			lost, cerr := x.store.Cut(s.Name, last, rate)
 			x.warn("paused batch", cerr)
 			if windowEnded(err) {
-				fmt.Fprintf(x.w, "BATCH set %s: batch %d/%d paused, the upload window ended; the next backup goes on (about %s go up again)\n", s.Name, k, n, size(lost))
+				fmt.Fprintf(x.w, "BATCH set %s: batch %d/%d paused, the upload window ended; the next backup goes on (about %s go up again)\n", s.Name, k, n, transport.Size(lost))
 				r := state.SetReport{Name: s.Name, Status: "cut", Seed: &state.Seed{K: k, N: n}, Seconds: time.Since(start).Seconds()}
 				if after, err := x.remote.Usage(ctx); err == nil && u.Limit > 0 { // restic gives no summary; 0: unknown
 					r.DataAdded = max(after.Used-u.Used, 0)
@@ -438,7 +438,7 @@ func (x *runState) backup(ctx context.Context, eng *engine.Engine, s config.Set,
 		return sum, err
 	}
 	fmt.Fprintf(x.w, "OK    set %s: snapshot %s, %d new and %d changed files, %s uploaded%s\n",
-		s.Name, engine.ShortID(sum.SnapshotID), sum.FilesNew, sum.FilesChanged, size(sum.DataAddedPacked), tranche)
+		s.Name, engine.ShortID(sum.SnapshotID), sum.FilesNew, sum.FilesChanged, transport.Size(sum.DataAddedPacked), tranche)
 	x.report.Sets = append(x.report.Sets, state.SetReport{
 		Name: s.Name, Status: "ok", Seed: sd,
 		DataAdded: sum.DataAddedPacked, Files: sum.TotalFilesProcessed, Seconds: time.Since(start).Seconds(),
@@ -502,7 +502,7 @@ func (x *runState) verify(ctx context.Context, selected []config.Set, spot, chec
 			}
 			continue
 		}
-		x.note("OK", "repo "+repo+" read-back", fmt.Sprintf(readBackMsg, rb.Packs, size(rb.Bytes), rb.Meta, rb.Unverified)+readBackNote(rb, spot))
+		x.note("OK", "repo "+repo+" read-back", fmt.Sprintf(readBackMsg, rb.Packs, transport.Size(rb.Bytes), rb.Meta, rb.Unverified)+readBackNote(rb, spot))
 		if !seeded || !check {
 			continue // the structural check starts once the seed is complete
 		}
@@ -537,17 +537,6 @@ func worse(a, b int) int {
 		return exitcode.Transport
 	}
 	return max(a, b)
-}
-
-// size prints bytes for people.
-func size(n int64) string {
-	switch {
-	case n >= 1<<30:
-		return fmt.Sprintf("%.1f GiB", transport.GiB(n))
-	case n >= 1<<20:
-		return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20))
-	}
-	return fmt.Sprintf("%d bytes", n)
 }
 
 // short prints a duration to the minute, or to the second below one.

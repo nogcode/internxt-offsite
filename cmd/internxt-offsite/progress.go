@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/nogcode/internxt-offsite/internal/disk"
 	"github.com/nogcode/internxt-offsite/internal/exitcode"
 	"github.com/nogcode/internxt-offsite/internal/schedule"
 	"github.com/nogcode/internxt-offsite/internal/state"
@@ -84,12 +86,31 @@ func running(base string) (action, step string, err error) {
 	}
 	line := p.Step
 	if p.Total > 0 {
-		line += fmt.Sprintf(": %d%% of %.1f GiB, %.1f MB/s", percent(p.Done, p.Total), transport.GiB(p.Total), p.Rate/1e6)
+		line += fmt.Sprintf(": %d%% of %s, %.1f MB/s", percent(p.Done, p.Total), transport.Size(p.Total), p.Rate/1e6)
 		if left := p.Total - p.Done; p.Rate > 0 && left > 0 {
 			line += ", done about " + when(p.Updated.Add(time.Duration(float64(left)/p.Rate*float64(time.Second))))
 		}
 	}
 	return action, fmt.Sprintf("%s (at %s)", line, when(p.Updated)), nil
+}
+
+// runningDisk is running for the disk copy, which keeps no progress: its lock and its state tell.
+func runningDisk(ctx context.Context, base string) (st disk.State, action, step string, err error) {
+	if st, err = disk.ReadState(base); err != nil {
+		return st, "", "", err
+	}
+	l, err := schedule.Hold(ctx, base, "disk", 0)
+	switch {
+	case err == nil:
+		return st, "", "", l.Close()
+	case !errors.Is(err, schedule.ErrBusy):
+		return st, "", "", err
+	case !st.WasCut(): // a dry run, or the seconds before and after a copy
+		return st, "disk copy", "", nil
+	case st.OnlyScrubLeft():
+		step = "the copy is done, now the scrub: reading the whole disk to check it"
+	}
+	return st, "disk copy since " + when(st.LastStart), step, nil
 }
 
 // label is the name people see for an action; state and reports keep the stored ones.

@@ -407,7 +407,7 @@ func (a *audit) usage(ctx context.Context) {
 	case old.UsedTime.IsZero() || u.Used >= old.Used || a.now.Before(a.lastDelete.Add(usedLag)):
 		a.next.Used, a.next.UsedTime = u.Used, a.now
 	case old.Used-u.Used > max(old.Used*dropPct/100, usedDropMin):
-		a.hit("used", fmt.Sprintf("used space fell from %.1f to %.1f GiB and no prune of this tool explains it", transport.GiB(old.Used), transport.GiB(u.Used)), old.Used-u.Used)
+		a.hit("used", fmt.Sprintf("used space fell by %s, from %s to %s, and no prune of this tool explains it", transport.Size(old.Used-u.Used), transport.Size(old.Used), transport.Size(u.Used)), old.Used-u.Used)
 	}
 }
 

@@ -128,8 +128,21 @@ func (r *Remote) Usage(ctx context.Context) (Usage, error) {
 	return Usage{Used: *a.Used, Limit: *a.Total}, nil
 }
 
-// GiB converts bytes to GiB for display.
-func GiB(n int64) float64 { return float64(n) / (1 << 30) }
+// Size prints bytes for people, in the largest unit that fits.
+func Size(n int64) string {
+	const units = "KMGT"
+	f, u := float64(n), -1
+	for f >= 1024 && u < len(units)-1 {
+		f, u = f/1024, u+1
+	}
+	switch {
+	case u < 0:
+		return fmt.Sprintf("%d bytes", n)
+	case units[u] == 'T': // one decimal of these is 100 GiB
+		return fmt.Sprintf("%.2f TiB", f)
+	}
+	return fmt.Sprintf("%.1f %ciB", f, units[u])
+}
 
 // Ping lists the remote root: it fails when the login or the network does.
 func (r *Remote) Ping(ctx context.Context) error {

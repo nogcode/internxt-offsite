@@ -45,7 +45,7 @@ func TestStatusShowsTheStateAndChangesNothing(t *testing.T) {
 	base := c.General.BaseDir
 	writeReports(t, base, state.Report{
 		Action: "run", Start: t0, End: t0, ExitCode: exitcode.Partial, Error: "hook-failed\nfolder-uncovered",
-		Quota: &state.Quota{Used: 57, Limit: 100}, Verify: &state.VerifyReport{Unverified: 4217, Mismatches: 93},
+		Quota: &state.Quota{Used: 57, Limit: 100}, Verify: &state.VerifyReport{Unverified: 4217},
 	})
 	for f, s := range map[string]string{
 		"seed/photos.json": `{"k":17,"n":43}`,
@@ -60,7 +60,7 @@ func TestStatusShowsTheStateAndChangesNothing(t *testing.T) {
 	var b bytes.Buffer
 	mustDo(t, status(context.Background(), c, &b))
 	out := strings.ReplaceAll(b.String(), base, "") // a temp dir has digits too
-	for _, want := range []string{"crit", "photos", "17", "43", "hook-failed", "folder-uncovered", "57", "4217", "93", "5ca1ab1e"} {
+	for _, want := range []string{"crit", "photos", "17", "43", "hook-failed", "folder-uncovered", "57", "4217", "5ca1ab1e"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("status lacks %q:\n%s", want, out)
 		}
@@ -79,14 +79,14 @@ func TestStatusShowsThePartWithoutErrors(t *testing.T) {
 		want               []string
 		hidden             string
 	}{
-		"remote": {bad, nil, []string{"first", "second", "shelf", "docs", "4321", "acct:", "rsync-failed"}, "photos"},
+		"remote": {bad, nil, []string{"first", "second", "shelf", "docs", "4321", "acct:", "rsync-failed", "still-mounted"}, "photos"},
 		"disk":   {nil, bad, []string{"first", "second", "photos"}, "shelf"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := testConfig(t, "photos")
 			c.RemoteErr, c.DiskErr, c.Disk = tt.remoteErr, tt.diskErr, &config.Disk{Label: "offline", Sets: []string{"docs"}, CloudAccounts: []string{"acct:"}, Names: map[string]string{"uuid-a": "shelf"}}
 			mustDo(t, disk.State{
-				LastStart: t0, LastFinish: t0.Add(time.Hour), LastResult: exitcode.Partial, LastError: "rsync-failed",
+				LastStart: t0, LastFinish: t0.Add(time.Hour), LastResult: exitcode.Partial, LastError: "rsync-failed\nstill-mounted",
 				Disks: map[string]disk.Record{"uuid-a": {LastCopy: t0, Sets: map[string]disk.Part{"docs": {Time: t0, Files: 4321}}}},
 			}.Save(c.General.BaseDir))
 			var b bytes.Buffer
@@ -115,7 +115,7 @@ func TestStatusAndARunningDiskCopy(t *testing.T) {
 	out := func(st disk.State) string {
 		mustDo(t, st.Save(base))
 		var b bytes.Buffer
-		mustDo(t, statusDisk(t.Context(), c, &b))
+		mustDo(t, status(t.Context(), c, &b))
 		return b.String()
 	}
 	states := []disk.State{
@@ -147,6 +147,32 @@ func TestStatusAndARunningDiskCopy(t *testing.T) {
 		}
 		_ = started.Close()
 	})
+}
+
+// The last report does not hide a scheduled run that failed before it or was cut after it.
+func TestStatusKeepsTheScheduledRunThatWentWrong(t *testing.T) {
+	noDisk(t)
+	const hour = time.Hour
+	for name, tt := range map[string]struct {
+		last   time.Time // start of the last run with a report
+		sched  schedule.ActionState
+		failed bool
+	}{
+		"failed": {t0.Add(2 * hour), schedule.ActionState{LastStart: t0, LastFinish: t0.Add(hour), LastResult: exitcode.Partial}, true},
+		// not finished: the result is still the one of an older run
+		"cut without a report": {t0.Add(-24 * hour), schedule.ActionState{LastStart: t0, LastResult: exitcode.Partial}, false},
+		"stopped by a signal":  {t0.Add(time.Second), schedule.ActionState{LastStart: t0, LastResult: exitcode.Partial}, false},
+	} {
+		c := testConfig(t, "photos")
+		writeReports(t, c.General.BaseDir, state.Report{Action: schedule.Run, Start: tt.last, End: tt.last.Add(hour)})
+		mustDo(t, schedule.Save(c.General.BaseDir, schedule.State{schedule.Run: tt.sched}))
+		var b bytes.Buffer
+		mustDo(t, status(t.Context(), c, &b))
+		out := b.String()
+		if !strings.Contains(out, when(tt.last)) || !strings.Contains(out, when(t0)) || strings.Contains(out, result(exitcode.Partial)) != tt.failed {
+			t.Errorf("%s:\n%s", name, out)
+		}
+	}
 }
 
 func TestLatestReports(t *testing.T) {

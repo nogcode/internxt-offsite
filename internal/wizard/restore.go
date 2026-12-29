@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"github.com/nogcode/internxt-offsite/internal/engine"
+	"github.com/nogcode/internxt-offsite/internal/transport"
 	"golang.org/x/term"
 )
 
@@ -146,7 +147,7 @@ func (w *wiz) dir(ctx context.Context, repo Repo, s engine.Snapshot, target, dir
 		case "dir":
 			rows = append(rows, plain(n.Name)+"/")
 		case "file":
-			rows = append(rows, fmt.Sprintf("%s  %s  %s", plain(n.Name), size(n.Size), n.MTime.Local().Format(stamp)))
+			rows = append(rows, fmt.Sprintf("%s  %s  %s", plain(n.Name), transport.Size(n.Size), n.MTime.Local().Format(stamp)))
 		default:
 			rows = append(rows, fmt.Sprintf("%s  (%s)", plain(n.Name), n.Type))
 		}
@@ -215,16 +216,4 @@ func plain(s string) string {
 		}
 		return r
 	}, s)
-}
-
-func size(n int64) string {
-	const units = "KMGT"
-	f, u := float64(n), -1
-	for f >= 1024 && u < len(units)-1 {
-		f, u = f/1024, u+1
-	}
-	if u < 0 {
-		return fmt.Sprintf("%d B", n)
-	}
-	return fmt.Sprintf("%.1f %ciB", f, units[u])
 }

@@ -91,7 +91,7 @@ func maintenanceAction(ctx context.Context, e *env) int {
 // read-back that fails ends the action.
 // confirm is retention.Forget's.
 func retentionAction(ctx context.Context, e *env, forget bool, repack string, confirm func(config.Set, int, int) bool, strict bool) int {
-	k := &checks{w: e.w}
+	k := &checks{w: e.w, rep: e.report}
 	base := e.c.General.BaseDir
 	// the audit comes first: a forged snapshot's unverified packs must not hide it behind the seed check
 	res, err := auditTripwire(ctx, e)
@@ -104,7 +104,6 @@ func retentionAction(ctx context.Context, e *env, forget bool, repack string, co
 		err = &exitcode.Error{Code: exitcode.Code(res.Incomplete), Err: errors.New("not finished: the snapshots or packs could not be listed; nothing is deleted until every recorded snapshot and pack can be checked")}
 	}
 	if !k.report("deletion check", "recorded snapshots and packs still there, no unknown snapshots", err) {
-		e.report.Error = err.Error()
 		return k.worst
 	}
 	done, err := seedFinished(ctx, e.c)

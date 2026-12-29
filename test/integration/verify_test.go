@@ -38,12 +38,17 @@ func TestCorruptOrUnprovenRepoHoldsDeletes(t *testing.T) {
 	b[len(b)/2] ^= 0xff
 	runWrite(t, flip, string(b), 0o600)
 
-	// already read back once: only the reread sees it
-	x.expect(exitcode.Fail, "verify")
+	// already read back once: only the reread sees it, and the log names it
+	if out := x.expect(exitcode.Fail, "verify"); !strings.Contains(out, filepath.Base(flip)) {
+		t.Errorf("verify does not name the corrupt pack %s", filepath.Base(flip))
+	}
 	if r, _ := x.report(); r.Verify.ReadBack != 0 || r.Verify.Mismatches != 0 {
 		t.Fatalf("verify figures %+v, want nothing read back twice", r.Verify)
 	}
 	x.expect(exitcode.Fail, "forget")
+	if r, _ := x.report(); r.Error == "" {
+		t.Error("the report of a refused forget has no reason for status to show")
+	}
 
 	// not read back yet: the read-back finds both and records neither
 	verified := x.path("state/verified-packs-crit.txt")

@@ -22,7 +22,7 @@ func cmdDrill(c *config.Config, args []string) error {
 // compares it with the source and compares each repo's config and keys with
 // the escrow copy. Read-only remotely.
 func drillAction(ctx context.Context, e *env) int {
-	k := &checks{w: e.w}
+	k := &checks{w: e.w, rep: e.report}
 	for _, name := range slices.Sorted(maps.Keys(e.c.Repos)) {
 		r, err := verify.New(e.c, name)
 		if err != nil {
